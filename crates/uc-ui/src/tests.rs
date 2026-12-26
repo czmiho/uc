@@ -818,8 +818,8 @@ fn splits_and_combines(cx: &mut TestAppContext) {
     f.run(Command::CombineFiles, cx);
     f.until(cx, "the question", |f, cx| f.has(main, "to", cx));
     f.keys(main, "enter", cx);
-    f.until(cx, "the file", |f, _| f.path("left/a.txt").exists());
-    assert_eq!(f.read("left/a.txt"), "alpha\nbeta\n");
+    // It is there before all of it is written.
+    f.until(cx, "the file", |f, _| f.read("left/a.txt") == "alpha\nbeta\n");
 }
 
 #[gpui_kit::test]
