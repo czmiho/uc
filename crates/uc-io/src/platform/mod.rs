@@ -35,6 +35,18 @@ pub use trash::delete as trash;
 /// Elsewhere there are enough of them.
 #[cfg(not(target_os = "macos"))]
 pub fn allow_more_files() {}
+/// Memory freed by a thread stays with the program, and the C library of Linux
+/// lets each thread have a store of its own, up to eight per processor: walking
+/// through large directories, each read in a new thread, took 100 MB more. Eight
+/// stores take 18 MB and search about as fast; with two, a search by name takes
+/// ten times longer.
+#[cfg(all(target_os = "linux", target_env = "gnu"))]
+pub fn keep_less_memory() {
+    // SAFETY: only sets a number, before other threads start.
+    unsafe { libc::mallopt(libc::M_ARENA_MAX, 8) };
+}
+#[cfg(not(all(target_os = "linux", target_env = "gnu")))]
+pub fn keep_less_memory() {}
 /// Only macOS has directories that stand for a file.
 #[cfg(not(target_os = "macos"))]
 pub fn is_package(_: &std::path::Path) -> bool {

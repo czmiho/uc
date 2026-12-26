@@ -103,6 +103,7 @@ fn describe(kind: VfsErrorKind) -> Option<String> {
 }
 
 pub fn run() {
+    uc_io::keep_less_memory();
     uc_io::allow_more_files();
     gpui_kit::application().with_assets(gpui_kit::assets::AllAssets).run(|cx| {
         let dir = config::config_dir();

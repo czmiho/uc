@@ -24,5 +24,5 @@ pub mod shell {
 
 pub use copy::{CopyOptions, CopyReport, Strategy, copy_file};
 pub use local::LocalVfs;
-pub use platform::{allow_more_files, is_package};
+pub use platform::{allow_more_files, is_package, keep_less_memory};
 pub use volumes::{Volume, VolumeKind};
