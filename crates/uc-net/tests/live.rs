@@ -742,6 +742,11 @@ fn s3_only(server: &'static str, port: u16, protocol: Protocol) {
     // On the server.
     v.copy_file(&d.join("parts"), &d.join("kopie č. 1 + #"), false).unwrap();
     assert!(read(&*v, &d.join("kopie č. 1 + #"), 0).unwrap() == bytes);
+    // Onto itself is no success, whatever the user has allowed.
+    for overwrite in [false, true] {
+        let e = v.copy_file(&d.join("parts"), &d.join("parts"), overwrite).unwrap_err();
+        assert_eq!(e.kind, K::AlreadyExists);
+    }
     let e = v.copy_file(&d.join("parts"), &d.join("kopie č. 1 + #"), false).unwrap_err();
     assert_eq!(e.kind, K::AlreadyExists);
     // Parts of a file that nobody wants do not stay.

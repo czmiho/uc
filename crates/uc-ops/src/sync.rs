@@ -551,6 +551,8 @@ pub fn execute(
                 left_alone(ctx, d);
                 continue;
             }
+            // The one around it may have been left out by the user.
+            make_dirs(to, &dir)?;
             // Contents are separate items, so only the directory is made.
             match to.vfs.mkdir(&d) {
                 Err(e) if e.kind != VfsErrorKind::AlreadyExists => return Err(e),

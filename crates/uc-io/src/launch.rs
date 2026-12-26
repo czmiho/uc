@@ -38,8 +38,9 @@ fn opener() -> Command {
 }
 
 /// F4: the configured editor, `$VISUAL`, `$EDITOR`, then the default program.
-/// The setting may contain arguments, e.g. `code --wait`.
-pub fn edit(path: &Path, configured: &str) -> io::Result<()> {
+/// The setting may contain arguments, e.g. `code --wait`. Some editors need a
+/// `terminal`, which may be configured as well.
+pub fn edit(path: &Path, configured: &str, terminal: &str) -> io::Result<()> {
     let env = |n| std::env::var(n).ok();
     let cmd = [Some(configured.to_string()), env("VISUAL"), env("EDITOR")]
         .into_iter()
@@ -49,20 +50,22 @@ pub fn edit(path: &Path, configured: &str) -> io::Result<()> {
     let parts = split_command(&cmd);
     let terminal_only = ["vi", "vim", "nvim", "nano", "mcedit", "micro", "hx", "helix"];
     let program = parts[0].clone();
-    let base = Path::new(&program).file_name().unwrap_or(OsStr::new("")).to_string_lossy();
+    let base = Path::new(&program).file_stem().unwrap_or(OsStr::new("")).to_string_lossy();
     let in_terminal = terminal_only.contains(&base.as_ref())
         || base == "emacs" && parts.iter().any(|p| p == "-nw" || p == "--no-window-system");
-    if Os::CURRENT == Os::Linux && in_terminal {
-        let mut c = in_linux_terminal("");
-        c.args(&parts).arg(path);
-        return spawn(c);
+    let mut args = parts[1..].to_vec();
+    // Paths that are no text go to a program directly.
+    if in_terminal && let Some(p) = path.to_str() {
+        args.push(p.into());
+        return terminal_run(&program, &args, terminal);
     }
     let mut c = Command::new(program);
-    c.args(&parts[1..]).arg(path);
+    c.args(&args).arg(path);
     spawn(c)
 }
 
 /// To be followed by a program and its arguments.
+#[cfg(not(windows))]
 fn in_linux_terminal(configured: &str) -> Command {
     let t = terminal_program(configured);
     let mut c = Command::new(&t);
@@ -70,6 +73,7 @@ fn in_linux_terminal(configured: &str) -> Command {
     c
 }
 
+#[cfg(not(windows))]
 fn terminal_program(configured: &str) -> String {
     if !configured.trim().is_empty() {
         return configured.trim().into();
@@ -87,6 +91,22 @@ fn terminal_program(configured: &str) -> String {
 }
 
 pub fn terminal(dir: &Path, configured: &str) -> io::Result<()> {
+    #[cfg(windows)]
+    {
+        let line = match configured.trim() {
+            "" => vec![std::env::var("ComSpec").unwrap_or("cmd".into())],
+            // Without quotes, too.
+            c if Path::new(c).is_file() => vec![c.into()],
+            c => split_command(c),
+        };
+        new_console(&line[0], &line[1..], Some(dir))
+    }
+    #[cfg(not(windows))]
+    spawn(terminal_in(dir, configured))
+}
+
+#[cfg(not(windows))]
+fn terminal_in(dir: &Path, configured: &str) -> Command {
     let mut c = match Os::CURRENT {
         Os::Mac => {
             let mut c = Command::new("open");
@@ -94,25 +114,85 @@ pub fn terminal(dir: &Path, configured: &str) -> io::Result<()> {
             c.args(["-a", app]).arg(dir);
             c
         }
-        Os::Linux => Command::new(terminal_program(configured)),
-        Os::Windows => {
-            let mut c = Command::new("cmd");
-            c.args(["/c", "start", if configured.is_empty() { "cmd" } else { configured }]);
-            c
-        }
+        _ => Command::new(terminal_program(configured)),
     };
     c.current_dir(dir);
-    spawn(c)
+    c
 }
 
-/// A terminal running `program args…` (used for SSH).
+/// A terminal running `program args…`.
+#[cfg(windows)]
+pub fn terminal_run(program: &str, args: &[String], _configured: &str) -> io::Result<()> {
+    new_console(program, args, None)
+}
+
+/// A program in a window of its own. Never through `cmd`: it has other rules for
+/// quotes, and names from a server would become commands of this computer.
+#[cfg(windows)]
+fn new_console(program: &str, args: &[String], dir: Option<&Path>) -> io::Result<()> {
+    use std::os::windows::ffi::OsStrExt;
+    use windows_sys::Win32::UI::{Shell::ShellExecuteW, WindowsAndMessaging::SW_SHOWNORMAL};
+    let wide = |s: &OsStr| s.encode_wide().chain([0]).collect::<Vec<u16>>();
+    // Windows would look into the directory first, where anybody may have put
+    // a program of that name.
+    let mut found = None;
+    if !program.contains(['/', '\\', ':']) {
+        let path = std::env::var_os("PATH").unwrap_or_default();
+        found = std::env::split_paths(&path)
+            .filter(|d| d.is_absolute())
+            .flat_map(|d| [d.join(program), d.join(format!("{program}.exe"))])
+            // Programs of the store are links that cannot be followed.
+            .find(|p| p.symlink_metadata().is_ok_and(|m| !m.is_dir()));
+        if found.is_none() {
+            return Err(io::Error::new(io::ErrorKind::NotFound, format!("{program} not found")));
+        }
+    }
+    let program = wide(found.as_deref().map_or(OsStr::new(program), Path::as_os_str));
+    let args = wide(OsStr::new(&windows_line(args)));
+    let dir = dir.map(|d| wide(d.as_os_str()));
+    let dir = dir.as_ref().map_or(std::ptr::null(), |d| d.as_ptr());
+    // SAFETY: all texts end with zero and live until the end of the call.
+    let r = unsafe {
+        let (none, no_verb) = (std::ptr::null_mut(), std::ptr::null());
+        ShellExecuteW(none, no_verb, program.as_ptr(), args.as_ptr(), dir, SW_SHOWNORMAL)
+    };
+    // Up to 32 these are errors, and mostly the usual ones.
+    if r as usize > 32 { Ok(()) } else { Err(io::Error::from_raw_os_error(r as usize as i32)) }
+}
+
+/// Arguments as programs on Windows take them apart again.
+#[cfg(any(windows, test))]
+fn windows_line(args: &[String]) -> String {
+    let mut line = String::new();
+    for a in args {
+        if !line.is_empty() {
+            line.push(' ');
+        }
+        if !a.is_empty() && !a.contains([' ', '\t', '\n', '"']) {
+            line.push_str(a);
+            continue;
+        }
+        line.push('"');
+        let mut slashes = 0;
+        for c in a.chars() {
+            // Only before a quote do they have a meaning.
+            if c == '"' {
+                line.extend(std::iter::repeat_n('\\', slashes + 1));
+            }
+            slashes = if c == '\\' { slashes + 1 } else { 0 };
+            line.push(c);
+        }
+        line.extend(std::iter::repeat_n('\\', slashes));
+        line.push('"');
+    }
+    line
+}
+
+/// A terminal running `program args…`.
+#[cfg(not(windows))]
 pub fn terminal_run(program: &str, args: &[String], configured: &str) -> io::Result<()> {
     let mut c;
     match Os::CURRENT {
-        Os::Linux => {
-            c = in_linux_terminal(configured);
-            c.arg(program).args(args);
-        }
         Os::Mac => {
             let line = std::iter::once(program)
                 .chain(args.iter().map(String::as_str))
@@ -123,9 +203,9 @@ pub fn terminal_run(program: &str, args: &[String], configured: &str) -> io::Res
             c = Command::new("osascript");
             c.arg("-e").arg(format!("tell application \"Terminal\" to do script \"{quoted}\""));
         }
-        Os::Windows => {
-            c = Command::new("cmd");
-            c.args(["/c", "start", program]).args(args);
+        _ => {
+            c = in_linux_terminal(configured);
+            c.arg(program).args(args);
         }
     }
     spawn(c)
@@ -216,6 +296,59 @@ mod tests {
     #[test]
     fn command_splitting() {
         assert_eq!(super::split_command("\"/a b/code\"  --wait"), ["/a b/code", "--wait"]);
+    }
+
+    /// Whatever is in a name, it stays one argument.
+    #[test]
+    fn arguments_on_windows() {
+        let args =
+            [r"a", "", "a b", r#"cd '/tmp/a"&calc&"' && exec "$SHELL" -l"#, r"c:\d e\", r#"\\""#]
+                .map(String::from);
+        let line = super::windows_line(&args);
+        assert_eq!(
+            line,
+            r#"a "" "a b" "cd '/tmp/a\"&calc&\"' && exec \"$SHELL\" -l" "c:\d e\\" "\\\\\"""#
+        );
+        #[cfg(windows)]
+        {
+            use windows_sys::Win32::{Foundation::LocalFree, UI::Shell::CommandLineToArgvW};
+            let wide: Vec<u16> = format!("x {line}\0").encode_utf16().collect();
+            let mut n = 0;
+            // SAFETY: the list has `n` texts, each of them ends with zero.
+            let got: Vec<String> = unsafe {
+                let list = CommandLineToArgvW(wide.as_ptr(), &mut n);
+                let text = |i: usize| {
+                    let p = *list.add(i);
+                    let len = (0..).take_while(|k| *p.add(*k) != 0).count();
+                    String::from_utf16(std::slice::from_raw_parts(p, len)).unwrap()
+                };
+                let got = (1..n as usize).map(text).collect();
+                LocalFree(list.cast());
+                got
+            };
+            assert_eq!(got, args);
+        }
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_program_starts_in_the_directory_with_its_arguments() {
+        use std::time::{Duration, Instant};
+        let d = tempfile::tempdir().unwrap();
+        // Must not be taken instead of the real one.
+        std::fs::write(d.path().join("powershell.exe"), "no program").unwrap();
+        let text = r#"a"&calc&" %PATH% \"#;
+        let command =
+            format!("[IO.File]::WriteAllText(\"$pwd\\part\", '{text}'); Rename-Item part out");
+        let args = ["-NoProfile", "-Command", &command].map(String::from);
+        super::new_console("powershell", &args, Some(d.path())).unwrap();
+        let end = Instant::now() + Duration::from_secs(60);
+        while !d.path().join("out").exists() {
+            assert!(Instant::now() < end, "nothing has started");
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        assert_eq!(std::fs::read_to_string(d.path().join("out")).unwrap(), text);
+        assert!(super::new_console("no-such-program", &[], None).is_err());
     }
 
     #[test]

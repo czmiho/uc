@@ -176,8 +176,12 @@ pub const KEPT_MASKS: &str = "masks";
 #[derive(Clone, PartialEq)]
 pub enum Goto {
     Normal(Option<OsString>),
-    History { forward: bool },
+    History {
+        forward: bool,
+    },
     Refresh(Option<OsString>),
+    /// The directory of the panel is gone: here or further up.
+    Nearest,
 }
 
 impl Side {
@@ -221,7 +225,10 @@ impl Commander {
                     this.load_volumes(window, cx);
                     for side in 0..2 {
                         let vfs = &this.sides[side].tabs.current().vfs;
-                        if vfs.capabilities().trash || this.archive(vfs).is_some() {
+                        let caps = vfs.capabilities();
+                        // In a list of results each file would be asked for.
+                        let disk = caps.trash && !caps.virtual_list;
+                        if disk || this.archive(vfs).is_some() {
                             this.refresh(side, window, cx);
                         }
                     }
@@ -595,6 +602,7 @@ impl Commander {
                         match how {
                             Goto::Refresh(focus) => p.refreshed(vfs.clone(), list, focus),
                             Goto::History { forward } => p.navigate_history(forward, list),
+                            Goto::Nearest => p.navigate(vfs.clone(), path.clone(), list),
                             Goto::Normal(focus) => {
                                 p.navigate(vfs.clone(), path.clone(), list);
                                 if let Some(f) = focus {
@@ -726,7 +734,7 @@ impl Commander {
         cx: &mut Context<Self>,
     ) {
         use VfsErrorKind::*;
-        let refresh = matches!(how, Goto::Refresh(_));
+        let refresh = matches!(how, Goto::Refresh(_) | Goto::Nearest);
         // On to the one before that. The last one tells why.
         if let Goto::History { forward } = how
             && matches!(e.kind, NotFound | NotADirectory | NoDevice | PermissionDenied)
@@ -744,7 +752,7 @@ impl Commander {
         // The directory of this panel is gone: go to the nearest one left.
         if refresh && matches!(e.kind, NotFound | NotADirectory) {
             if let Some(up) = path.parent() {
-                return self.go(side, vfs, up, Goto::Normal(None), window, cx);
+                return self.go(side, vfs, up, Goto::Nearest, window, cx);
             }
             if let Some((v, d, n)) = vfs.leave() {
                 return self.go(side, v, d, Goto::Normal(n), window, cx);
@@ -1067,7 +1075,7 @@ impl Commander {
                 continue;
             };
             let (this, copy) = (cx.entity(), c.copy.clone());
-            let done = {
+            let cancelled = {
                 let (this, copy) = (this.clone(), copy.clone());
                 move |cx: &mut App| {
                     this.update(cx, |this, _| {
@@ -1077,14 +1085,12 @@ impl Commander {
                     })
                 }
             };
-            let cancelled = done.clone();
             let path = c.path.clone();
             Form::new(t!("upload-changed-title"))
                 .field(form::note(t!("upload-changed", path = format!("{}{path}", vfs.label()))))
                 .button("ok", t!("upload"))
                 .on_cancel(move |_, cx| cancelled(cx))
                 .open(window, cx, move |_, _, window, cx| {
-                    done(cx);
                     let (vfs, path, copy) = (vfs.clone(), path.clone(), copy.clone());
                     this.update(cx, |this, cx| this.upload(copy, vfs, path, window, cx));
                     Ok(())
@@ -1557,7 +1563,7 @@ impl Commander {
         cx: &mut Context<Self>,
     ) {
         self.with_local_copy(vfs, e, true, window, cx, |this, path, window, cx| {
-            if let Err(e) = launch::edit(path, &this.config.editor) {
+            if let Err(e) = launch::edit(path, &this.config.editor, &this.config.terminal) {
                 notify_error(VfsError::from(e).at(path.display()), window, cx);
             }
         });
@@ -1603,7 +1609,12 @@ impl Commander {
         let sent = Arc::new(parking_lot::Mutex::new(None));
         let version = sent.clone();
         let Some(name) = path.file_name() else { return };
-        let base = self.edited.iter().find(|c| c.copy == copy).and_then(|c| c.base.clone());
+        // No question about newer changes until the end of this.
+        let c = self.edited.iter_mut().find(|c| c.copy == copy);
+        let base = c.and_then(|c| {
+            c.asking = true;
+            c.base.clone()
+        });
         let stored = Arc::new(parking_lot::Mutex::new(None));
         let options = uc_ops::TransferOptions {
             conflict: uc_ops::ConflictPolicy::Overwrite,
@@ -1655,10 +1666,11 @@ impl Commander {
                 Ok(())
             },
             move |a, _, w, cx| {
-                if let Some((t, base)) = sent.lock().take()
-                    && let Some(c) = a.edited.iter_mut().find(|c| c.copy == copy)
-                {
-                    (c.uploaded, c.base) = (Some(t), base);
+                if let Some(c) = a.edited.iter_mut().find(|c| c.copy == copy) {
+                    c.asking = false;
+                    if let Some((t, base)) = sent.lock().take() {
+                        (c.uploaded, c.base) = (Some(t), base);
+                    }
                 }
                 a.refresh_all(w, cx)
             },
@@ -2100,7 +2112,7 @@ impl Commander {
             updates_checked: self.updates_checked.max(old.updates_checked),
         };
         // Losing the last position is not worth a message.
-        let _ = config::save(&self.dir.join("state.toml"), &st);
+        let _ = config::save_soon(&self.dir.join("state.toml"), &st);
     }
     pub fn quit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.save_state(Some(window), cx);

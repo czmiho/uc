@@ -543,6 +543,18 @@ struct Input<'a> {
 }
 
 impl Input<'_> {
+    fn leave_direct(&mut self) -> io::Result<()> {
+        // The same open file where possible: another one may have its name now.
+        if cfg!(windows) {
+            self.file = platform::open_source(self.path, false)?.0;
+        } else {
+            self.file = platform::leave_direct(self.file.try_clone()?, self.path)?;
+        }
+        self.file.seek(SeekFrom::Start(self.pos))?;
+        self.direct = false;
+        Ok(())
+    }
+
     /// Read until the buffer is full or the file ends.
     fn fill(&mut self, buf: &mut [u8]) -> io::Result<usize> {
         let mut n = 0;
@@ -556,10 +568,12 @@ impl Input<'_> {
                     // file systems may also return less than was asked for.
                     // Direct I/O cannot go on from an unaligned position.
                     if self.direct && k % ALIGN != 0 {
-                        self.file = platform::open_source(self.path, false)?.0;
-                        self.file.seek(SeekFrom::Start(self.pos))?;
-                        self.direct = false;
+                        self.leave_direct()?;
                     }
+                }
+                // Accepted at open, refused at read, as in `pipeline`.
+                Err(e) if self.direct && e.kind() == io::ErrorKind::InvalidInput => {
+                    self.leave_direct()?;
                 }
                 Err(e) if e.kind() == io::ErrorKind::Interrupted => {}
                 Err(e) => return Err(e),

@@ -200,7 +200,18 @@ pub fn delete(
             let (items, vfs) = (items.clone(), vfs.clone());
             if let Some(ar) = archive.clone() {
                 let paths: Vec<_> = items.iter().map(|e| e.path.clone()).collect();
-                return change_zip(a, title, ar, paths, None, false, side, Start::Now, window, cx);
+                return change_zip(
+                    a,
+                    title,
+                    ar,
+                    paths,
+                    None,
+                    false,
+                    Some(side),
+                    Start::Now,
+                    window,
+                    cx,
+                );
             }
             let queue = uc_ops::queue_name(&[&vfs]);
             a.panel_mut(side).clear_selection();
@@ -249,7 +260,8 @@ fn change_zip(
     remove: Vec<VfsPath>,
     add: Option<(VfsRef, Vec<FileEntry>, VfsPath)>,
     move_files: bool,
-    side: usize,
+    // Whose selection is done with.
+    side: Option<usize>,
     start: Start,
     window: &mut Window,
     cx: &mut Context<Commander>,
@@ -271,7 +283,9 @@ fn change_zip(
     places.extend(add.iter().map(|a| &a.0));
     places.reverse();
     let queue = uc_ops::queue_name(&places);
-    a.panel_mut(side).clear_selection();
+    if let Some(side) = side {
+        a.panel_mut(side).clear_selection();
+    }
     a.start_job(
         title,
         queue,
@@ -356,7 +370,7 @@ pub fn transfer_to(
     let p = a.panel(side);
     let far = p.vfs.capabilities().virtual_list || p.branch;
     let (src, base) = a.place(side);
-    transfer_items(a, src, base, items, far, to, moving, side, window, cx);
+    transfer_items(a, src, base, items, far, to, moving, Some(side), window, cx);
 }
 
 /// Linux copies them with the other attributes.
@@ -369,7 +383,6 @@ pub fn access_label() -> String {
 /// Files dropped from another program.
 pub fn drop_files(
     _: &mut Commander,
-    side: usize,
     to: (VfsRef, VfsPath),
     paths: Vec<PathBuf>,
     window: &mut Window,
@@ -403,8 +416,8 @@ pub fn drop_files(
                 notify_error(text, window, cx);
             }
             let Some(base) = items.first().and_then(|e| e.path.parent()) else { return };
-            let (from, other) = (Arc::new(LocalVfs), 1 - side);
-            transfer_items(a, from, base, items, false, to, false, other, window, cx);
+            let from = Arc::new(LocalVfs);
+            transfer_items(a, from, base, items, false, to, false, None, window, cx);
         });
     })
     .detach();
@@ -419,7 +432,8 @@ fn transfer_items(
     far: bool,
     (dst, dst_dir): (VfsRef, VfsPath),
     moving: bool,
-    side: usize,
+    // Whose selection is done with.
+    side: Option<usize>,
     window: &mut Window,
     cx: &mut Context<Commander>,
 ) {
@@ -539,7 +553,9 @@ fn transfer_items(
                     options,
                 };
                 let queue = t.queue_name();
-                a.panel_mut(side).clear_selection();
+                if let Some(side) = side {
+                    a.panel_mut(side).clear_selection();
+                }
                 a.start_job(
                     verb,
                     queue,
@@ -688,12 +704,16 @@ pub fn pack(a: &mut Commander, window: &mut Window, cx: &mut Context<Commander>)
         });
 }
 
+/// Also behind a link, as with Enter.
+fn is_file(e: &FileEntry) -> bool {
+    matches!(e.meta.kind, FileKind::File | FileKind::Symlink { to_dir: false })
+}
+
 /// Alt+F9: every marked archive into the other panel.
 pub fn unpack(a: &mut Commander, window: &mut Window, cx: &mut Context<Commander>) {
     let side = a.active;
     let src = a.place(side).0;
-    let items: Vec<_> =
-        a.here().targets().into_iter().filter(|e| e.meta.kind == FileKind::File).collect();
+    let items: Vec<_> = a.here().targets().into_iter().filter(is_file).collect();
     if items.is_empty() {
         return info(t!("nothing-chosen"), window, cx);
     }
@@ -838,9 +858,8 @@ pub fn checksum(a: &mut Commander, window: &mut Window, cx: &mut Context<Command
 /// Alt+Shift+F9: read everything in the marked archives.
 pub fn test_archives(a: &mut Commander, window: &mut Window, cx: &mut Context<Commander>) {
     let src = a.place(a.active).0;
-    let is_archive = |e: &FileEntry| {
-        e.meta.kind == FileKind::File && ArchiveKind::from_name(&e.name.to_string_lossy()).is_some()
-    };
+    let is_archive =
+        |e: &FileEntry| is_file(e) && ArchiveKind::from_name(&e.name.to_string_lossy()).is_some();
     let items: Vec<_> = a.here().targets().into_iter().filter(is_archive).collect();
     if items.is_empty() {
         return info(t!("test-choose"), window, cx);
@@ -984,7 +1003,7 @@ fn parse_size(s: &str) -> Option<u64> {
 
 pub fn split_file(a: &mut Commander, window: &mut Window, cx: &mut Context<Commander>) {
     let src = a.place(a.active).0;
-    let Some(e) = a.here().current().filter(|e| e.meta.kind == FileKind::File).cloned() else {
+    let Some(e) = a.here().current().filter(|e| is_file(e)).cloned() else {
         return info(t!("split-choose"), window, cx);
     };
     let (dst, dir) = a.place(1 - a.active);

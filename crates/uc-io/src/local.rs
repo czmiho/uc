@@ -131,6 +131,16 @@ impl Vfs for LocalVfs {
             at(path, f.seek(SeekFrom::End(0)))?;
             return Ok(Box::new(f));
         }
+        if let Some(n) = o.size_hint.filter(|n| *n >= 1 << 20) {
+            // Only a check, before anything is lost: the length must keep
+            // telling how much has arrived, because resuming relies on it.
+            let old = fs::symlink_metadata(p).ok().filter(|_| o.overwrite).map_or(0, |m| m.len());
+            if let Ok(s) = platform::space(p.parent().unwrap_or(p))
+                && s.free.saturating_add(old) < n
+            {
+                return Err(VfsError::new(VfsErrorKind::NoSpace, "not enough free space").at(path));
+            }
+        }
         if o.overwrite {
             // Replace a link itself instead of writing through it.
             if fs::symlink_metadata(p).is_ok_and(|m| m.is_symlink()) {
@@ -145,17 +155,6 @@ impl Vfs for LocalVfs {
         if let Some(m) = o.mode {
             use std::os::unix::fs::PermissionsExt;
             at(path, f.set_permissions(fs::Permissions::from_mode(m & 0o1777)))?;
-        }
-        if let Some(n) = o.size_hint.filter(|n| *n >= 1 << 20) {
-            // Only a check for free space: the length must keep telling how
-            // much has arrived, because resuming relies on it.
-            if let Ok(s) = platform::space(p.parent().unwrap_or(p))
-                && s.free < n
-            {
-                drop(f);
-                let _ = fs::remove_file(p);
-                return Err(VfsError::new(VfsErrorKind::NoSpace, "not enough free space").at(path));
-            }
         }
         Ok(Box::new(f))
     }

@@ -1077,8 +1077,14 @@ impl Run<'_> {
         // Nobody would read what a server has copied by itself.
         let verify = self.t.options.io.verify_after_copy && !converts;
         if self.same_fs && !verify {
+            if overwrite {
+                self.still_agreed(to)?;
+            }
             match dst.copy_file(&e.path, to, overwrite) {
                 Ok(()) => {
+                    if self.t.options.preserve {
+                        self.generic_attributes(e, to);
+                    }
                     self.ctx.credit(e.meta.size);
                     return Ok(false);
                 }

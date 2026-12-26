@@ -232,6 +232,22 @@ fn moves_around_and_marks(cx: &mut TestAppContext) {
     assert_eq!(cx.update(|cx| f.app.read(cx).active), 1);
 }
 
+/// More than one level may be gone at once.
+#[gpui_kit::test]
+fn a_panel_leaves_a_deleted_tree(cx: &mut TestAppContext) {
+    let mut f = Fixture::with(cx, |p| {
+        std::fs::create_dir_all(p.join("right/one/two/three")).unwrap();
+        std::fs::write(p.join("right/one/two/three/f"), "").unwrap();
+    });
+    f.go(1, "right/one/two/three", cx);
+    f.until(cx, "the directory", |f, cx| f.names(1, cx) == ["f"]);
+    std::fs::remove_dir_all(f.path("right/one")).unwrap();
+    std::fs::write(f.path("right/here"), "").unwrap();
+    f.focus_side(1, cx);
+    f.run(Command::Refresh, cx);
+    f.until(cx, "the nearest directory", |f, cx| f.names(1, cx) == ["here"]);
+}
+
 #[gpui_kit::test]
 fn copies_and_asks_before_overwriting(cx: &mut TestAppContext) {
     let mut f = Fixture::new(cx);

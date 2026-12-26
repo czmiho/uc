@@ -162,15 +162,15 @@ fn load(ctx: &JobCtx, vfs: &VfsRef, e: &FileEntry, how: How) -> VfsResult<Conten
     if meta.kind != FileKind::File {
         return Err(VfsError::unsupported("viewing this kind of file").at(&e.path));
     }
-    let remote = vfs.capabilities().remote;
-    if remote && how.quick && meta.size > MAX_QUICK {
+    // From an archive, too: unpacking has to end when the user goes on, and
+    // searching must not unpack it again.
+    let fetched = vfs.capabilities().remote || !vfs.capabilities().random_access;
+    if fetched && how.quick && meta.size > MAX_QUICK {
         return Ok(Content::Message(t!("quick-view-large")));
     }
     let mut copy: LocalCopy = None;
-    // From an archive, too: unpacking has to end when the user goes on, and
-    // searching must not unpack it again.
-    if remote || !vfs.capabilities().random_access {
-        let max = if remote && how.quick { MAX_QUICK } else { u64::MAX };
+    if fetched {
+        let max = if how.quick { MAX_QUICK } else { u64::MAX };
         match fetch(ctx, vfs, &e.path, max)? {
             Some(c) => copy = Some(Arc::new(c)),
             None => return Ok(Content::Message(t!("quick-view-large"))),

@@ -129,6 +129,10 @@ fn refused(status: StatusCode, error: Option<&Node>) -> VfsError {
         "NotImplemented" => Kind::Unsupported,
         "QuotaExceeded" | "EntityTooLarge" => Kind::NoSpace,
         "SlowDown" | "InternalError" | "ServiceUnavailable" | "RequestTimeout" => Kind::Connection,
+        // We name only parts that the server has confirmed. After an outage
+        // the rest of a broken attempt may still have spoiled one of them; only
+        // sending the file again helps.
+        "InvalidPart" => Kind::Connection,
         _ => kind_of(status),
     };
     let mut m = match e.text("Message") {
@@ -799,6 +803,9 @@ impl Vfs for S3Vfs {
 
     fn copy_file(&self, from: &VfsPath, to: &VfsPath, overwrite: bool) -> VfsResult<()> {
         let (a, b) = (self.0.object(from)?, self.0.object(to)?);
+        if a == b {
+            return Err(exists().at(to));
+        }
         self.0.unique(&a.0, &a.1).map_err(|e| e.at(from))?;
         self.0.unique(&b.0, &b.1).map_err(|e| e.at(to))?;
         block(self.0.copy((&a.0, &a.1), (&b.0, &b.1), overwrite)).map(drop).map_err(|e| e.at(from))

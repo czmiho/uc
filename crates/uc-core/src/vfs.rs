@@ -377,7 +377,8 @@ pub fn write_file<T>(
     let caps = vfs.capabilities();
     // Servers do not identify files. Under a name that nobody else knows it is
     // certain whose file goes away after a failure.
-    if !caps.atomic_create && caps.rename && vfs.local_path(to).is_none() {
+    let known = !options.overwrite && vfs.local_path(to).is_some();
+    if !caps.atomic_create && caps.rename && !known {
         if !options.overwrite && vfs.exists(to)? {
             return Err(VfsError::new(crate::VfsErrorKind::AlreadyExists, "file exists").at(to));
         }

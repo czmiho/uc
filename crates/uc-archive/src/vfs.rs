@@ -156,6 +156,9 @@ fn file_meta(
     m
 }
 
+/// Files up to this size are unpacked at once.
+const SMALL: u64 = 64 << 10;
+
 impl ArchiveVfs {
     /// Open `entry` as an archive, by content and not by name. Fails with
     /// `Unsupported` when it is none, and with `Auth` when even the list of
@@ -572,6 +575,11 @@ impl ArchiveVfs {
         Ok(())
     }
 
+    /// The entry itself; the way to it may lead through linked directories.
+    fn node(&self, path: &VfsPath) -> VfsResult<&Node> {
+        self.tree.get(path).or_else(|_| self.tree.get(&self.stored(path)))
+    }
+
     fn reader(&self, node: &Node) -> VfsResult<BoxRead> {
         let password = self.options.password.clone();
         let index = match node.data {
@@ -587,13 +595,21 @@ impl ArchiveVfs {
         match &self.backend {
             Backend::Zip(z) => {
                 let mut z = z.lock().clone();
-                Ok(Box::new(Pump::start(move |w| {
+                let mut unpack = move |w: &mut dyn io::Write, most: u64| {
                     let pw = password.as_ref().map(|p| p.as_bytes());
                     let o = ZipReadOptions::new().password(pw);
-                    let mut f = z.by_index_with_options(index, o).map_err(zip_error)?;
-                    copy_checked(&mut f, w, &|| Ok(()))?;
-                    Ok(())
-                })?))
+                    let f = z.by_index_with_options(index, o).map_err(zip_error)?;
+                    copy_checked(&mut f.take(most), w, &|| Ok(()))
+                };
+                // A thread for each of many small files would take longer than
+                // the files. The size may be a lie.
+                if node.meta.size <= SMALL {
+                    let mut b = Vec::with_capacity(node.meta.size as usize);
+                    if unpack(&mut b, SMALL + 1)? <= SMALL {
+                        return Ok(Box::new(io::Cursor::new(b)));
+                    }
+                }
+                Ok(Box::new(Pump::start(move |w| unpack(w, u64::MAX).map(drop))?))
             }
             Backend::Tar(s) => {
                 let s = s.clone();
@@ -820,11 +836,7 @@ impl Vfs for ArchiveVfs {
         self.tree.list(path)
     }
     fn symlink_metadata(&self, path: &VfsPath) -> VfsResult<FileMetadata> {
-        // The way to the entry may lead through linked directories.
-        if let Ok(n) = self.tree.get(path) {
-            return Ok(n.meta.clone());
-        }
-        Ok(self.tree.get(&self.stored(path))?.meta.clone())
+        Ok(self.node(path)?.meta.clone())
     }
     fn metadata(&self, path: &VfsPath) -> VfsResult<FileMetadata> {
         match path.as_posix().and_then(|p| self.tree.follow(p)) {
@@ -858,7 +870,7 @@ impl Vfs for ArchiveVfs {
         Ok(Box::new(t))
     }
     fn read_link(&self, path: &VfsPath) -> VfsResult<OsString> {
-        let n = self.tree.get(path)?;
+        let n = self.node(path)?;
         if !n.meta.kind.is_symlink() {
             return Err(VfsError::new(VfsErrorKind::InvalidInput, "not a symbolic link").at(path));
         }

@@ -1625,6 +1625,51 @@ fn a_copy_made_by_the_server_is_not_a_verified_one() {
     }
 }
 
+/// The server copies by itself, but the same rules hold: nothing newer than
+/// what the user has agreed to is replaced, and the time stays.
+#[test]
+fn a_copy_made_by_the_server_keeps_the_rules() {
+    for exchanged in [false, true] {
+        let e = env();
+        put(&e.a, &[("from/f", "new content"), ("to/f", "old")]);
+        let old = SystemTime::now() - std::time::Duration::from_secs(5000);
+        fs::File::options()
+            .write(true)
+            .open(e.a.join("from/f"))
+            .unwrap()
+            .set_modified(old)
+            .unwrap();
+        let v = Faulty::new(&e.a);
+        v.copies.store(true, Relaxed);
+        let mut t = transfer(&e.a, &e.b, false);
+        (t.src, t.dst, t.dst_dir) = (v.clone(), v.clone(), VfsPath::posix("/to"));
+        t.items = list(&*v, &VfsPath::posix("/from"));
+        let (to, asked) = (e.a.join("to/f"), AtomicU32::new(0));
+        run(&t, {
+            let to = to.clone();
+            move |_| match asked.fetch_add(1, Relaxed) {
+                0 => {
+                    if exchanged {
+                        fs::write(&to, "somebody's newer text").unwrap();
+                    }
+                    Answer::Overwrite
+                }
+                _ => Answer::Skip,
+            }
+        })
+        .unwrap();
+        let text = fs::read_to_string(&to).unwrap();
+        assert_eq!(text, if exchanged { "somebody's newer text" } else { "new content" });
+        assert_eq!(v.copied.load(Relaxed), !exchanged as u32);
+        if !exchanged {
+            assert_eq!(
+                fs::metadata(&to).unwrap().modified().unwrap(),
+                t.items[0].meta.modified.unwrap()
+            );
+        }
+    }
+}
+
 /// The place where the last file has really got to.
 #[test]
 fn tells_where_the_file_was_stored() {

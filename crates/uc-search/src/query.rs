@@ -134,9 +134,11 @@ impl SizeFilter {
     }
 
     fn matches(&self, size: u64) -> bool {
-        let limit = self.value.saturating_mul(self.unit);
+        // A changed file with stored searches may say zero.
+        let unit = self.unit.max(1);
+        let limit = self.value.saturating_mul(unit);
         match self.cmp {
-            SizeCmp::Equal => size / self.unit == self.value,
+            SizeCmp::Equal => size / unit == self.value,
             SizeCmp::Less => size < limit,
             SizeCmp::Greater => size > limit,
         }
@@ -305,6 +307,8 @@ mod tests {
         assert!(f("=0").matches(0));
         assert!(SizeFilter::parse("> 1 xb").is_none() && SizeFilter::parse(">").is_none());
         assert!(!f("> 99999999999 t").matches(u64::MAX));
+        // From a file that somebody has changed.
+        assert!(SizeFilter { unit: 0, ..f("=5") }.matches(5));
     }
 
     #[test]

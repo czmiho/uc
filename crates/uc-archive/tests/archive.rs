@@ -937,6 +937,25 @@ fn deletes_behind_a_linked_directory_of_a_zip() {
     assert!(fs::read(&arc).unwrap() == before);
 }
 
+/// A link is read in the same way wherever the path to it leads.
+#[cfg(unix)]
+#[test]
+fn a_link_behind_a_linked_directory_is_read() {
+    let d = tempfile::tempdir().unwrap();
+    let src = d.path().join("src");
+    fs::create_dir_all(src.join("real")).unwrap();
+    std::os::unix::fs::symlink("target", src.join("real/sym")).unwrap();
+    std::os::unix::fs::symlink("real", src.join("way")).unwrap();
+    for name in ["x.zip", "x.tar"] {
+        let arc = d.path().join(name);
+        pack_dir(&src, &arc, None);
+        let v = open(&arc, None).unwrap();
+        for p in ["/real/sym", "/way/sym"] {
+            assert_eq!(v.read_link(&VfsPath::posix(p)).unwrap(), "target", "{name} {p}");
+        }
+    }
+}
+
 /// Different on the disk, but one name in the archive.
 #[cfg(target_os = "linux")]
 #[test]

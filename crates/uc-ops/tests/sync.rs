@@ -531,6 +531,19 @@ fn only_the_chosen_spelling_is_synchronized() {
     }
 }
 
+/// The user has left out a directory, but not the empty one inside it.
+#[test]
+fn an_empty_directory_brings_the_ones_around_it() {
+    let t = Two::new();
+    fs::create_dir_all(t.p("l/a/b")).unwrap();
+    put(&t.p("l/z"), "z", 0);
+    let mut items = t.compare(&SyncOptions::default());
+    items.retain(|i| ["a/b", "z"].contains(&&*i.name()));
+    assert_eq!(items.len(), 2);
+    t.execute(&items);
+    assert!(t.p("r/a/b").is_dir() && t.p("r/z").exists());
+}
+
 /// A local disk where something happens around the work of others.
 struct Local {
     /// This happens when the path of a file is asked for that many more times.

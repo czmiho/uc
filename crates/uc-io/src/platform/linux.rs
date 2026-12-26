@@ -42,6 +42,10 @@ pub fn explain(_: &Path, e: io::Error) -> io::Error {
 }
 
 pub fn copy_extended(src: &Path, dst: &Path, warnings: &mut Vec<String>) {
+    // Most files have none.
+    if rfs::llistxattr(src, &mut [0u8; 256][..]).is_ok_and(|n| n == 0) {
+        return;
+    }
     let mut names = vec![0u8; 64 * 1024];
     let n = match rfs::llistxattr(src, &mut names[..]) {
         Ok(n) => n,

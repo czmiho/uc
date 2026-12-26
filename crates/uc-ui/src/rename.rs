@@ -397,13 +397,14 @@ impl Renamer {
     /// The list of new names in a text editor, one per line.
     fn edit_names(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let names: Vec<_> = self.list.iter().map(|p| p.new.clone()).collect();
-        let editor = self.app.read(cx).config.editor.clone();
+        let config = &self.app.read(cx).config;
+        let (editor, terminal) = (config.editor.clone(), config.terminal.clone());
         let file = match temp_slot().map(|d| d.join("names.txt")) {
             Ok(f) => f,
             Err(e) => return notify_error(e, window, cx),
         };
-        if let Err(e) =
-            std::fs::write(&file, names.join("\n")).and_then(|()| launch::edit(&file, &editor))
+        if let Err(e) = std::fs::write(&file, names.join("\n"))
+            .and_then(|()| launch::edit(&file, &editor, &terminal))
         {
             return notify_error(e, window, cx);
         }

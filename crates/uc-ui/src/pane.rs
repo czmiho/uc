@@ -343,7 +343,7 @@ impl Commander {
                         }))
                         .on_drop(cx.listener(move |a, d: &ExternalPaths, w, cx| {
                             let place = (a.place(side).0, to.clone());
-                            dialogs::drop_files(a, side, place, d.paths().to_vec(), w, cx);
+                            dialogs::drop_files(a, place, d.paths().to_vec(), w, cx);
                         }))
                 }),
         )
@@ -655,7 +655,7 @@ impl Commander {
                     }))
                     .on_drop(cx.listener(move |a, d: &ExternalPaths, w, cx| {
                         let to = a.place(side);
-                        dialogs::drop_files(a, side, to, d.paths().to_vec(), w, cx);
+                        dialogs::drop_files(a, to, d.paths().to_vec(), w, cx);
                     }))
                     .map(|d| {
                         if s.tabs.current().brief {

@@ -357,6 +357,13 @@ pub fn save<T: Serialize>(file: &Path, value: &T) -> io::Result<()> {
     write_atomic(file, s.as_bytes(), false)
 }
 
+/// For what is stored often and could be lost: does not wait for the disk,
+/// which may take seconds while large files are copied.
+pub fn save_soon<T: Serialize>(file: &Path, value: &T) -> io::Result<()> {
+    let s = toml::to_string_pretty(value).map_err(io::Error::other)?;
+    replace(file, s.as_bytes(), false, false)
+}
+
 /// Settings that several running copies of the application share.
 pub struct Shared<T> {
     file: std::path::PathBuf,
@@ -506,6 +513,10 @@ pub fn write_new(file: &Path, data: &[u8]) -> io::Result<()> {
 /// Replace a file so that a crash leaves either the old or the new content.
 /// `private` restricts it to the current user before any byte is written.
 pub fn write_atomic(file: &Path, data: &[u8], private: bool) -> io::Result<()> {
+    replace(file, data, private, true)
+}
+
+fn replace(file: &Path, data: &[u8], private: bool, wait: bool) -> io::Result<()> {
     let dir = file.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or(Path::new("."));
     std::fs::create_dir_all(dir)?;
     let mut o = std::fs::OpenOptions::new();
@@ -531,7 +542,9 @@ pub fn write_atomic(file: &Path, data: &[u8], private: bool) -> io::Result<()> {
     };
     let done = (|| {
         f.write_all(data)?;
-        f.sync_all()?;
+        if wait {
+            f.sync_all()?;
+        }
         drop(f);
         std::fs::rename(&tmp, file)
     })();
