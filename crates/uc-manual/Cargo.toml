@@ -1,0 +1,15 @@
+[package]
+name = "uc-manual"
+description = "User manual, an HTML file for each language"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+uc-core.workspace = true
+uc-i18n.workspace = true

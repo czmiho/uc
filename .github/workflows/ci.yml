@@ -1,0 +1,85 @@
+name: CI
+
+on:
+  push:
+    branches: [main, master]
+  pull_request:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        # The macOS runner is aarch64.
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v7
+      - name: Linux libraries
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            clang lld cmake pkg-config libasound2-dev libfontconfig-dev \
+            libwayland-dev libx11-xcb-dev libxkbcommon-x11-dev libzstd-dev \
+            libvulkan1 libssl-dev openssh-sftp-server p7zip-full zip
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo build --workspace --locked
+      - name: Tests
+        shell: bash
+        run: cargo test --workspace --locked --no-fail-fast 2>&1 | tee test.log
+      # The log is only for those who are signed in, notes at the run for everyone.
+      - name: What failed
+        if: failure()
+        shell: bash
+        run: grep -aE -A8 "panicked at|^error" test.log | head -c 3500 | awk 'BEGIN { printf "::error title=Tests::" } { printf "%s%%0A", $0 }'
+
+  # Copying must also work where README and readme are two files.
+  apfs-case-sensitive:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: Swatinem/rust-cache@v2
+      - name: Create a case-sensitive volume
+        run: |
+          hdiutil create -size 2g -fs "Case-sensitive APFS" -volname uctest /tmp/uctest.dmg
+          hdiutil attach /tmp/uctest.dmg
+      - name: Tests
+        shell: bash
+        run: TMPDIR=/Volumes/uctest cargo test --locked --no-fail-fast -p uc-io -p uc-ops -p uc-mrt -p uc-search 2>&1 | tee test.log
+      - name: What failed
+        if: failure()
+        shell: bash
+        run: grep -aE -A8 "panicked at|^error" test.log | head -c 3500 | awk 'BEGIN { printf "::error title=Tests::" } { printf "%s%%0A", $0 }'
+
+  lint:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: Linux libraries
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            clang lld cmake pkg-config libasound2-dev libfontconfig-dev \
+            libwayland-dev libx11-xcb-dev libxkbcommon-x11-dev libzstd-dev libssl-dev
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo fmt --all --check
+      - run: cargo clippy --workspace --all-targets --locked -- -D warnings
+
+  licenses:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: EmbarkStudios/cargo-deny-action@v2
+        with:
+          command: check licenses bans sources advisories

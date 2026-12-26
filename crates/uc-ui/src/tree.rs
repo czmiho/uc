@@ -1,0 +1,467 @@
+//! Alt+F10: the directory tree. Directories are read when they are opened;
+//! typed letters look for a name in the whole tree.
+
+use crate::prelude::*;
+use std::{
+    collections::{HashMap, HashSet, VecDeque},
+    ops::Range,
+    rc::Rc,
+    time::Duration,
+};
+use uc_core::{VfsPath, VfsRef, VfsResult, natural::NaturalKey, text::fold};
+
+const LINE: Pixels = px(20.);
+const PAGE: usize = 18;
+const MAX_HITS: usize = 500;
+
+type Pick = Rc<dyn Fn(VfsPath, &mut Window, &mut App)>;
+
+#[derive(Clone)]
+struct Dir {
+    path: VfsPath,
+    name: String,
+}
+
+pub struct Tree {
+    vfs: VfsRef,
+    root: Dir,
+    /// Where the user was; the search begins there.
+    start: VfsPath,
+    hidden: bool,
+    children: HashMap<VfsPath, Vec<Dir>>,
+    open: HashSet<VfsPath>,
+    /// What is on the screen, with the depth.
+    rows: Vec<(usize, Dir)>,
+    cursor: usize,
+    filter: String,
+    hits: Vec<Dir>,
+    work: Work,
+    searching: bool,
+    /// Directories are being read, how many times over.
+    loading: u32,
+    error: Option<String>,
+    scroll: UniformListScrollHandle,
+    focus: FocusHandle,
+    dialog: Option<component::dialog::DialogId>,
+    pick: Pick,
+}
+
+/// The directories in `p`, sorted. Links are left out, they may lead in circles.
+/// `way` is where the user already is, even when that is hidden.
+fn read(vfs: &VfsRef, p: &VfsPath, hidden: bool, way: &[VfsPath]) -> VfsResult<Vec<Dir>> {
+    let mut all = vfs.read_dir(p)?;
+    // It may be written in another way than on the disk: `c:\windows`, `PROGRA~1`.
+    let next = way.iter().find(|w| w.parent().as_ref() == Some(p));
+    if let Some(next) = next.filter(|n| all.iter().all(|e| e.path != **n)) {
+        let id = |p: &VfsPath| vfs.symlink_metadata(p).ok()?.id;
+        if let Some(wanted) = id(next)
+            && let Some(e) = all.iter_mut().find(|e| e.meta.is_dir() && id(&e.path) == Some(wanted))
+        {
+            e.path = next.clone();
+        }
+    }
+    let mut l: Vec<_> = all
+        .into_iter()
+        .filter(|e| way.contains(&e.path) || (e.meta.is_dir() && (hidden || !e.meta.hidden)))
+        .map(|e| Dir { name: e.display_name(), path: e.path })
+        .collect();
+    l.sort_by_cached_key(|d| NaturalKey::new(&d.name));
+    Ok(l)
+}
+
+/// Endless or meaningless places of the running system.
+fn is_virtual(vfs: &VfsRef, p: &VfsPath) -> bool {
+    let system = |p: &str| ["/proc", "/sys", "/dev"].contains(&p);
+    match vfs.local_path(p) {
+        Some(p) => cfg!(target_os = "linux") && p.to_str().is_some_and(system),
+        // Most servers run Linux.
+        None => vfs.capabilities().remote && system(&p.to_string()),
+    }
+}
+
+pub fn open(
+    vfs: VfsRef,
+    at: VfsPath,
+    hidden: bool,
+    window: &mut Window,
+    cx: &mut App,
+    pick: impl Fn(VfsPath, &mut Window, &mut App) + 'static,
+) {
+    let mut way = vec![at.clone()];
+    while let Some(up) = way.last().and_then(VfsPath::parent) {
+        way.push(up);
+    }
+    way.reverse();
+    let root = Dir { name: format!("{}{}", vfs.label(), way[0]), path: way[0].clone() };
+    let view = cx.new(|cx| Tree {
+        vfs,
+        rows: vec![(0, root.clone())],
+        root,
+        start: at.clone(),
+        hidden,
+        children: HashMap::new(),
+        open: HashSet::new(),
+        cursor: 0,
+        filter: String::new(),
+        hits: Vec::new(),
+        work: Work::default(),
+        searching: false,
+        loading: 0,
+        error: None,
+        scroll: UniformListScrollHandle::new(),
+        focus: cx.focus_handle(),
+        dialog: None,
+        pick: Rc::new(pick),
+    });
+    let v = view.clone();
+    let id = window.open_dialog(cx, move |d, _, _| {
+        let (ok, cancel) = (v.clone(), v.clone());
+        d.title(t!("cmd-dir-tree"))
+            .w(px(560.))
+            .child(v.clone())
+            .on_ok(move |_, window, cx| {
+                ok.update(cx, |t, cx| t.choose(window, cx));
+                false
+            })
+            .on_cancel(move |_, window, cx| {
+                cancel.update(cx, |t, cx| t.close(window, cx));
+                false
+            })
+    });
+    view.update(cx, |t, cx| {
+        t.dialog = Some(id);
+        t.focus.focus(window, cx);
+        t.load(way, Some(at), cx);
+    });
+}
+
+impl Tree {
+    /// Read directories that are not known yet, and open them.
+    fn load(&mut self, dirs: Vec<VfsPath>, then: Option<VfsPath>, cx: &mut Context<Self>) {
+        self.loading += 1;
+        let (vfs, hidden) = (self.vfs.clone(), self.hidden);
+        let work = blocking(move || {
+            let read = |d: &VfsPath| (read(&vfs, d, hidden, &dirs), d.clone());
+            Ok(dirs.iter().map(read).collect::<Vec<_>>())
+        });
+        cx.spawn(async move |this, cx| {
+            let list = work.await.unwrap_or_default();
+            let _ = this.update(cx, |t, cx| {
+                t.loading -= 1;
+                for (r, d) in list {
+                    match r {
+                        Ok(l) => {
+                            t.children.insert(d.clone(), l);
+                            t.open.insert(d);
+                        }
+                        Err(e) => t.error = Some(e.to_string()),
+                    }
+                }
+                t.rebuild(then);
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    /// The cursor goes to `at`, or stays where it is.
+    fn rebuild(&mut self, at: Option<VfsPath>) {
+        let at = at.or_else(|| self.current().map(|d| d.path.clone()));
+        self.rows.clear();
+        if self.filter.is_empty() {
+            let mut stack = vec![(0, self.root.clone())];
+            while let Some((depth, d)) = stack.pop() {
+                if self.open.contains(&d.path) {
+                    let below = self.children.get(&d.path).into_iter().flatten();
+                    stack.extend(below.rev().map(|c| (depth + 1, c.clone())));
+                }
+                self.rows.push((depth, d));
+            }
+        } else {
+            self.rows.extend(self.hits.iter().map(|d| (0, d.clone())));
+        }
+        let found = at.and_then(|p| self.rows.iter().position(|(_, d)| d.path == p));
+        self.cursor = found.unwrap_or(self.cursor).min(self.rows.len().saturating_sub(1));
+        self.scroll.scroll_to_item(self.cursor, ScrollStrategy::Center);
+    }
+
+    fn current(&self) -> Option<&Dir> {
+        self.rows.get(self.cursor).map(|(_, d)| d)
+    }
+
+    fn toggle(&mut self, p: VfsPath, cx: &mut Context<Self>) {
+        self.error = None;
+        if self.open.remove(&p) {
+            self.rebuild(Some(p));
+        } else if self.children.contains_key(&p) {
+            self.open.insert(p.clone());
+            self.rebuild(Some(p));
+        } else {
+            self.load(vec![p.clone()], Some(p), cx);
+        }
+        cx.notify();
+    }
+
+    fn choose(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(p) = self.current().map(|d| d.path.clone()) else { return };
+        let pick = self.pick.clone();
+        self.close(window, cx);
+        window.defer(cx, move |window, cx| pick(p, window, cx));
+    }
+
+    fn close(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.work = Work::default();
+        if let Some(id) = self.dialog.take() {
+            window.close_dialog_by_id(id, cx);
+        }
+    }
+
+    fn set_filter(&mut self, text: String, cx: &mut Context<Self>) {
+        self.filter = text;
+        self.hits.clear();
+        self.work = Work::default();
+        self.searching = !self.filter.is_empty();
+        self.rebuild(None);
+        cx.notify();
+        if !self.searching {
+            return;
+        }
+        // First what is below the current directory, then what is near the
+        // root, so deep trees do not delay it.
+        let ctx = self.work.ctx();
+        let (vfs, root, hidden) = (self.vfs.clone(), self.root.path.clone(), self.hidden);
+        let (start, text) = (self.start.clone(), fold(&self.filter));
+        let (tx, rx) = async_channel::unbounded();
+        let work = blocking(move || {
+            // The next key usually comes soon.
+            std::thread::sleep(Duration::from_millis(150));
+            let mut queue = VecDeque::from([start.clone()]);
+            let (mut n, mut near) = (0, true);
+            loop {
+                ctx.check()?;
+                let Some(d) = queue.pop_front() else {
+                    if !std::mem::take(&mut near) || start == root {
+                        return Ok(());
+                    }
+                    queue.push_back(root.clone());
+                    continue;
+                };
+                if !near && d == start {
+                    continue;
+                }
+                for c in read(&vfs, &d, hidden, &[]).unwrap_or_default() {
+                    if fold(&c.name).contains(&text) {
+                        let _ = tx.send_blocking(c.clone());
+                        n += 1;
+                        if n == MAX_HITS {
+                            return Ok(());
+                        }
+                    }
+                    if !is_virtual(&vfs, &c.path) {
+                        queue.push_back(c.path);
+                    }
+                }
+            }
+        });
+        let wanted = self.filter.clone();
+        cx.spawn(async move |this, cx| {
+            while let Ok(first) = rx.recv().await {
+                let mut new = vec![first];
+                while let Ok(d) = rx.try_recv() {
+                    new.push(d);
+                }
+                let go_on = this.update(cx, |t, cx| {
+                    if t.filter != wanted {
+                        return false;
+                    }
+                    t.hits.append(&mut new);
+                    t.rebuild(None);
+                    cx.notify();
+                    true
+                });
+                if !go_on.unwrap_or(false) {
+                    return;
+                }
+            }
+            let _ = work.await;
+            let _ = this.update(cx, |t, cx| {
+                if t.filter == wanted {
+                    t.searching = false;
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
+    }
+
+    fn key(&mut self, e: &KeyDownEvent, cx: &mut Context<Self>) {
+        let last = self.rows.len().saturating_sub(1);
+        let tree = self.filter.is_empty();
+        let here = self.current().map(|d| d.path.clone());
+        match e.keystroke.key.as_str() {
+            "down" => self.cursor = (self.cursor + 1).min(last),
+            "up" => self.cursor = self.cursor.saturating_sub(1),
+            "pagedown" => self.cursor = (self.cursor + PAGE).min(last),
+            "pageup" => self.cursor = self.cursor.saturating_sub(PAGE),
+            "home" => self.cursor = 0,
+            "end" => self.cursor = last,
+            "right" if tree => match here {
+                Some(p) if !self.open.contains(&p) => self.toggle(p, cx),
+                _ => self.cursor = (self.cursor + 1).min(last),
+            },
+            "left" if tree => match here {
+                Some(p) if self.open.contains(&p) => self.toggle(p, cx),
+                Some(p) => {
+                    let up = p.parent();
+                    let up = up.and_then(|u| self.rows.iter().position(|(_, d)| d.path == u));
+                    self.cursor = up.unwrap_or(self.cursor);
+                }
+                None => {}
+            },
+            "backspace" => {
+                let mut s = self.filter.clone();
+                s.pop();
+                self.set_filter(s, cx);
+            }
+            _ => match crate::keys::typed(&e.keystroke) {
+                Some(s) => self.set_filter(format!("{}{s}", self.filter), cx),
+                None => return,
+            },
+        }
+        self.scroll.scroll_to_item(self.cursor, ScrollStrategy::Nearest);
+        cx.stop_propagation();
+        cx.notify();
+    }
+
+    fn lines(&mut self, range: Range<usize>, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let c = colors(cx);
+        let tree = self.filter.is_empty();
+        range
+            .filter_map(|i| {
+                let (depth, d) = self.rows.get(i)?;
+                let on = i == self.cursor;
+                let open = self.open.contains(&d.path);
+                let empty = self.children.get(&d.path).is_some_and(Vec::is_empty);
+                let path = d.path.clone();
+                let arrow = match open {
+                    true => IconName::ChevronDown,
+                    false => IconName::ChevronRight,
+                };
+                let icon = if open { IconName::FolderOpen } else { IconName::Folder };
+                let label = if tree { d.name.clone() } else { d.path.to_string() };
+                Some(
+                    h_flex()
+                        .id(("dir", i))
+                        .w_full()
+                        .h(LINE)
+                        .pl(px(4. + 16. * *depth as f32))
+                        .gap_1()
+                        .when(on, |x| x.bg(c.cursor).text_color(c.cursor_text))
+                        .when(tree, |x| {
+                            x.child(
+                                div()
+                                    .id(("arrow", i))
+                                    .w(px(14.))
+                                    .when(!empty, |x| x.child(Icon::from(arrow).size(px(12.))))
+                                    .on_click(
+                                        cx.listener(move |t, _, _, cx| t.toggle(path.clone(), cx)),
+                                    ),
+                            )
+                        })
+                        .child(Icon::from(icon).size(px(14.)).text_color(c.gold))
+                        .child(div().flex_1().min_w_0().truncate().child(label))
+                        .on_mouse_down(
+                            MouseButton::Left,
+                            cx.listener(move |t, e: &MouseDownEvent, window, cx| {
+                                t.cursor = i;
+                                t.focus.focus(window, cx);
+                                if e.click_count == 2 {
+                                    t.choose(window, cx);
+                                }
+                                cx.notify();
+                            }),
+                        )
+                        .into_any_element(),
+                )
+            })
+            .collect()
+    }
+}
+
+impl Render for Tree {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let c = colors(cx);
+        let status = match (&self.error, self.filter.is_empty()) {
+            (Some(e), _) => e.clone(),
+            _ if self.loading > 0 => t!("loading"),
+            (_, true) => t!("tree-help"),
+            _ => {
+                let s = t!("quick-search", text = self.filter.clone());
+                let n = self.hits.len() as i64;
+                match self.searching {
+                    true => format!("{s}   {} …", t!("directories", count = n)),
+                    false => format!("{s}   {}", t!("directories", count = n)),
+                }
+            }
+        };
+        v_flex()
+            .id("tree")
+            .gap_2()
+            .track_focus(&self.focus)
+            .on_key_down(cx.listener(|t, e, _, cx| t.key(e, cx)))
+            .child(
+                div()
+                    .id("tree-list")
+                    .test_support()
+                    .h(LINE * PAGE as f32)
+                    .relative()
+                    .bg(c.panel)
+                    .border_1()
+                    .border_color(c.border)
+                    .child(
+                        uniform_list(
+                            "dirs",
+                            self.rows.len(),
+                            cx.processor(|t, r, _, cx| t.lines(r, cx)),
+                        )
+                        .track_scroll(&self.scroll)
+                        .size_full(),
+                    )
+                    .vertical_scrollbar(&self.scroll),
+            )
+            .child(
+                div()
+                    .text_sm()
+                    .truncate()
+                    .child(self.current().map(|d| d.path.to_string()).unwrap_or_default()),
+            )
+            .child(
+                h_flex()
+                    .gap_2()
+                    .child(
+                        div()
+                            .id(if self.loading > 0 { "tree-loading" } else { "tree-status" })
+                            .test_support()
+                            .flex_1()
+                            .min_w_0()
+                            .truncate()
+                            .text_xs()
+                            .text_color(if self.error.is_some() { c.error } else { c.dim })
+                            .child(status),
+                    )
+                    .child(
+                        Button::new("ok")
+                            .small()
+                            .primary()
+                            .label(t!("ok"))
+                            .on_click(cx.listener(|t, _, w, cx| t.choose(w, cx))),
+                    )
+                    .child(
+                        Button::new("cancel")
+                            .small()
+                            .label(t!("cancel"))
+                            .on_click(cx.listener(|t, _, w, cx| t.close(w, cx))),
+                    ),
+            )
+    }
+}

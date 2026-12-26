@@ -1,0 +1,23 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+  <defs>
+    <linearGradient id="back" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#5b7ee5"/>
+      <stop offset="1" stop-color="#213a8c"/>
+    </linearGradient>
+  </defs>
+  <rect x="100" y="100" width="824" height="824" rx="185" fill="url(#back)"/>
+  <!-- the active panel, with the cursor -->
+  <rect x="176" y="228" width="324" height="568" rx="40" fill="#ffffff"/>
+  <path d="M176 332v-64a40 40 0 0 1 40-40h244a40 40 0 0 1 40 40v64z" fill="#ffb02e"/>
+  <rect x="216" y="380" width="236" height="48" rx="24" fill="#aebbd9"/>
+  <rect x="176" y="460" width="324" height="104" fill="#ffe3ac"/>
+  <rect x="216" y="488" width="176" height="48" rx="24" fill="#d98a00"/>
+  <rect x="216" y="596" width="204" height="48" rx="24" fill="#aebbd9"/>
+  <rect x="216" y="692" width="140" height="48" rx="24" fill="#aebbd9"/>
+  <!-- the other one -->
+  <rect x="524" y="228" width="324" height="568" rx="40" fill="#dbe3f6"/>
+  <path d="M524 332v-64a40 40 0 0 1 40-40h244a40 40 0 0 1 40 40v64z" fill="#93a8e0"/>
+  <rect x="564" y="380" width="156" height="48" rx="24" fill="#9badd6"/>
+  <rect x="564" y="488" width="228" height="48" rx="24" fill="#9badd6"/>
+  <rect x="564" y="596" width="124" height="48" rx="24" fill="#9badd6"/>
+</svg>

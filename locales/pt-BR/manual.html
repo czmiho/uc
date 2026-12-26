@@ -1,0 +1,814 @@
+<template id="labels" data-title="Ultimate Commander: {{cmd-manual}}" data-search="Pesquisar no manual" data-contents="Conteúdo" data-system="Sistema operacional" data-theme="{{cmd-toggle-theme}}" data-none="Nada encontrado. Tente com menos palavras ou com palavras mais curtas."></template>
+
+<header>
+<h1>Ultimate Commander</h1>
+<p>{{cmd-manual}}, versão {{version}}</p>
+</header>
+
+<section id="start">
+<h2>Primeiros passos</h2>
+<p>O Ultimate Commander é um gerenciador de arquivos com dois painéis lado a lado. Em um estão os arquivos; no outro, o lugar para onde eles devem ir. Essa ideia simples agiliza quase todo o trabalho com arquivos: você sempre vê as duas pontas de uma cópia e não precisa arrastar nada por uma área de trabalho cheia de janelas.</p>
+<p>Quase tudo pode ser feito só com o teclado, e igualmente bem com o mouse. Se você já usou o Total Commander, seus dedos conhecem a maioria dos atalhos; <a href="#from-tc">o que é diferente</a> tem um capítulo próprio.</p>
+
+<h3 id="window">A janela</h3>
+<figure>
+<div class="scroll"><div class="win" aria-hidden="true">
+<div class="row"><b class="n">1</b><div>{{menu-files}}</div><div>{{menu-mark}}</div><div>{{menu-commands}}</div><div>{{menu-net}}</div><div>{{menu-show}}</div><div>{{menu-options}}</div><div>{{menu-help}}</div></div>
+<div class="row icons"><b class="n">2</b><i></i></div>
+<div class="panels">
+<div>
+<div class="row"><b class="n">3</b><div data-os="linux mac"><span class="chip">/</span> <span class="chip">~</span> <span class="chip">usb</span></div><div data-os="windows"><span class="chip">C:</span> <span class="chip">D:</span> <span class="chip">E:</span></div></div>
+<div class="row"><b class="n">4</b><span class="chip">photos</span><span class="off">music</span><span class="off">+</span></div>
+<div class="row now"><b class="n">5</b><div data-os="linux">/home/joe/photos</div><div data-os="windows">C:\Users\joe\photos</div><div data-os="mac">/Users/joe/photos</div></div>
+<div class="cols heads"><div><b class="n">6</b> {{column-name}}</div><div>{{column-ext}}</div><div>{{column-size}}</div><div>{{column-date}}</div></div>
+<div class="files">
+<div class="cols"><div>..</div><div></div><div>{{dir-mark}}</div><div></div></div>
+<div class="cols"><div>summer</div><div></div><div>{{dir-mark}}</div><div>2026-08-02</div></div>
+<div class="cols on"><div>beach</div><div>jpg</div><div>3 481 220</div><div>2026-07-14</div></div>
+<div class="cols at"><div><b class="n">7</b> forest</div><div>jpg</div><div>2 950 113</div><div>2026-07-15</div></div>
+<div class="cols on"><div>lake</div><div>jpg</div><div>4 120 006</div><div>2026-07-19</div></div>
+</div>
+<div class="row"><b class="n">8</b><span class="off">7 601 226 / 10 551 339</span></div>
+</div>
+<div>
+<div class="row"><div data-os="linux mac"><span class="chip">/</span> <span class="chip">~</span> <span class="chip">usb</span></div><div data-os="windows"><span class="chip">C:</span> <span class="chip">D:</span> <span class="chip">E:</span></div></div>
+<div class="row"><span class="chip">backup</span><span class="off">+</span></div>
+<div class="row"><div data-os="linux">/media/joe/usb/backup</div><div data-os="windows">E:\backup</div><div data-os="mac">/Volumes/usb/backup</div></div>
+<div class="cols heads"><div>{{column-name}}</div><div>{{column-ext}}</div><div>{{column-size}}</div><div>{{column-date}}</div></div>
+<div class="files">
+<div class="cols"><div>..</div><div></div><div>{{dir-mark}}</div><div></div></div>
+<div class="cols"><div>2024</div><div></div><div>{{dir-mark}}</div><div>2025-01-03</div></div>
+<div class="cols"><div>2025</div><div></div><div>{{dir-mark}}</div><div>2026-01-02</div></div>
+<div class="cols"><div>list</div><div>txt</div><div>1 204</div><div>2026-01-02</div></div>
+<div class="cols"><div>readme</div><div>md</div><div>388</div><div>2025-01-03</div></div>
+</div>
+<div class="row"><span class="off">0 / 1 592</span></div>
+</div>
+</div>
+<div class="row"><b class="n">9</b><div class="line"></div></div>
+<div class="row keys"><b class="n">10</b><span>F3 {{cmd-view}}</span><span>F4 {{cmd-edit}}</span><span>F5 {{cmd-copy}}</span><span>F6 {{cmd-move}}</span><span>F7 {{cmd-make-dir}}</span><span>F8 {{cmd-delete}}</span></div>
+</div></div>
+<figcaption>O painel esquerdo está ativo: o caminho dele está colorido. Dois arquivos estão marcados e o cursor está em um terceiro.</figcaption>
+</figure>
+<ol class="legend">
+<li><b>Menu principal.</b> Cada comando aparece com seu atalho. Abra-o com {{key:main-menu}}.</li>
+<li><b>{{bar-tools}}.</b> Os comandos mais comuns; aponte para um botão para ver o nome dele.</li>
+<li><b>{{bar-volumes}}.</b> Unidades, diretório pessoal, servidores conectados e espaço livre.</li>
+<li><b>{{bar-tabs}}.</b> Cada painel pode ter vários diretórios abertos.</li>
+<li><b>Caminho.</b> Clique em uma parte dele para ir até lá, ou no espaço vazio depois dele para digitar um caminho.</li>
+<li><b>Títulos das colunas.</b> Um clique ordena; outro inverte a ordem.</li>
+<li><b>Arquivos.</b> O cursor mostra o arquivo atual. Os arquivos marcados têm outra cor.</li>
+<li><b>Linha de status.</b> Quanto está marcado e quanto há no total.</li>
+<li><b>{{bar-line}}.</b> Executa um comando no diretório atual.</li>
+<li><b>{{bar-keys}}.</b> Também podem ser clicadas. Segure <kbd data-os="linux windows">Ctrl</kbd><kbd data-os="mac">⌘</kbd>, <kbd data-os="linux windows">Alt</kbd><kbd data-os="mac">⌥</kbd> ou <kbd data-os="linux windows">Shift</kbd><kbd data-os="mac">⇧</kbd> para ver o que elas fazem nesse caso.</li>
+</ol>
+<p>As barras de que você não precisa podem ser desativadas nas <a href="#settings">configurações</a>. Em uma janela estreita, as colunas de data e atributos dão lugar aos nomes.</p>
+
+<h3 id="first-copy">Sua primeira cópia</h3>
+<ol>
+<li>Em um painel, vá até o diretório que contém os arquivos. As setas movem o cursor, {{key1:open}} entra em um diretório e {{key1:go-up}} sai dele.</li>
+<li>Passe para o outro painel com {{key1:switch-panel}} e vá até o lugar onde os arquivos devem ficar.</li>
+<li>Volte com {{key1:switch-panel}} e marque os arquivos com {{key:toggle-select-size}}. Para um único arquivo, basta colocar o cursor nele.</li>
+<li>Pressione {{key:copy}}. O outro painel já está preenchido como destino, então só falta confirmar com <kbd>Enter</kbd>.</li>
+</ol>
+<p>Mover, com {{key:move}}, funciona do mesmo jeito. A regra que vale no programa inteiro é esta: <strong>um comando age sobre os arquivos marcados ou, se não houver nenhum, sobre o arquivo sob o cursor, e o outro painel é o destino.</strong></p>
+
+<h3 id="dialogs">Caixas de diálogo</h3>
+<p><kbd>Enter</kbd> confirma e <kbd>Esc</kbd> cancela. Os campos lembram os valores anteriores: <kbd>↑</kbd> e <kbd>↓</kbd> passam por eles. Ao lado de um campo de diretório há um botão para escolhê-lo em uma árvore. O que é menos usado fica atrás do botão <b>{{options}}</b>.</p>
+
+<h3 id="about-manual">Sobre este manual</h3>
+<p>Ele mostra os atalhos originais e as partes que se aplicam ao seu sistema. O seletor no alto mostra o mesmo para outro sistema. Se você mudou um atalho, encontrará o atual no menu principal.</p>
+<aside class="tip" data-os="linux"><p>O Linux é o sistema em que o Ultimate Commander é desenvolvido e mais testado.</p></aside>
+<aside class="warn" data-os="windows"><p>A versão para Windows é mais nova que a do Linux e foi muito menos usada no dia a dia. Experimente-a primeiro com arquivos dos quais você tenha uma cópia.</p></aside>
+<aside class="warn" data-os="mac"><p>A versão para macOS é nova. Ela passa nos testes em um Mac de verdade, mas quase ninguém a usou ainda. Experimente-a primeiro com arquivos dos quais você tenha uma cópia.</p></aside>
+</section>
+
+<section id="move">
+<h2>Navegar</h2>
+<table>
+<thead><tr><th>Para</th><th>Pressione</th></tr></thead>
+<tbody>
+<tr><td>entrar em um diretório ou arquivo compactado, abrir um arquivo</td><td>{{key:open}} ou um clique duplo</td></tr>
+<tr><td>ir para o diretório superior</td><td>{{key:go-up}}</td></tr>
+<tr><td>ir para o diretório raiz</td><td>{{key:go-root}}</td></tr>
+<tr><td>voltar e avançar</td><td>{{key:history-back}}, {{key:history-forward}}</td></tr>
+<tr><td>digitar um caminho</td><td>{{key:edit-path}}</td></tr>
+<tr><td>mostrar o diretório sob o cursor no painel esquerdo ou direito</td><td>{{key:open-in-left}}, {{key:open-in-right}}</td></tr>
+<tr><td>mostrar o mesmo diretório no outro painel</td><td>{{key:same-path}}</td></tr>
+<tr><td>trocar os painéis de lugar</td><td>{{key:swap-panels}}</td></tr>
+</tbody>
+</table>
+<p>Arquivos comuns são abertos no programa que o seu sistema usa para eles. Um caminho digitado pode começar com <code>~</code>, o seu diretório pessoal, e também pode ser o de um arquivo: o cursor vai até ele.</p>
+<p>Os diretórios locais são lidos de novo quando você volta à janela. Para todo o resto, ou quando quiser, pressione {{key1:refresh}}.</p>
+
+<h3 id="quick-search">Pesquisa rápida</h3>
+<p>Basta começar a digitar o nome. O cursor salta para o próximo arquivo que começa com essas letras; uma letra que não levaria a lugar nenhum não é aceita. <kbd>Backspace</kbd> apaga uma letra e <kbd>Esc</kbd> encerra a pesquisa.</p>
+
+<h3 id="filter">{{cmd-quick-filter}}</h3>
+<p>{{key:quick-filter}} abre um campo abaixo do painel, e só ficam visíveis os arquivos que contêm o texto. Máscaras também funcionam: <code>*.jpg</code>. <kbd>Enter</kbd> volta à lista e mantém o filtro; <kbd>Esc</kbd> o remove. Os arquivos escondidos pelo filtro perdem a marcação, então você nunca trabalha com algo que não está vendo.</p>
+
+<h3 id="drives"><span data-os="linux mac">Discos e volumes</span><span data-os="windows">Unidades e compartilhamentos</span></h3>
+<p>{{key:volumes-left}} e {{key:volumes-right}} abrem a lista de unidades do painel esquerdo e do direito; a primeira letra escolhe uma. Os mesmos lugares estão na barra acima de cada painel, incluindo os servidores conectados.</p>
+<p data-os="linux">No Linux não há letras de unidade. A barra mostra a raiz <code>/</code>, o seu diretório pessoal <code>~</code> e os discos e compartilhamentos de rede montados em <code>/media</code>, <code>/run/media</code> e <code>/mnt</code>. Quem os monta é o seu ambiente de área de trabalho, ou você; depois disso, um clique direito oferece <b>{{volume-eject}}</b> ou, para um compartilhamento de rede, <b>{{volume-disconnect}}</b>.</p>
+<p data-os="mac">No macOS não há letras de unidade. A barra mostra a raiz <code>/</code>, o seu diretório pessoal <code>~</code> e tudo o que está em <code>/Volumes</code>. Um clique direito em um volume oferece <b>{{volume-eject}}</b>.</p>
+<p data-os="mac">O macOS mostra programas e alguns documentos como um único arquivo, embora sejam diretórios. {{key1:open}} os abre como o Finder faz; <b>{{cmd-package-contents}}</b> no menu de contexto ou {{key:package-contents}} entra neles.</p>
+<p data-os="windows">Um clique direito em uma unidade oferece as propriedades dela e <b>{{volume-eject}}</b> ou <b>{{volume-disconnect}}</b>. Para chegar a um diretório compartilhado, pressione {{key:edit-path}} e digite <code>\\server\share</code>; só <code>\\server</code> mostra o que o servidor compartilha. Se for preciso entrar com usuário e senha, é o Windows que pergunta. <b>{{menu-net}} › {{cmd-map-drive|plain}}</b> dá uma letra de unidade a um compartilhamento.</p>
+<p>Quando um disco desaparece, os painéis que o mostravam voltam ao seu diretório pessoal.</p>
+
+<h3 id="tabs">Abas</h3>
+<p>{{key:new-tab}} abre o diretório atual em uma nova aba, {{key:close-tab}} a fecha, e {{key:next-tab}} e {{key:prev-tab}} passam de uma para outra. O botão do meio do mouse fecha uma aba; o direito abre um menu.</p>
+<p>Uma aba bloqueada com <b>{{tab-lock}}</b> mantém o seu diretório. Se você for para outro lugar a partir dela, uma nova aba será aberta, e ela só pode ser fechada depois de desbloqueada.</p>
+<p>O programa começa com as abas da última vez ou com dois diretórios à sua escolha. Servidores e arquivos compactados não são reabertos; uma aba assim volta ao diretório de onde eles foram abertos.</p>
+
+<h3 id="hotlist">Lugares aos quais você volta</h3>
+<ul>
+<li><b>{{cmd-hotlist}}</b> ({{key:hotlist}}): um menu com os diretórios que você mais usa. <b>{{hotlist-add|plain}}</b> inclui nele aquele em que você está. Uma barra no nome cria um submenu: <code>Trabalho/Faturas</code>. Só podem ser adicionados diretórios deste computador.</li>
+<li><b>{{cmd-dir-history}}</b> ({{key:dir-history}}): por onde você passou ultimamente, incluindo servidores.</li>
+<li><b>{{cmd-dir-tree|plain}}</b> ({{key:dir-tree}}): todos os diretórios, uns dentro dos outros. Digite parte de um nome para procurá-lo na árvore inteira; as setas abrem e fecham os ramos.</li>
+</ul>
+
+<h3 id="views">Exibição e ordem</h3>
+<p><b>{{cmd-view-full}}</b> ({{key:view-full}}) tem todas as colunas; <b>{{cmd-view-brief}}</b> ({{key:view-brief}}), só os nomes, em quantas colunas couberem. Ordene clicando em um título de coluna ou com {{key:sort-name}}, {{key:sort-ext}}, {{key:sort-date}} e {{key:sort-size}}; o mesmo comando mais uma vez inverte a ordem. Os diretórios sempre vêm primeiro, e os números nos nomes são ordenados pelo valor: <code>photo 9</code> vem antes de <code>photo 10</code>.</p>
+<p>{{key:toggle-hidden}} mostra e esconde os arquivos ocultos. <b>{{cmd-dir-sizes}}</b> ({{key:dir-sizes}}) descobre quanto cada diretório ocupa e mostra isso na coluna <b>{{column-size}}</b>.</p>
+
+<h3 id="branch-view">Tudo em uma só lista</h3>
+<p>{{key:branch-view}} mostra em uma única lista todos os arquivos do diretório atual e de tudo o que está dentro dele, como se não houvesse subdiretórios. É prático para achar os maiores arquivos de um projeto ou reunir fotos de muitos diretórios. O mesmo atalho volta à exibição normal.</p>
+
+<h3 id="command-line">{{cmd-command-line}}</h3>
+<p>{{key:command-line}} vai para o campo de baixo. O que você digitar ali é executado no diretório do painel ativo. {{key:insert-name}} insere o nome sob o cursor; {{key:insert-path}}, o caminho completo. <kbd>↑</kbd> e <kbd>↓</kbd> percorrem os comandos anteriores e <kbd>Esc</kbd> volta aos arquivos. <code>cd</code> com um diretório muda o do painel, também em um servidor. Os outros comandos só são executados em diretórios deste computador; se o painel mostrar um servidor ou um arquivo compactado, nada é executado e o seu texto continua no campo.</p>
+<aside class="warn"><p>A linha de comando não mostra o que um comando escreve. Para programas que fazem perguntas, ou cuja saída você queira ler, abra um terminal de verdade no diretório atual com {{key:terminal}}. Em um servidor conectado por SFTP ou SCP, o terminal faz o login nele.</p></aside>
+</section>
+
+<section id="mark">
+<h2>Marcar arquivos</h2>
+<p>Os arquivos marcados têm outra cor, e a linha de status diz quantos são e quanto ocupam.</p>
+<table>
+<thead><tr><th>Para marcar</th><th>Pressione</th></tr></thead>
+<tbody>
+<tr><td>um arquivo; para um diretório, o tamanho também é calculado</td><td>{{key:toggle-select-size}}</td></tr>
+<tr data-os="linux windows"><td>um arquivo e descer uma linha</td><td>{{key:toggle-select}}</td></tr>
+<tr><td>vários arquivos seguidos</td><td>{{key:select-down}}, {{key:select-up}}</td></tr>
+<tr><td>tudo ou nada</td><td>{{key:select-all}}, {{key:unselect-all}}</td></tr>
+<tr><td>o contrário do que está marcado</td><td>{{key:invert-selection}}</td></tr>
+<tr><td>os arquivos do mesmo tipo do atual</td><td>{{key:select-same-ext}}</td></tr>
+<tr><td>por uma máscara, e o inverso</td><td>{{key:select-mask}}, {{key:unselect-mask}}</td></tr>
+<tr><td>os mesmos arquivos da última vez</td><td>{{key:restore-selection}}</td></tr>
+</tbody>
+</table>
+<p data-os="linux"><kbd>Num</kbd> é o teclado numérico. Se você não tiver um, use o menu <b>{{menu-mark}}</b> ou defina seus próprios atalhos.</p>
+<p data-os="windows mac"><kbd>Num</kbd> é o teclado numérico, mas as teclas <kbd>+</kbd>, <kbd>-</kbd> e <kbd>*</kbd> de outras partes do teclado também servem.</p>
+
+<h3 id="mouse">Com o mouse</h3>
+<p>Com os atalhos do Total Commander, <strong>o botão direito marca</strong>: clique em um arquivo ou arraste por cima de vários. Segure o botão por meio segundo para abrir o menu de contexto. Com os atalhos nativos, o botão direito abre o menu na hora, um clique com <kbd data-os="linux windows">Ctrl</kbd><kbd data-os="mac">⌘</kbd> marca um arquivo e um clique com <kbd data-os="linux windows">Shift</kbd><kbd data-os="mac">⇧</kbd>, um intervalo. Você pode escolher qualquer um dos dois jeitos na página <a href="#settings-control">{{page-control}}</a>.</p>
+<p>Os arquivos que você arrasta para o outro painel são copiados, assim como os que você solta aqui vindos de outro programa. Arrastar arquivos para outros programas ainda não é possível. Solte-os sobre um diretório para copiá-los para dentro dele.</p>
+
+<h3 id="masks">Máscaras</h3>
+<p>Uma máscara descreve nomes. <code>*</code> equivale a qualquer coisa e <code>?</code> a exatamente um caractere. Maiúsculas e minúsculas não importam. As mesmas regras valem nos filtros, na pesquisa e onde mais uma máscara for pedida.</p>
+<table>
+<thead><tr><th>Máscara</th><th>Corresponde a</th></tr></thead>
+<tbody>
+<tr><td><code>*.jpg</code></td><td>todos os arquivos com a extensão jpg</td></tr>
+<tr><td><code>*.jpg; *.png</code></td><td>qualquer um dos dois</td></tr>
+<tr><td><code>IMG_????.*</code></td><td>IMG_ e exatamente quatro caracteres, com qualquer extensão</td></tr>
+<tr><td><code>* | *.bak; *.tmp</code></td><td>tudo, menos o que vem depois da barra vertical</td></tr>
+<tr><td><code>*.rs | target\</code></td><td>arquivos com a extensão rs, mas não em diretórios chamados target</td></tr>
+</tbody>
+</table>
+<p>Se não houver ponto e vírgula, as máscaras também podem ser separadas por espaços; um nome que contém espaço precisa então de aspas. Na caixa de diálogo, <b>{{mask-dirs}}</b> marca os diretórios junto, e <b>{{mask-keep}}</b> coloca no topo da lista uma máscara de que você precisa com frequência.</p>
+
+<h3 id="selection-tricks">Lembrar e comparar</h3>
+<ul>
+<li><b>{{cmd-save-selection}}</b> e <b>{{cmd-restore-selection}}</b> se baseiam nos nomes, mesmo em outro diretório. É um jeito fácil de achar o mesmo conjunto de arquivos em outro lugar. A marcação também é lembrada sozinha sempre que um comando a consome.</li>
+<li><b>{{cmd-only-marked}}</b> esconde todo o resto até você escolher o comando de novo.</li>
+<li><b>{{cmd-compare-dirs}}</b> marca nos dois lados o que é mais recente ou falta no outro. Para árvores inteiras, use <a href="#sync">{{cmd-sync-dirs|plain}}</a>.</li>
+<li>{{key:copy-names}} coloca os nomes na área de transferência, um por linha. <b>{{cmd-copy-paths}}</b> faz o mesmo com os caminhos completos.</li>
+</ul>
+</section>
+
+<section id="copy">
+<h2>Copiar e mover</h2>
+<p>{{key:copy}} copia e {{key:move}} move. A caixa de diálogo sugere o diretório do outro painel; você pode mudá-lo. Um nome sem caminho cria uma cópia ao lado do original: digite <code>letter-2.odt</code> para ter uma segunda carta. Com vários arquivos, termine o caminho com uma barra se o diretório ainda não existir. Se o próprio diretório de destino desapareceu, talvez porque falte um disco, o programa pergunta antes de criá-lo.</p>
+<p>Com vários arquivos ou um diretório, a caixa de diálogo também calcula quanto é no total, e <b>{{only-files|plain}}</b> aceita uma <a href="#masks">máscara</a>: de uma árvore inteira, copie só <code>*.pdf</code>. Na exibição com subdiretórios e nos resultados de uma pesquisa, <b>{{keep-structure}}</b> cria no destino os mesmos subdiretórios.</p>
+<p>Atrás de <b>{{options}}</b> você encontra:</p>
+<ul>
+<li><b>{{on-conflict|plain}}</b>: decide de antemão o que fazer com os arquivos que já estão lá.</li>
+<li><b>{{follow-links}}</b>: copia aquilo a que um link leva, e não o link. Não tem efeito ao mover.</li>
+<li><b>{{verify-copy}}</b>: lê cada cópia de novo e a compara com o original. Leva mais ou menos o dobro do tempo e vale a pena com um disco ou cabo em que você não confia.</li>
+<li data-os="windows"><b>{{copy-security}}</b>: leva junto o proprietário e os direitos de acesso, entre discos locais e compartilhamentos. Sem essa opção, a cópia recebe os direitos do diretório em que vai parar.</li>
+</ul>
+
+<h3 id="conflicts">Quando o arquivo já existe</h3>
+<p>O programa pergunta. Ele mostra os dois arquivos com tamanho e data, diz qual é mais recente e qual é maior, e acrescenta uma prévia de imagens e textos locais.</p>
+<ul>
+<li><b>{{overwrite}}</b>, <b>{{skip}}</b> e <b>{{rename}}</b> decidem sobre este único arquivo. Ao renomear, você pode editar o novo nome. Depois de editá-lo, <kbd>Enter</kbd> renomeia.</li>
+<li><b>{{overwrite-all}}</b>, <b>{{skip-all}}</b> e <b>{{rename-all}}</b> decidem também sobre o resto. Os arquivos renomeados recebem um número: <code>photo (2).jpg</code>. Dois arquivos com o mesmo nome de uma mesma operação nunca se substituem: o segundo também recebe um número.</li>
+<li><b>{{overwrite-older}}</b>, <b>{{overwrite-smaller}}</b> e <b>{{overwrite-larger}}</b> substituem no destino só os arquivos mais antigos, menores ou maiores que os novos. Os demais são pulados.</li>
+<li><b>{{append}}</b> coloca o conteúdo no fim do arquivo existente. Só para destinos neste computador.</li>
+<li><b>{{cmd-compare-content|plain}}</b> mostra os dois arquivos lado a lado antes de você decidir.</li>
+</ul>
+<p>Os diretórios que existem nos dois lados são mesclados. <kbd>Esc</kbd> interrompe a operação inteira; o que já foi copiado fica.</p>
+
+<h3 id="background">Em segundo plano, em uma fila</h3>
+<p>Operações curtas simplesmente acontecem. Nas mais longas, uma janela mostra o andamento, e <b>{{background}}</b> a tira da frente para que você continue trabalhando. Uma notificação avisa quando tudo terminou ou quando uma resposta é necessária.</p>
+<p>As operações iniciadas com <b>{{ok}}</b> são executadas ao mesmo tempo. Se dividem um disco, atrasam umas às outras. <kbd>F2</kbd> <b>{{queue}}</b> faz com que sejam executadas uma depois da outra: tudo neste computador divide uma fila, e cada servidor tem a sua.</p>
+<figure>
+<div class="queues">
+<div>Este computador</div>
+<div class="jobs"><span class="run">{{cmd-copy}} photos<small>{{state-running}}</small></span><span>{{cmd-move}} music<small>{{state-queued}}</small></span><span>{{cmd-copy}} letters<small>{{state-queued}}</small></span></div>
+<div>files.example.com</div>
+<div class="jobs"><span class="run">{{cmd-copy}} web<small>{{state-running}}</small></span><span>{{cmd-copy}} backup<small>{{state-queued}}</small></span></div>
+</div>
+<figcaption>Duas filas. Em cada uma há uma operação em andamento e as outras esperam; uma fila não espera pela outra.</figcaption>
+</figure>
+
+<h3 id="transfers">{{cmd-transfers}}</h3>
+<p>{{key:transfers}} abre a lista de todas as operações. Nela você pode mudar a ordem das que esperam com <b>{{move-up}}</b> e <b>{{move-down}}</b>, fazer uma começar imediatamente com <b>{{start-now}}</b>, responder a uma pergunta pendente com <b>{{decide|plain}}</b> e usar <b>{{pause}}</b>, <b>{{resume}}</b> e <b>{{cancel}}</b>. Uma operação em pausa deixa passar a próxima da sua fila.</p>
+<p><b>{{speed-limit}}</b> é o número de bytes por segundo: <code>500K</code>, <code>10M</code>, ou vazio para não limitar. Pode ser mudado durante a cópia.</p>
+
+<h3 id="copy-safety">O que protege os seus arquivos</h3>
+<ul>
+<li>Um arquivo é gravado com um nome provisório e só recebe o seu quando está completo. Por isso, um arquivo copiado pela metade nunca parece pronto, e o antigo permanece até que o novo esteja pronto.</li>
+<li>Ao mover para outro disco, o original só é excluído depois que a cópia está completa. Se nesse meio-tempo ele mudou, fica onde está.</li>
+<li>Em caso de erro, você pode escolher <b>{{retry}}</b>, <b>{{skip}}</b> ou <b>{{skip-all}}</b>. Os avisos sobre os arquivos pulados são mostrados no final.</li>
+</ul>
+<p data-os="linux">Em Btrfs, XFS e bcachefs, as cópias dentro de um mesmo disco são clonadas: aparecem na hora e não ocupam espaço extra até que uma delas mude. Permissões, datas, atributos estendidos e links físicos são mantidos onde o destino permite. Dispositivos e sockets não são copiados.</p>
+<p data-os="mac">Em APFS, as cópias dentro de um mesmo volume são clonadas: aparecem na hora e não ocupam espaço extra até que uma delas mude. Permissões, datas e atributos estendidos são mantidos onde o destino permite. As etiquetas do Finder também são mantidas, e as listas de acesso (ACL) se você marcar <b>{{copy-access}}</b>.</p>
+<p data-os="windows">Em ReFS, as cópias dentro de um mesmo volume são clonadas: aparecem na hora e não ocupam espaço extra até que uma delas mude. Se um arquivo estiver aberto em outro lugar, a mensagem de erro diz qual programa o está segurando.</p>
+
+<h3 id="resume">Conexões perdidas e arquivos inacabados</h3>
+<p>Quando um servidor para de responder, o programa se reconecta sozinho, quatro vezes por padrão, com pausas cada vez mais longas. A transferência então continua de onde parou, depois de verificar que o final da parte inacabada confere. Se todas as tentativas falharem, essa parte é guardada. Copie o mesmo arquivo mais tarde e ela continuará, a menos que o original tenha mudado.</p>
+<p>O que exatamente pode ser continuado <a href="#protocols">depende do protocolo</a>. Nada é continuado enquanto <b>{{verify-copy}}</b> estiver ativado: um arquivo assim é sempre enviado inteiro.</p>
+</section>
+
+<section id="delete">
+<h2>Criar e excluir</h2>
+<h3 id="make-dir">{{cmd-make-dir}}</h3>
+<p>{{key:make-dir}} pede um nome. <code>2026/spring</code> cria um diretório dentro de outro; <code>draft|final</code>, dois lado a lado.</p>
+<h3 id="trash">{{cmd-delete}}</h3>
+<p>{{key:delete}} move os arquivos para a <span data-os="linux mac">lixeira</span><span data-os="windows">Lixeira</span>. {{key:delete-permanent}} os exclui para sempre. Nos dois casos há uma pergunta antes, a menos que você desative <b>{{confirm-delete}}</b> nas configurações. Excluir um link nunca toca naquilo a que ele leva. Se houver outro disco conectado dentro de um diretório que você exclui definitivamente, o programa pergunta antes de excluir o conteúdo dele.</p>
+<p>Para recuperar um arquivo da <span data-os="linux mac">lixeira</span><span data-os="windows">Lixeira</span>, use as ferramentas do seu sistema; o programa em si não tem um comando para isso.</p>
+<aside class="warn"><p>Servidores e arquivos compactados não têm lixeira, então ali {{key:delete}} exclui permanentemente. <span data-os="windows">Compartilhamentos de rede e discos removíveis, como pen drives, também não têm. Nesses casos o programa sempre pergunta, mesmo com a confirmação desativada.</span> A caixa de diálogo diz qual das duas coisas vai acontecer.</p></aside>
+</section>
+
+<section id="rename">
+<h2>Renomear</h2>
+<p>Para um arquivo, pressione {{key:rename-inline}} e edite o nome direto na lista. Para muitos, existe {{key:multi-rename}}.</p>
+
+<h3 id="multi-rename">{{cmd-multi-rename|plain}}</h3>
+<p>Marque primeiro os arquivos. A janela mostra o nome antigo e o novo de cada um, e a lista muda enquanto você digita. Nada acontece com os arquivos até você pressionar <b>{{rename-start}}</b>.</p>
+<p>Os novos nomes são formados a partir de duas máscaras, uma para o nome e outra para a extensão. O texto de uma máscara fica como está, e os códigos entre colchetes são substituídos.</p>
+<figure>
+<div class="parts">
+<div class="mask"><span><code>Holiday </code>texto</span><span><code>[Y-M-D]</code>data do arquivo</span><span><code> no. </code>texto</span><span><code>[C:3]</code>contador, três dígitos</span><span><code>.</code></span><span><code>[L][E]</code>extensão, em minúsculas</span></div>
+<p><code>DSC04211.JPG</code> → <code>Holiday 2026-07-14 no. 001.jpg</code></p>
+</div>
+<figcaption>A máscara do nome é <code>Holiday [Y-M-D] no. [C:3]</code>; a da extensão, <code>[L][E]</code>.</figcaption>
+</figure>
+
+<h3 id="placeholders">Códigos</h3>
+<p>Os exemplos usam o arquivo <code>Summer party.JPEG</code> do diretório <code>Photos/2026</code>, alterado em 14 de julho de 2026 às 18:05:09.</p>
+<table>
+<thead><tr><th>Código</th><th>Significado</th><th>Resultado</th></tr></thead>
+<tbody>
+<tr><td><code>[N]</code></td><td>o nome antigo sem a extensão</td><td>Summer party</td></tr>
+<tr><td><code>[N1]</code></td><td>o primeiro caractere dele</td><td>S</td></tr>
+<tr><td><code>[N1-3]</code></td><td>os caracteres de 1 a 3</td><td>Sum</td></tr>
+<tr><td><code>[N8-]</code></td><td>do caractere 8 até o fim</td><td>party</td></tr>
+<tr><td><code>[N2,5]</code></td><td>cinco caracteres a partir do segundo</td><td>ummer</td></tr>
+<tr><td><code>[N-1]</code></td><td>o último caractere</td><td>y</td></tr>
+<tr><td><code>[N-5,3]</code></td><td>três caracteres a partir do quinto contando do fim</td><td>par</td></tr>
+<tr><td><code>[N-5-2]</code></td><td>do quinto ao segundo caractere contando do fim</td><td>part</td></tr>
+<tr><td><code>[E]</code></td><td>a extensão antiga; partes dela como em <code>[N]</code></td><td>JPEG</td></tr>
+<tr><td><code>[P]</code></td><td>o nome do diretório; partes dele como em <code>[N]</code></td><td>2026</td></tr>
+<tr><td><code>[G]</code></td><td>o nome do diretório acima desse</td><td>Photos</td></tr>
+<tr><td><code>[C]</code></td><td>o contador, conforme definido na janela</td><td>1, 2, 3</td></tr>
+<tr><td><code>[C:3]</code></td><td>com três dígitos</td><td>001, 002, 003</td></tr>
+<tr><td><code>[C10+2:4]</code></td><td>a partir de 10, de 2 em 2, com quatro dígitos</td><td>0010, 0012, 0014</td></tr>
+<tr><td><code>[C10-5]</code></td><td>a partir de 10, descendo de 5 em 5</td><td>10, 5, 0</td></tr>
+<tr><td><code>[Caa]</code></td><td>letras em vez de números</td><td>aa, ab, ac</td></tr>
+<tr><td><code>[Y]</code> <code>[M]</code> <code>[D]</code></td><td>ano, mês e dia da última alteração; <code>[y]</code> é o ano com dois dígitos</td><td>2026 07 14</td></tr>
+<tr><td><code>[h]</code> <code>[m]</code> <code>[s]</code></td><td>horas, minutos, segundos</td><td>18 05 09</td></tr>
+<tr><td><code>[Y-M-D]</code></td><td>vários de uma vez, também <code>[YMD]</code></td><td>2026-07-14</td></tr>
+<tr><td><code>[d]</code> <code>[t]</code></td><td>a data inteira, a hora inteira</td><td>2026-07-14 18-05-09</td></tr>
+<tr><td><code>[U]</code> <code>[L]</code></td><td>maiúsculas, minúsculas daqui em diante</td><td><code>[U][N]</code>: SUMMER PARTY</td></tr>
+<tr><td><code>[F]</code></td><td>primeira letra de cada palavra em maiúscula daqui em diante</td><td><code>[F][N]</code>: Summer Party</td></tr>
+<tr><td><code>[n]</code></td><td>letras inalteradas daqui em diante</td><td><code>[U][N1-6][n][N7-]</code>: SUMMER party</td></tr>
+<tr><td><code>[[]</code> <code>[]]</code></td><td>os próprios colchetes</td><td>[ ]</td></tr>
+</tbody>
+</table>
+
+<h3 id="rename-replace">{{rename-search-replace}}</h3>
+<p>Primeiro agem as máscaras; depois, <b>{{rename-search|plain}}</b> e <b>{{rename-replace|plain}}</b> são aplicados ao resultado. É possível fazer várias substituições de uma vez, separadas por uma barra vertical: pesquise por <code>ä|ö|ü</code> e substitua por <code>ae|oe|ue</code>. Um campo de substituição vazio exclui o que foi encontrado.</p>
+<p>Com <b>{{regex}}</b>, o texto pesquisado é um padrão, e <code>$1</code>, <code>$2</code> são o que os parênteses capturaram:</p>
+<table>
+<thead><tr><th>{{rename-search|plain}}</th><th>{{rename-replace|plain}}</th><th>Efeito</th></tr></thead>
+<tbody>
+<tr><td><code>^(\d+) - (.*)$</code></td><td><code>$2 ($1)</code></td><td><code>07 - Blue</code> vira <code>Blue (07)</code></td></tr>
+<tr><td><code>\s+</code></td><td><code>_</code></td><td>espaços, mesmo vários seguidos, viram um sublinhado</td></tr>
+<tr><td><code>^(\d\d)(\d\d)(\d{4})</code></td><td><code>$3-$2-$1</code></td><td><code>14072026</code> vira <code>2026-07-14</code></td></tr>
+</tbody>
+</table>
+<p>Por último vem o uso de maiúsculas, escolhido na lista <b>{{rename-case}}</b>.</p>
+
+<h3 id="rename-order">Ordem, nomes à mão, predefinições</h3>
+<ul>
+<li>O contador segue a ordem das linhas. Arraste uma linha ou mova-a com <kbd data-os="linux windows">Shift+↑</kbd><kbd data-os="mac">⇧↑</kbd> e <kbd data-os="linux windows">Shift+↓</kbd><kbd data-os="mac">⇧↓</kbd>.</li>
+<li><b>{{edit-names|plain}}</b> abre os novos nomes no seu editor de texto, um por linha. Altere-os ali, salve o arquivo e traga-os de volta com <b>{{edit-names-load}}</b>. O número de linhas precisa continuar o mesmo.</li>
+<li><b>{{preset-save|plain}}</b> guarda as máscaras e todas as outras escolhas para a próxima vez.</li>
+</ul>
+
+<h3 id="rename-undo">Problemas e como desfazer</h3>
+<p>A coluna <b>{{rename-note}}</b> aponta um nome que ficaria repetido, que já existe ou que não é permitido. Enquanto houver algum, nada pode ser renomeado. Trocar nomes entre si, por exemplo <code>a</code> e <code>b</code>, não é problema.</p>
+<p>Ou todos os arquivos são renomeados, ou nenhum: se um falhar, os outros recuperam seus nomes. <b>{{undo}}</b> reverte a última renomeação, mesmo que você tenha fechado o programa nesse meio-tempo.</p>
+</section>
+
+<section id="view">
+<h2>Ver, editar e comparar arquivos</h2>
+<h3 id="viewer">{{cmd-view}}</h3>
+<p>{{key:view}} mostra um arquivo sem abrir outro programa. Só é lido o que está na tela, por isso um log de muitos gigabytes abre tão rápido quanto uma nota curta. Em um diretório, {{key:view}} calcula o tamanho dele.</p>
+<table>
+<thead><tr><th>Tecla</th><th>No visualizador</th></tr></thead>
+<tbody>
+<tr><td><kbd>1</kbd> <kbd>3</kbd> <kbd>5</kbd></td><td>mostrar como {{view-text}}, como bytes hexadecimais, como {{view-image}}</td></tr>
+<tr><td><kbd>W</kbd></td><td>quebrar linhas longas</td></tr>
+<tr><td><kbd>E</kbd></td><td>próxima codificação; o botão na barra oferece todas</td></tr>
+<tr><td><kbd>F7</kbd>, <kbd>F3</kbd></td><td>{{find}}, {{find-next}}; também bytes hexadecimais</td></tr>
+<tr><td><kbd data-os="linux windows">Ctrl+G</kbd><kbd data-os="mac">⌘G</kbd></td><td>{{go-to-place}} uma posição em porcentagem ou um byte</td></tr>
+<tr><td><kbd data-os="linux windows">Ctrl+A</kbd><kbd data-os="mac">⌘A</kbd> <kbd data-os="linux windows">Ctrl+C</kbd><kbd data-os="mac">⌘C</kbd></td><td>selecionar tudo, copiar; com o mouse dá para selecionar linhas inteiras</td></tr>
+<tr><td><kbd>N</kbd>, <kbd>P</kbd></td><td>próximo arquivo e arquivo anterior do diretório</td></tr>
+<tr><td><kbd>F4</kbd></td><td>editar o arquivo</td></tr>
+<tr><td><kbd>Esc</kbd></td><td>fechar</td></tr>
+</tbody>
+</table>
+<p>As imagens podem ser PNG, JPEG, WebP, GIF, SVG, BMP, TIFF e ICO de até 64 MB. Código-fonte em UTF-8 é colorido até 1 MB. As codificações são UTF-8, UTF-16, Windows-1250, ISO-8859-2 e Windows-1252. Documentos de escritório, PDF, som e vídeo são mostrados só como bytes: abra-os com {{key1:open}}.</p>
+
+<h3 id="quick-view">{{cmd-quick-view}}</h3>
+<p>{{key:quick-view}} transforma o outro painel em uma prévia que acompanha o cursor. Para arquivos em servidores, funciona até 32 MB. O mesmo atalho a encerra.</p>
+
+<h3 id="edit">{{cmd-edit}}</h3>
+<p>{{key:edit}} abre o arquivo no seu editor. Você pode escolher um nas <a href="#settings-operations">configurações</a>; senão, é o das variáveis <code>VISUAL</code> ou <code>EDITOR</code>, ou o programa padrão para o arquivo.</p>
+<p>Um arquivo em um servidor é primeiro copiado para este computador. Quando você o salva no editor, o programa percebe e oferece <b>{{upload}}</b>. Um arquivo que está dentro de um arquivo compactado não pode ser salvo de volta assim; uma mensagem diz onde está a cópia alterada, para que você mesmo possa copiá-la para lá. Se outra pessoa alterou o arquivo no servidor nesse meio-tempo, o programa pergunta antes de substituí-lo. Ao sair, ele lembra você das alterações que não foram enviadas de volta.</p>
+
+<h3 id="compare-files">{{cmd-compare-content|plain}}</h3>
+<p>Marque dois arquivos em um painel, ou coloque o cursor em um arquivo em cada um, e pressione {{key:compare-content}}. Os textos aparecem lado a lado, com as palavras alteradas em destaque; outros arquivos e textos com mais de 32 MB são comparados byte a byte.</p>
+<ul>
+<li><kbd>F8</kbd> e <kbd>F7</kbd> vão para a próxima diferença e para a anterior.</li>
+<li><b>{{ignore-blanks}}</b> e <b>{{ignore-case}}</b> passam por cima de diferenças que não importam para você. Os finais de linha nunca contam como diferença.</li>
+<li><b>{{only-differences}}</b> deixa de fora as linhas iguais, exceto algumas em volta de cada alteração.</li>
+<li><kbd data-os="linux windows">Ctrl+F</kbd><kbd data-os="mac">⌘F</kbd> localiza texto nos dois arquivos, e <kbd>F3</kbd> encontra a próxima ocorrência.</li>
+<li><kbd>F2</kbd> lê os arquivos de novo, por exemplo depois que você editou um deles.</li>
+</ul>
+<p>A janela só mostra as diferenças. Para mudar alguma coisa, edite os arquivos.</p>
+</section>
+
+<section id="search">
+<h2>Pesquisar</h2>
+<p>{{key:search}} procura arquivos no diretório atual e dentro dele. Digite parte do nome ou uma <a href="#masks">máscara</a> e pressione <kbd>Enter</kbd>; sem <code>*</code> e <code>?</code>, o texto pode estar em qualquer parte do nome. Os resultados aparecem enquanto a pesquisa continua.</p>
+
+<h3 id="search-general">{{search-general}}</h3>
+<ul>
+<li><b>{{search-in|plain}}</b> aceita vários locais, separados por ponto e vírgula. <b>{{drives}}</b> oferece discos inteiros.</li>
+<li><b>{{search-depth|plain}}</b> limita a profundidade, de <b>{{depth-none}}</b> até <b>{{depth-all}}</b>.</li>
+<li><b>{{search-archives}}</b> olha também dentro deles. Demora mais, principalmente em servidores.</li>
+<li><b>{{search-marked}}</b> limita a pesquisa aos diretórios que você marcou no painel.</li>
+<li><b>{{regex}}</b>, ao lado do nome, transforma a máscara em uma expressão regular. Se ela contiver uma barra, será comparada com o caminho inteiro.</li>
+<li><b>{{search-text|plain}}</b> encontra arquivos pelo conteúdo: como texto simples, com <b>{{whole-words}}</b> e <b>{{case-sensitive}}</b>, como <b>{{regex}}</b> linha por linha, ou em <b>{{text-hex}}</b>, como bytes do tipo <code>50 4B 03 04</code>. <b>{{search-negate}}</b> encontra os arquivos em que ele falta. Se textos antigos não forem encontrados, marque também a codificação deles.</li>
+</ul>
+
+<h3 id="search-advanced">{{search-advanced}}</h3>
+<ul>
+<li><b>Data:</b> entre dois dias, ou então não mais antigos ou mais antigos que um tempo que vai de minutos a anos. As datas são escritas <code>2026-07-14</code> ou <code>2026-07-14 18:05</code>.</li>
+<li><b>{{search-size|plain}}:</b> exatamente, mais de ou menos de.</li>
+<li><b>Atributos:</b> cada caixa tem três estados. Um traço significa que o atributo não importa; uma marca, que o arquivo precisa tê-lo; uma caixa vazia, que não pode tê-lo.</li>
+<li><b>{{duplicates|plain}}:</b> arquivos com <b>{{same-name}}</b>, <b>{{same-size}}</b> ou <b>{{same-content}}</b>, separadamente ou combinados. Os grupos são numerados. O conteúdo é comparado de verdade, não adivinhado pelo tamanho.</li>
+</ul>
+<p>Na página <b>{{presets}}</b> você pode salvar uma pesquisa inteira com um nome.</p>
+
+<h3 id="search-results">Trabalhar com os resultados</h3>
+<p><kbd>Enter</kbd> ou um clique duplo vai para o arquivo no painel, <kbd>F3</kbd> o mostra e <kbd>F4</kbd> o edita. <b>{{search-in-found}}</b> (<kbd>F2</kbd>) pesquisa de novo, mas só entre os arquivos já achados: primeiro todos os textos com “fatura” e depois, entre eles, os que têm “2026”.</p>
+<p><b>{{feed-to-listbox}}</b> leva os resultados para uma nova aba, como se fossem um único diretório. Ali você pode marcá-los, copiá-los, renomeá-los ou excluí-los, onde quer que estejam. É também assim que se faz uma faxina nos duplicados.</p>
+<p><b>{{background}}</b> deixa uma pesquisa longa continuar enquanto você trabalha; uma notificação leva de volta aos resultados. <kbd>Esc</kbd> interrompe a pesquisa e, pressionado de novo, fecha a janela.</p>
+</section>
+
+<section id="sync">
+<h2>Sincronizar diretórios</h2>
+<p>{{key:sync-dirs}} compara os diretórios dos dois painéis, mostra o que é diferente e sugere como igualá-los. Os usos típicos são uma cópia de segurança em outro disco ou um site em um servidor.</p>
+<ol>
+<li>Abra os dois diretórios nos painéis e pressione {{key:sync-dirs}}.</li>
+<li>Escolha as opções e pressione <b>{{sync-compare}}</b>.</li>
+<li>Confira a lista. Um clique no símbolo do meio, ou a <kbd>barra de espaço</kbd>, muda a ação; o botão direito oferece todas, também para tudo o que é mostrado.</li>
+<li><b>{{sync-start}}</b> mostra mais uma vez quantos arquivos serão copiados e excluídos, e começa quando você concorda.</li>
+</ol>
+<table>
+<thead><tr><th>Símbolo</th><th>Significado</th></tr></thead>
+<tbody>
+<tr><td>→ ←</td><td>copiar para a direita, para a esquerda; ganha o arquivo mais recente, ou o único que existe</td></tr>
+<tr><td>=</td><td>iguais, nada a fazer; escondidos no início</td></tr>
+<tr><td>≠</td><td>diferentes, mas não está claro qual é o certo. Nada acontece até você decidir.</td></tr>
+<tr><td>✗</td><td>será excluído</td></tr>
+</tbody>
+</table>
+<p>Os botões com esses símbolos mostram e escondem as linhas desse tipo. <strong>Só são executadas as linhas que você vê.</strong> Um clique duplo em uma linha compara os dois arquivos.</p>
+
+<h3 id="sync-options">Opções</h3>
+<ul>
+<li><b>{{sync-subdirs}}</b>: incluir tudo o que está abaixo.</li>
+<li><b>{{sync-by-content}}</b>: ler os arquivos em vez de confiar no tamanho e na data. Lento, mas seguro.</li>
+<li><b>{{sync-ignore-time}}</b>: só o tamanho conta. Útil onde as datas não são mantidas. Arquivos de tamanhos diferentes esperam então pela sua decisão.</li>
+<li><b>{{sync-asymmetric}}</b>: os arquivos que só existem à direita são sugeridos para exclusão.</li>
+<li><b>{{ignore-case}}</b>: <code>Photo.jpg</code> e <code>photo.jpg</code> são o mesmo arquivo.</li>
+<li><b>{{sync-only-marked}}</b>: deixar de fora o que não está marcado nos painéis.</li>
+<li><b>{{mask}}</b>: só alguns arquivos, por exemplo <code>* | *.tmp; cache\</code>.</li>
+</ul>
+<p>As datas podem diferir em dois segundos, porque alguns discos não as guardam com mais precisão. Os arquivos excluídos vão para a lixeira enquanto <b>{{sync-trash}}</b> estiver marcado. Um arquivo que mudou depois da comparação não é tocado. O programa não se lembra do estado anterior: quando um arquivo falta em um lado, ele não tem como saber se você o excluiu lá ou o adicionou aqui. Se um lado estiver vazio e arquivos do outro forem ser excluídos, a pergunta antes do início avisa você.</p>
+</section>
+
+<section id="archives">
+<h2>Arquivos compactados</h2>
+<p>{{key1:open}} em um arquivo compactado o abre como um diretório. Você pode percorrê-lo, ver arquivos, pesquisar e copiar para fora com {{key:copy}}. Arquivos compactados dentro de outros também funcionam.</p>
+<table>
+<thead><tr><th>Formato</th><th>Abrir e extrair</th><th>Criar</th><th>Alterar</th><th>Senha</th></tr></thead>
+<tbody>
+<tr><td>ZIP</td><td>sim</td><td>sim</td><td>sim</td><td>sim</td></tr>
+<tr><td>7z</td><td>sim</td><td>sim</td><td>não</td><td>sim, também esconde os nomes</td></tr>
+<tr><td>tar, tar.gz, tar.bz2, tar.xz, tar.zst</td><td>sim</td><td>sim</td><td>não</td><td>não</td></tr>
+<tr><td>gz, bz2, xz, zst (um único arquivo)</td><td>sim</td><td>não</td><td>não</td><td>não</td></tr>
+<tr><td>RAR</td><td>sim</td><td>não</td><td>não</td><td>sim, para abrir</td></tr>
+</tbody>
+</table>
+<p>Os arquivos compactados são reconhecidos pela extensão. Documentos que por dentro são arquivos ZIP, como <code>.docx</code>, são abertos no programa deles.</p>
+
+<h3 id="pack">{{cmd-pack|plain}}</h3>
+<p>{{key:pack}} compacta os arquivos marcados no outro painel. Escolha o formato, a compressão, de <b>{{level-store}}</b> a <b>{{level-best}}</b>, e, para ZIP e 7z, uma senha (AES-256). <b>{{pack-each}}</b> cria um por item. <b>{{pack-move}}</b> remove os originais quando o arquivo compactado está completo. Os originais que mudaram nesse meio-tempo ou que não puderam ser compactados permanecem.</p>
+<aside class="warn"><p>Em um ZIP com senha, só o conteúdo está protegido; os nomes dos arquivos podem ser lidos por qualquer pessoa. Se os nomes também forem secretos, escolha 7z.</p></aside>
+
+<h3 id="zip-change">Alterar um ZIP</h3>
+<p>Copie arquivos para um ZIP aberto com {{key:copy}} ou exclua-os dele com {{key:delete}}. O ZIP é gravado de novo a cada vez e só substitui o antigo quando está completo, então precisa haver espaço para os dois.</p>
+
+<h3 id="unpack">{{cmd-unpack|plain}}</h3>
+<p>{{key:unpack}} extrai arquivos compactados inteiros sem abri-los, vários de uma vez se você os marcar. <b>{{unpack-own-dir}}</b> mantém separados os conteúdos. {{key:test-archive}} apenas verifica se eles estão intactos.</p>
+<p>Se os nomes de um ZIP antigo estiverem ilegíveis, é porque ele foi criado com o conjunto de caracteres de outro país. O programa supõe o que é comum para o próprio idioma, então mudar o idioma pode ajudar.</p>
+</section>
+
+<section id="tools">
+<h2>Somas de verificação, divisão e tamanhos</h2>
+<h3 id="checksums">Somas de verificação</h3>
+<p>Uma soma de verificação é a impressão digital de um arquivo. Crie-a agora e mais tarde você poderá saber se um único byte que seja mudou.</p>
+<p><b>{{menu-files}} › {{cmd-checksum|plain}}</b> grava um pequeno arquivo com as somas de todos os arquivos e diretórios marcados. SHA-256 é uma boa escolha; CRC32 (<code>.sfv</code>) e MD5 existem para a troca com programas mais antigos, e há também SHA-512 e BLAKE3. Para conferi-las, coloque o cursor em um arquivo desses e escolha <b>{{cmd-verify-checksum}}</b>.</p>
+<h3 id="split">Dividir e juntar</h3>
+<p><b>{{cmd-split-file|plain}}</b> corta um arquivo grande em partes do tamanho que você escolher, por exemplo <code>100 MB</code>. Elas se chamam <code>video.001</code>, <code>video.002</code> e assim por diante, no máximo 999. Um pequeno arquivo <code>video.crc</code> as acompanha: ele guarda o nome original e permite conferir o resultado. O Total Commander também entende as partes.</p>
+<p>Para juntá-las de novo, coloque o cursor na parte <code>.001</code> e escolha <b>{{cmd-combine-files|plain}}</b>.</p>
+<h3 id="occupied">{{cmd-occupied-space|plain}}</h3>
+<p>Este comando diz quantos arquivos e diretórios estão marcados, qual é o tamanho deles e quanto realmente ocupam no disco. Os dois números são diferentes porque os discos distribuem o espaço em blocos e alguns arquivos estão comprimidos ou clonados.</p>
+</section>
+
+<section id="attributes">
+<h2><span data-os="linux mac">Permissões e proprietário</span><span data-os="windows">Atributos e permissões</span></h2>
+<p data-os="linux mac"><b>{{menu-files}} › {{cmd-permissions|plain}}</b> ou {{key1:properties}} altera de uma vez as permissões de todos os arquivos marcados. Se os arquivos diferem em algo, a caixa mostra um traço, e cada arquivo mantém o seu até você clicar nela. Você também pode digitar o número, por exemplo <code>644</code>.</p>
+<p data-os="windows"><b>{{menu-files}} › {{cmd-attributes|plain}}</b> altera de uma vez os atributos <b>{{dos-readonly}}</b>, <b>{{dos-hidden}}</b>, <b>{{dos-system}}</b>, <b>{{dos-archive}}</b> e <b>{{dos-compressed}}</b> de todos os arquivos marcados. Se os arquivos diferem em algo, a caixa mostra um traço, e cada arquivo mantém o seu até você clicar nela.</p>
+<ul>
+<li><b>{{permissions-deep}}</b> aplica a alteração a tudo o que está abaixo e permite escolher <b>{{apply-to-files}}</b> ou <b>{{apply-to-dirs}}</b>.</li>
+<li><b>{{set-modified|plain}}</b> define o momento da última alteração.</li>
+<li data-os="linux mac"><b>{{file-owner}}</b> e <b>{{file-group}}</b> são escolhidos em listas. O sistema só permite que o administrador dê arquivos a outra pessoa; como grupo, você pode escolher um a que pertença.</li>
+<li data-os="mac"><b>{{dos-hidden}}</b> e <b>{{file-locked}}</b> são as marcas que o Finder também conhece. Um arquivo bloqueado não pode ser alterado, renomeado nem excluído até que você o desbloqueie.</li>
+<li data-os="linux"><b>{{as-administrator}}</b> realiza a alteração com os direitos do administrador. O sistema pede a senha em uma janela própria; este programa nunca a vê. Funciona para arquivos deste computador e precisa do polkit, presente na maioria dos ambientes de área de trabalho.</li>
+</ul>
+<p>Uma linha na parte de baixo sempre diz em palavras o que vai mudar.</p>
+<div data-os="windows">
+<p>Com um único arquivo, você também vê o proprietário e quem pode fazer o quê com ele. <b>{{access-edit|plain}}</b> abre a janela do Windows para isso. <b>{{access-reset}}</b> remove as permissões especiais, de modo que só valem as herdadas do diretório acima. Isso costuma ajudar com arquivos vindos de outro computador.</p>
+<p>{{key1:properties}} abre as mesmas propriedades do Explorador de Arquivos, também para vários arquivos.</p>
+</div>
+<p data-os="linux mac">Isso também funciona nos servidores que permitem: SFTP e SCP sim; FTP costuma permitir as permissões, mas não os proprietários; WebDAV e S3 não têm nem umas nem outros.</p>
+<p data-os="windows">Em servidores conectados por SFTP, SCP ou FTP, a mesma janela oferece as permissões do Unix: ler, gravar e executar para o proprietário, o grupo e os outros.</p>
+</section>
+
+<section id="servers">
+<h2>Servidores</h2>
+<p>{{key:connections}} abre a lista das suas conexões. Depois de conectado, um servidor se comporta como qualquer outro diretório: você pode copiar, ver, editar, pesquisar e sincronizar. {{key:disconnect}} encerra a conexão.</p>
+
+<h3 id="vault">A senha mestra</h3>
+<p>As conexões e suas senhas são guardadas em um único arquivo criptografado. Na primeira vez, você escolhe uma senha mestra para ele.</p>
+<aside class="warn"><p>Ninguém consegue recuperar a senha mestra. Se você a esquecer, as conexões salvas estarão perdidas.</p></aside>
+<ul>
+<li>Depois de 15 minutos sem uso, as conexões se bloqueiam sozinhas; o tempo pode ser mudado nas configurações. Os servidores aos quais você já está conectado continuam conectados.</li>
+<li><b>{{vault-keychain}}</b> entrega a chave <span data-os="linux">ao chaveiro do seu ambiente de área de trabalho</span><span data-os="windows">ao Gerenciador de Credenciais do Windows</span><span data-os="mac">às Chaves do macOS</span>, e a senha não será mais pedida neste computador. O botão <b>{{vault-lock}}</b> a retira de lá.</li>
+<li>Se você marcar <b>{{no-password}}</b> em uma conexão, a senha será pedida todas as vezes.</li>
+</ul>
+
+<h3 id="new-connection">Uma nova conexão</h3>
+<p>Pressione <b>{{connection-new|plain}}</b> e preencha o protocolo, o servidor e o usuário. O resto é opcional:</p>
+<ul>
+<li><b>{{host|plain}}</b> também aceita um endereço completo, como <code>sftp://joe@files.example.com:2222/srv</code>. Ele é distribuído pelos campos certos.</li>
+<li><b>{{connection-folder|plain}}</b> organiza as conexões em pastas e subpastas.</li>
+<li><b>{{remote-dir|plain}}</b> e <b>{{local-dir|plain}}</b> são abertos depois da conexão; o local, no outro painel.</li>
+</ul>
+
+<h3 id="protocols">Qual protocolo?</h3>
+<p>O provedor do servidor dirá quais ele aceita. Se puder escolher, use SFTP.</p>
+<table>
+<thead><tr><th>Protocolo</th><th>Criptografado</th><th>Mantém a data dos arquivos</th><th>Após uma conexão perdida</th></tr></thead>
+<tbody>
+<tr><td>SFTP</td><td>sim</td><td>sim</td><td>continua nos dois sentidos</td></tr>
+<tr><td>SCP</td><td>sim</td><td>sim</td><td>continua nos dois sentidos</td></tr>
+<tr><td>FTPS</td><td>sim</td><td>se o servidor for capaz</td><td>continua se o servidor for capaz</td></tr>
+<tr><td>FTP</td><td><strong>não</strong></td><td>se o servidor for capaz</td><td>continua se o servidor for capaz</td></tr>
+<tr><td>WebDAV</td><td>sim, exceto WebDAV (HTTP)</td><td>somente Nextcloud e ownCloud</td><td>downloads continuam; envios recomeçam do início</td></tr>
+<tr><td>S3</td><td>sim, exceto S3 (HTTP)</td><td>não, os arquivos enviados recebem a hora atual</td><td>downloads continuam; envios recomeçam do início</td></tr>
+</tbody>
+</table>
+<p>Para S3 e Nextcloud, os arquivos grandes são enviados em partes. Uma falha breve custa então só uma parte, não o arquivo inteiro.</p>
+
+<h3 id="ssh">SFTP e SCP</h3>
+<p>Os dois funcionam sobre SSH, a forma habitual de administrar servidores Linux. O SCP é para servidores que permitem o login mas não têm SFTP.</p>
+<ul>
+<li>Você pode entrar com uma senha, com um arquivo de chave ou por meio de um agente SSH<span data-os="windows">, seja o do Windows, seja o Pageant</span>. Códigos de uso único são pedidos quando o servidor os exige.</li>
+<li>O seu arquivo <code>~/.ssh/config</code> é respeitado: nomes de servidores, usuários, portas, chaves e <code>ProxyJump</code>. <code>ProxyCommand</code> não é suportado.</li>
+<li><b>{{jump-host|plain}}</b> é um servidor pelo qual se passa para chegar ao de destino.</li>
+<li>Chaves do PuTTY (<code>.ppk</code>) precisam antes ser convertidas para o formato do OpenSSH. O PuTTYgen pode exportá-las.</li>
+</ul>
+
+<h3 id="host-keys">Chaves de servidor desconhecidas ou alteradas</h3>
+<p>Na primeira conexão, o programa mostra a impressão digital do servidor. Compare-a com a que o administrador lhe deu antes de pressionar <b>{{trust}}</b>. As chaves aceitas ficam em <code>~/.ssh/known_hosts</code>, junto com as de outros programas SSH.</p>
+<p>Se na próxima vez a chave for diferente, a conexão será recusada. Ou o servidor foi reinstalado, ou alguém está se passando por ele. Pergunte ao administrador. Se a mudança for legítima, remova de <code>known_hosts</code> a linha indicada na mensagem.</p>
+<p>FTPS, WebDAV e S3 usam certificados como os sites. Se um deles não puder ser verificado, por exemplo em um servidor caseiro, você verá o motivo e a impressão digital e poderá decidir por conta própria.</p>
+
+<h3 id="ftp">FTP e FTPS</h3>
+<p>O FTP simples envia a sua senha e os seus arquivos de um jeito que qualquer um no caminho pode ler. Use-o só quando não houver outra opção. A variante explícita do FTPS é a mais comum; a implícita pertence a servidores mais antigos e usa a porta 990.</p>
+<p>Deixe <b>{{ftp-passive}}</b> ativado, a menos que não seja possível listar os diretórios. <b>{{ftp-ascii}}</b> converte os finais de linha em arquivos como <code>.txt</code>, <code>.html</code> e <code>.php</code>; normalmente isso não é desejado.</p>
+
+<h3 id="webdav">WebDAV e Nextcloud</h3>
+<p>Além do servidor, você precisa do caminho nele. No Nextcloud é <code>remote.php/dav/files/</code> seguido do seu nome de usuário. O mais fácil é copiar o endereço WebDAV das configurações da página de arquivos dele para o campo <b>{{host|plain}}</b>.</p>
+<aside class="tip"><p>Se você entra no Nextcloud com um segundo fator, crie lá uma senha de aplicativo, nas configurações de segurança, e use-a aqui. Entrar por meio de uma página da web não é possível.</p></aside>
+
+<h3 id="s3">S3 e armazenamentos compatíveis</h3>
+<p>O usuário é o ID da chave de acesso e a senha é a chave secreta. Com o campo <b>{{s3-bucket|plain}}</b> vazio, você vê todos os buckets; uma chave que só pode usar um deles precisa do nome dele aqui. Para serviços que não sejam da Amazon, informe o endereço deles como servidor. Se o bucket não for encontrado, experimente mudar <b>{{s3-bucket-in-host}}</b>.</p>
+<p>O S3 não tem diretórios de verdade, só nomes que contêm barras. Por isso, renomear um diretório copia e exclui cada arquivo dele, o que leva algum tempo. Aqui não é possível criar nem excluir buckets.</p>
+
+<h3 id="import">Importar e exportar</h3>
+<p><b>{{menu-net}} › {{cmd-import|plain}}</b> traz conexões de outros programas:</p>
+<ul>
+<li><b>Total Commander:</b> <code>wcx_ftp.ini</code> com os servidores e <code>wincmd.ini</code> com os diretórios favoritos.</li>
+<li><b>WinSCP:</b> <code>WinSCP.ini</code> ou a chave do Registro dele exportada para um arquivo <code>.reg</code>.</li>
+</ul>
+<p>As senhas vêm junto. Se estiverem protegidas por uma senha mestra daquele programa, digite-a; sem ela, só as senhas ficam de fora. Antes que qualquer coisa seja salva, você vê o que foi encontrado e o que vai precisar da sua atenção, por exemplo chaves no formato do PuTTY.<span data-os="windows"> Se os arquivos estiverem no lugar de costume, o primeiro deles já vem preenchido.</span></p>
+<p><b>{{export}}</b>, na lista de conexões, grava-as em um arquivo: ou com senhas e criptografado, para o seu outro computador, ou sem senhas e como texto legível, para alguém da sua equipe.</p>
+</section>
+
+<section id="settings">
+<h2>Configurações</h2>
+<p>{{key:settings}} abre as configurações. <b>{{apply}}</b> salva as alterações e deixa a janela aberta para você ver o efeito.</p>
+
+<h3 id="settings-look">{{page-look}}</h3>
+<p><b>{{language|plain}}</b> e <b>{{theme|plain}}</b> podem seguir o sistema. {{cmd-toggle-theme}} é também um botão da barra de ferramentas. Aqui você escolhe ainda a fonte das listas de arquivos e o tamanho dela, e quais barras a janela mostra.</p>
+<p>O programa vem com catorze idiomas. A maioria das traduções ainda precisa ser revisada por falantes nativos.</p>
+
+<h3 id="settings-files">{{page-files}}</h3>
+<p>Os ícones, a forma de escrever tamanhos e datas, e se os arquivos ocultos são mostrados. Em <b>{{type-colors}}</b> você dá uma cor a tipos de arquivo, por exemplo a todos os <code>*.zip; *.7z</code>. A primeira máscara que corresponder decide, então coloque as especiais no topo.</p>
+
+<h3 id="settings-control">{{page-control}}</h3>
+<p><b>{{key-profile|plain}}</b>: há dois conjuntos. O padrão é <b>Total Commander</b>. <b>{{profile-native}}</b> troca os seguintes pelos que outros programas usam:</p>
+<table>
+<thead><tr><th>Comando</th><th>{{profile-native}}</th></tr></thead>
+<tbody>
+<tr><td>{{cmd-copy}}, {{cmd-move}}</td><td><kbd data-os="linux windows">Ctrl+C</kbd><kbd data-os="mac">⌘C</kbd>, <kbd data-os="linux windows">Ctrl+X</kbd><kbd data-os="mac">⌘X</kbd> (abrem o diálogo na hora; não há o que colar)</td></tr>
+<tr><td>{{cmd-rename-inline}}, {{cmd-refresh}}</td><td><kbd>F2</kbd>, <kbd>F5</kbd></td></tr>
+<tr><td>{{cmd-search|plain}}</td><td><kbd data-os="linux windows">Ctrl+F</kbd><kbd data-os="mac">⌘F</kbd></td></tr>
+<tr><td>{{cmd-make-dir}}</td><td><kbd data-os="linux windows">Ctrl+Shift+N</kbd><kbd data-os="mac">⇧⌘N</kbd></td></tr>
+<tr><td>{{cmd-connections|plain}}</td><td><kbd data-os="linux windows">Ctrl+K</kbd><kbd data-os="mac">⌘K</kbd></td></tr>
+<tr><td>{{cmd-go-up}}</td><td><kbd data-os="linux windows">Alt+↑</kbd><kbd data-os="mac">⌥↑</kbd></td></tr>
+<tr><td>{{cmd-quick-view}}</td><td><kbd>Space</kbd></td></tr>
+<tr data-os="mac"><td>{{cmd-delete}}</td><td><kbd>⌘⌫</kbd></td></tr>
+<tr><td>{{cmd-quit}}</td><td><kbd data-os="linux windows">Ctrl+Q</kbd><kbd data-os="mac">⌘Q</kbd></td></tr>
+</tbody>
+</table>
+<p>Para definir <strong>o seu próprio atalho</strong>, encontre o comando na lista, pressione <b>{{change}}</b> e depois as novas teclas. Elas substituem todos os atalhos que o comando tinha. Se eram de outro comando, o programa diz qual as perdeu. <b>{{reset}}</b> volta aos originais. Essas alterações valem imediatamente.</p>
+<div data-os="mac">
+<p>No Mac, os atalhos usam <kbd>⌘</kbd> onde os outros sistemas têm Ctrl; <b>{{strict-ctrl}}</b> muda isso. {{mac-function-keys}}</p>
+</div>
+
+<h3 id="settings-operations">{{page-operations}}</h3>
+<ul>
+<li><b>{{editor|plain}}</b> e <b>{{terminal-program|plain}}</b>: um comando, com seus parâmetros. Um caminho com espaços vai entre aspas.<span data-os="linux"> Editores que rodam em um terminal, como <code>vim</code> ou <code>nano</code>, recebem um.</span></li>
+<li><b>{{on-conflict|plain}}</b> e <b>{{verify-copy}}</b> definem o que a caixa de diálogo de cópia sugere.</li>
+<li><b>{{confirm-delete}}</b>: perguntar antes de excluir.</li>
+<li><b>{{advanced}}</b>: a clonagem, o tamanho do buffer e a cópia sem passar pelo cache do sistema. Os valores padrão são bons; mude-os só se for medir a diferença.</li>
+</ul>
+
+<h3 id="settings-history">{{page-history}}</h3>
+<p>Com o que começar e quanto lembrar: diretórios visitados e valores anteriores dos campos. Zero não lembra nada; <b>{{clear-history}}</b> esquece tudo o que foi guardado até agora.</p>
+
+<h3 id="settings-connections">{{page-connections}}</h3>
+<p>Quando bloquear as conexões, quantos segundos esperar por um servidor e quantas vezes tentar de novo depois de perder a conexão.</p>
+
+<h3 id="where">Onde tudo fica guardado</h3>
+<p data-os="linux">No diretório <code>~/.config/ultimatecommander</code>, ou dentro de <code>$XDG_CONFIG_HOME</code>, se você o definiu.</p>
+<p data-os="windows">No diretório <code>%APPDATA%\miho\ultimatecommander\config</code>. O Explorador de Arquivos o abre se você colar isso na barra de endereços.</p>
+<p data-os="mac">No diretório <code>~/Library/Application Support/win.miho.ultimatecommander</code>.</p>
+<table>
+<thead><tr><th>Arquivo</th><th>Conteúdo</th></tr></thead>
+<tbody>
+<tr><td><code>config.toml</code></td><td>configurações, atalhos, favoritos; um arquivo de texto que pode ser editado com o programa fechado</td></tr>
+<tr><td><code>state.toml</code></td><td>abas abertas, históricos, tamanho da janela</td></tr>
+<tr><td><code>connections.ucvault</code></td><td>conexões, criptografadas</td></tr>
+<tr><td><code>certificates</code></td><td>certificados de servidores que você aceitou</td></tr>
+<tr><td><code>search-presets.toml</code>, <code>rename-presets.toml</code></td><td>pesquisas e renomeações salvas</td></tr>
+<tr><td><code>rename-history.json</code></td><td>o necessário para desfazer a última renomeação</td></tr>
+</tbody>
+</table>
+<p>Para mudar de computador, ou como cópia de segurança, copie o diretório inteiro. Se a variável <code>UC_CONFIG_DIR</code> estiver definida, o programa usa o diretório indicado nela; assim ele também pode ficar em um pen drive.</p>
+</section>
+
+<section id="shortcuts">
+<h2>Todos os atalhos</h2>
+<p>Comandos com um traço não têm atalho; você pode <a href="#settings-control">dar um a eles</a>. A mesma lista, sempre atualizada e com um campo de pesquisa, é aberta com <b>{{menu-help}} › {{cmd-help}}</b>.</p>
+
+<h3 id="keys-panels">Nos painéis</h3>
+<table class="keys">
+<thead><tr><th>Comando</th><th>Atalho</th></tr></thead>
+<tbody>
+<tr><td>{{cmd-switch-panel}}</td><td>{{key:switch-panel}}</td></tr>
+<tr><td>{{cmd-open}}</td><td>{{key:open}}</td></tr>
+<tr><td>{{cmd-go-up}}</td><td>{{key:go-up}}</td></tr>
+<tr><td>{{cmd-go-root}}</td><td>{{key:go-root}}</td></tr>
+<tr><td>{{cmd-open-in-left}}</td><td>{{key:open-in-left}}</td></tr>
+<tr><td>{{cmd-open-in-right}}</td><td>{{key:open-in-right}}</td></tr>
+<tr><td>{{cmd-volumes-left}}</td><td>{{key:volumes-left}}</td></tr>
+<tr><td>{{cmd-volumes-right}}</td><td>{{key:volumes-right}}</td></tr>
+<tr><td>{{cmd-toggle-select}}</td><td>{{key:toggle-select}}</td></tr>
+<tr><td>{{cmd-toggle-select-size}}</td><td>{{key:toggle-select-size}}</td></tr>
+<tr><td>{{cmd-select-up}}</td><td>{{key:select-up}}</td></tr>
+<tr><td>{{cmd-select-down}}</td><td>{{key:select-down}}</td></tr>
+<tr><td>{{cmd-next-tab}}</td><td>{{key:next-tab}}</td></tr>
+<tr><td>{{cmd-prev-tab}}</td><td>{{key:prev-tab}}</td></tr>
+<tr><td>{{cmd-command-line}}</td><td>{{key:command-line}}</td></tr>
+<tr><td>{{cmd-insert-name}}</td><td>{{key:insert-name}}</td></tr>
+<tr><td>{{cmd-insert-path}}</td><td>{{key:insert-path}}</td></tr>
+<tr><td>{{cmd-main-menu}}</td><td>{{key:main-menu}}</td></tr>
+</tbody>
+</table>
+
+<h3 id="keys-files">{{menu-files}}</h3>
+<table class="keys">
+<thead><tr><th>Comando</th><th>Atalho</th></tr></thead>
+<tbody>
+<tr><td>{{cmd-view}}</td><td>{{key:view}}</td></tr>
+<tr><td>{{cmd-edit}}</td><td>{{key:edit}}</td></tr>
+<tr><td>{{cmd-copy}}</td><td>{{key:copy}}</td></tr>
+<tr><td>{{cmd-move}}</td><td>{{key:move}}</td></tr>
+<tr><td>{{cmd-rename-inline}}</td><td>{{key:rename-inline}}</td></tr>
+<tr><td>{{cmd-make-dir}}</td><td>{{key:make-dir}}</td></tr>
+<tr><td>{{cmd-delete}}</td><td>{{key:delete}}</td></tr>
+<tr><td>{{cmd-delete-permanent}}</td><td>{{key:delete-permanent}}</td></tr>
+<tr data-os="linux mac"><td>{{cmd-permissions|plain}}</td><td>{{key:properties}}</td></tr>
+<tr data-os="windows"><td>{{cmd-attributes|plain}}</td><td>{{key:permissions}}</td></tr>
+<tr data-os="windows"><td>{{cmd-properties|plain}}</td><td>{{key:properties}}</td></tr>
+<tr><td>{{cmd-multi-rename|plain}}</td><td>{{key:multi-rename}}</td></tr>
+<tr><td>{{cmd-compare-content|plain}}</td><td>{{key:compare-content}}</td></tr>
+<tr><td>{{cmd-pack|plain}}</td><td>{{key:pack}}</td></tr>
+<tr><td>{{cmd-unpack|plain}}</td><td>{{key:unpack}}</td></tr>
+<tr><td>{{cmd-test-archive}}</td><td>{{key:test-archive}}</td></tr>
+<tr><td>{{cmd-split-file|plain}}</td><td>{{key:split-file}}</td></tr>
+<tr><td>{{cmd-combine-files|plain}}</td><td>{{key:combine-files}}</td></tr>
+<tr><td>{{cmd-checksum|plain}}</td><td>{{key:checksum}}</td></tr>
+<tr><td>{{cmd-verify-checksum}}</td><td>{{key:verify-checksum}}</td></tr>
+<tr><td>{{cmd-occupied-space|plain}}</td><td>{{key:occupied-space}}</td></tr>
+<tr><td>{{cmd-quit}}</td><td>{{key:quit}}</td></tr>
+</tbody>
+</table>
+
+<h3 id="keys-mark">{{menu-mark}}</h3>
+<table class="keys">
+<thead><tr><th>Comando</th><th>Atalho</th></tr></thead>
+<tbody>
+<tr><td>{{cmd-select-mask|plain}}</td><td>{{key:select-mask}}</td></tr>
+<tr><td>{{cmd-unselect-mask|plain}}</td><td>{{key:unselect-mask}}</td></tr>
+<tr><td>{{cmd-select-all}}</td><td>{{key:select-all}}</td></tr>
+<tr><td>{{cmd-unselect-all}}</td><td>{{key:unselect-all}}</td></tr>
+<tr><td>{{cmd-invert-selection}}</td><td>{{key:invert-selection}}</td></tr>
+<tr><td>{{cmd-select-same-ext}}</td><td>{{key:select-same-ext}}</td></tr>
+<tr><td>{{cmd-save-selection}}</td><td>{{key:save-selection}}</td></tr>
+<tr><td>{{cmd-restore-selection}}</td><td>{{key:restore-selection}}</td></tr>
+<tr><td>{{cmd-compare-dirs}}</td><td>{{key:compare-dirs}}</td></tr>
+<tr><td>{{cmd-copy-names}}</td><td>{{key:copy-names}}</td></tr>
+<tr><td>{{cmd-copy-paths}}</td><td>{{key:copy-paths}}</td></tr>
+</tbody>
+</table>
+
+<h3 id="keys-commands">{{menu-commands}}</h3>
+<table class="keys">
+<thead><tr><th>Comando</th><th>Atalho</th></tr></thead>
+<tbody>
+<tr><td>{{cmd-search|plain}}</td><td>{{key:search}}</td></tr>
+<tr><td>{{cmd-sync-dirs|plain}}</td><td>{{key:sync-dirs}}</td></tr>
+<tr><td>{{cmd-dir-sizes}}</td><td>{{key:dir-sizes}}</td></tr>
+<tr><td>{{cmd-transfers}}</td><td>{{key:transfers}}</td></tr>
+<tr><td>{{cmd-terminal}}</td><td>{{key:terminal}}</td></tr>
+<tr><td>{{cmd-dir-tree|plain}}</td><td>{{key:dir-tree}}</td></tr>
+<tr><td>{{cmd-hotlist}}</td><td>{{key:hotlist}}</td></tr>
+<tr><td>{{cmd-dir-history}}</td><td>{{key:dir-history}}</td></tr>
+<tr><td>{{cmd-history-back}}</td><td>{{key:history-back}}</td></tr>
+<tr><td>{{cmd-history-forward}}</td><td>{{key:history-forward}}</td></tr>
+<tr><td>{{cmd-edit-path}}</td><td>{{key:edit-path}}</td></tr>
+<tr><td>{{cmd-swap-panels}}</td><td>{{key:swap-panels}}</td></tr>
+<tr><td>{{cmd-same-path}}</td><td>{{key:same-path}}</td></tr>
+</tbody>
+</table>
+
+<h3 id="keys-net">{{menu-net}}</h3>
+<table class="keys">
+<thead><tr><th>Comando</th><th>Atalho</th></tr></thead>
+<tbody>
+<tr><td>{{cmd-connections|plain}}</td><td>{{key:connections}}</td></tr>
+<tr><td>{{cmd-disconnect}}</td><td>{{key:disconnect}}</td></tr>
+<tr data-os="windows"><td>{{cmd-map-drive|plain}}</td><td>{{key:map-drive}}</td></tr>
+<tr><td>{{cmd-import|plain}}</td><td>{{key:import}}</td></tr>
+</tbody>
+</table>
+
+<h3 id="keys-show">{{menu-show}}</h3>
+<table class="keys">
+<thead><tr><th>Comando</th><th>Atalho</th></tr></thead>
+<tbody>
+<tr><td>{{cmd-view-brief}}</td><td>{{key:view-brief}}</td></tr>
+<tr><td>{{cmd-view-full}}</td><td>{{key:view-full}}</td></tr>
+<tr><td>{{cmd-quick-view}}</td><td>{{key:quick-view}}</td></tr>
+<tr><td>{{cmd-branch-view}}</td><td>{{key:branch-view}}</td></tr>
+<tr><td>{{cmd-toggle-hidden}}</td><td>{{key:toggle-hidden}}</td></tr>
+<tr><td>{{cmd-only-marked}}</td><td>{{key:only-marked}}</td></tr>
+<tr><td>{{cmd-quick-filter}}</td><td>{{key:quick-filter}}</td></tr>
+<tr><td>{{cmd-sort-name}}</td><td>{{key:sort-name}}</td></tr>
+<tr><td>{{cmd-sort-ext}}</td><td>{{key:sort-ext}}</td></tr>
+<tr><td>{{cmd-sort-date}}</td><td>{{key:sort-date}}</td></tr>
+<tr><td>{{cmd-sort-size}}</td><td>{{key:sort-size}}</td></tr>
+<tr><td>{{cmd-sort-none}}</td><td>{{key:sort-none}}</td></tr>
+<tr><td>{{cmd-sort-reverse}}</td><td>{{key:sort-reverse}}</td></tr>
+<tr><td>{{cmd-new-tab}}</td><td>{{key:new-tab}}</td></tr>
+<tr><td>{{cmd-close-tab}}</td><td>{{key:close-tab}}</td></tr>
+<tr><td>{{cmd-refresh}}</td><td>{{key:refresh}}</td></tr>
+</tbody>
+</table>
+
+<h3 id="keys-other">{{menu-options}}, {{menu-help}}</h3>
+<table class="keys">
+<thead><tr><th>Comando</th><th>Atalho</th></tr></thead>
+<tbody>
+<tr><td>{{cmd-settings|plain}}</td><td>{{key:settings}}</td></tr>
+<tr><td>{{cmd-toggle-theme}}</td><td>{{key:toggle-theme}}</td></tr>
+<tr><td>{{cmd-manual}}</td><td>{{key:manual}}</td></tr>
+<tr><td>{{cmd-help}}</td><td>{{key:help}}</td></tr>
+<tr><td>{{cmd-about}}</td><td>{{key:about}}</td></tr>
+</tbody>
+</table>
+</section>
+
+<section id="from-tc">
+<h2>Para quem vem do Total Commander</h2>
+<p>Os dois painéis, as teclas de função, as máscaras, os códigos para renomear vários arquivos e o jeito de marcar são como você conhece. Seus servidores e diretórios favoritos podem ser <a href="#import">importados</a>. O que é diferente:</p>
+<ul>
+<li><strong>Plugins</strong> não funcionam. Muito daquilo para que eles são instalados já está incluído: SFTP, WebDAV, S3, 7z e somas de verificação.</li>
+<li>Não há <strong>barra de botões editável</strong>, nem menu do usuário, nem colunas personalizadas.</li>
+<li>Não há <strong>exibição de miniaturas</strong>; para imagens, use {{key:quick-view}}.</li>
+<li>Só arquivos ZIP podem ser alterados. Com outros formatos, extraia e compacte de novo.</li>
+<li>{{key:edit-path}} edita o caminho. O espaço que os arquivos ocupam é mostrado por <b>{{cmd-occupied-space|plain}}</b>, ou por {{key:toggle-select-size}} em um diretório.</li>
+<li>A linha de comando não mostra a saída; {{key:terminal}} abre um terminal.</li>
+<li>S3, WebDAV e todos os outros servidores estão em uma única lista, {{key:connections}}.</li>
+<li>As configurações ficam em um arquivo próprio. <code>wincmd.ini</code> só é lido quando você o importa e nunca é alterado.</li>
+</ul>
+</section>
+
+<section id="trouble">
+<h2>Quando algo não funciona</h2>
+
+<h3 id="q-keys">Um atalho não faz nada ou faz outra coisa</h3>
+<p>Muitas vezes o ambiente de área de trabalho ou outro programa o pegou antes que chegasse aqui. Dê ao comando <a href="#settings-control">outro atalho</a>.<span data-os="linux"> Em muitos ambientes, {{key:volumes-left}} e {{key:volumes-right}} abrem o menu ou uma caixa para executar programas; isso pode ser desativado nas configurações do ambiente.</span><span data-os="mac"> As teclas F1 a F12 controlam o brilho e o som, a menos que você também pressione Fn. {{mac-function-keys}}</span></p>
+
+<h3 id="q-hidden">Um arquivo não aparece na lista</h3>
+<p>Veja se há um filtro ligado (<kbd>Esc</kbd> o remove), se <b>{{cmd-only-marked}}</b> está ativado e se o arquivo não está oculto ({{key:toggle-hidden}}).</p>
+
+<h3 id="q-denied">“{{error-permission}}”</h3>
+<p data-os="linux">O arquivo pertence a outra pessoa, muitas vezes ao sistema. Na janela de <a href="#attributes">permissões</a> você pode mudar isso como administrador. Copiar e excluir com esses direitos não é possível; use um terminal para isso.</p>
+<p data-os="mac">O arquivo pertence a outra pessoa, ou o macOS protege o diretório. Para Documentos, Downloads e outros discos, permita o acesso em Ajustes do Sistema › Privacidade e Segurança.</p>
+<p data-os="windows">O arquivo pertence a outra pessoa ou ao sistema, ou outro programa está com ele aberto; nesse caso, a mensagem geralmente diz qual. Veja as permissões em <a href="#attributes">{{cmd-attributes|plain}}</a>.</p>
+
+<h3 id="q-login">Não é possível entrar em um servidor</h3>
+<ul>
+<li>Confira o protocolo e a porta. SFTP não é a mesma coisa que FTPS.</li>
+<li>A mensagem “{{error-login}}” também lista o que o servidor aceita. Se ela diz apenas <code>publickey</code>, uma senha não basta e você precisa de uma chave.</li>
+<li>Se não houver resposta nenhuma, talvez o servidor esteja digitado errado ou haja um firewall no caminho.</li>
+<li>No WebDAV, o que costuma faltar é o caminho no servidor.</li>
+</ul>
+
+<h3 id="q-slow">A cópia está lenta</h3>
+<p>Muitos arquivos pequenos demoram mais que um grande do mesmo tamanho; com um servidor, costuma ajudar compactá-los antes. Veja se <b>{{verify-copy}}</b> está ativado, se várias operações dividem um disco e se há um <b>{{speed-limit}}</b> definido.</p>
+
+<h3 id="q-master">Senha mestra esquecida</h3>
+<p>Sem ela não há como chegar às conexões salvas. Feche o programa e renomeie o arquivo <code>connections.ucvault</code> no <a href="#where">diretório de configurações</a>; na próxima vez você poderá começar com um novo. As conexões que você tem em outro programa podem ser importadas de novo.</p>
+
+<h3 id="q-config">Não foi possível ler as configurações</h3>
+<p>Há um erro em <code>config.toml</code>, provavelmente depois de uma edição à mão. O programa começa com os valores padrão e não mexe no arquivo até você salvar as configurações; mesmo então, guarda uma cópia como <code>config.toml.broken</code>. A mensagem diz onde está o erro.</p>
+
+<h3 id="q-unfinished">Há arquivos com nomes como .uc-part-…</h3>
+<p>São cópias inacabadas, guardadas depois de uma conexão perdida para que possam ser continuadas. Se você não quiser continuá-las, exclua-as.</p>
+</section>
+
+<p class="end">Ultimate Commander {{version}}</p>

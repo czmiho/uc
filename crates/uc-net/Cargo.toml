@@ -1,0 +1,43 @@
+[package]
+name = "uc-net"
+description = "SFTP, SCP and FTP/FTPS file systems"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+uc-core.workspace = true
+uc-vault.workspace = true
+base64 = "0.22"
+bytes = "1"
+jiff.workspace = true
+http-body = "1"
+parking_lot.workspace = true
+percent-encoding = "2"
+quick-xml = "0.41"
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls-manual-roots-no-provider"] }
+russh = { version = "0.67", default-features = false, features = ["ring", "flate2", "cipher-aes-cbc", "cipher-aes-ctr", "cipher-aes-gcm", "kex-dh", "kex-ecdh", "kex-mlkem", "key-ecdsa", "key-rsa", "key-encryption", "hash-sha1"] }
+ring = "0.17"
+semver = "1"
+serde.workspace = true
+serde_json.workspace = true
+russh-sftp = { version = "4", features = ["raw-string"] }
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12", "logging"] }
+rustls-native-certs = "0.8"
+suppaftp = { version = "13", features = ["rustls-ring", "deprecated"] }
+tempfile.workspace = true
+tokio = { version = "1", features = ["rt-multi-thread", "net", "time", "io-util", "sync", "macros"] }
+
+[dev-dependencies]
+uc-io.workspace = true
+uc-ops.workspace = true
+libunftp = { version = "0.27", default-features = false, features = ["ring"] }
+rcgen = { version = "0.14", default-features = false, features = ["ring", "pem"] }
+rand = "0.10"
+tokio = { version = "1", features = ["process", "fs"] }
+unftp-sbe-fs = "0.4"

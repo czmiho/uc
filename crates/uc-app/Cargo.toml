@@ -1,0 +1,24 @@
+[package]
+name = "uc-app"
+description = "Ultimate Commander, a dual-pane file manager"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "uc"
+path = "src/main.rs"
+
+[lints]
+workspace = true
+
+[dependencies]
+uc-ui.workspace = true
+
+[build-dependencies]
+uc-manual.workspace = true
+
+[target.'cfg(windows)'.build-dependencies]
+embed-resource = "3"

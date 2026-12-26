@@ -1,0 +1,50 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>CFBundleIdentifier</key>
+	<string>win.miho.ultimatecommander</string>
+	<key>CFBundleName</key>
+	<string>Ultimate Commander</string>
+	<key>CFBundleDisplayName</key>
+	<string>Ultimate Commander</string>
+	<key>CFBundleExecutable</key>
+	<string>uc</string>
+	<key>CFBundleIconFile</key>
+	<string>icon</string>
+	<key>CFBundlePackageType</key>
+	<string>APPL</string>
+	<key>CFBundleInfoDictionaryVersion</key>
+	<string>6.0</string>
+	<key>CFBundleShortVersionString</key>
+	<string>@VERSION@</string>
+	<key>CFBundleVersion</key>
+	<string>@VERSION@</string>
+	<key>CFBundleDevelopmentRegion</key>
+	<string>en</string>
+	<key>CFBundleAllowMixedLocalizations</key>
+	<true/>
+	<key>LSMinimumSystemVersion</key>
+	<string>@SYSTEM@</string>
+	<key>LSApplicationCategoryType</key>
+	<string>public.app-category.utilities</string>
+	<key>NSPrincipalClass</key>
+	<string>NSApplication</string>
+	<key>NSHighResolutionCapable</key>
+	<true/>
+	<key>NSDesktopFolderUsageDescription</key>
+	<string>To show and copy the files on your desktop.</string>
+	<key>NSDocumentsFolderUsageDescription</key>
+	<string>To show and copy the files in your documents.</string>
+	<key>NSDownloadsFolderUsageDescription</key>
+	<string>To show and copy the files you have downloaded.</string>
+	<key>NSRemovableVolumesUsageDescription</key>
+	<string>To show and copy the files on connected disks.</string>
+	<key>NSNetworkVolumesUsageDescription</key>
+	<string>To show and copy the files on network volumes.</string>
+	<key>NSLocalNetworkUsageDescription</key>
+	<string>To connect to file servers in your network.</string>
+	<key>NSAppleEventsUsageDescription</key>
+	<string>To start a command in Terminal, such as SSH to a server.</string>
+</dict>
+</plist>

@@ -1,0 +1,30 @@
+[package]
+name = "uc-search"
+description = "Parallel file and content search, duplicates and result lists"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+uc-core.workspace = true
+blake3.workspace = true
+jiff.workspace = true
+parking_lot.workspace = true
+regex.workspace = true
+serde.workspace = true
+unicode-normalization.workspace = true
+
+[dev-dependencies]
+criterion = { version = "0.8", default-features = false }
+proptest.workspace = true
+tempfile.workspace = true
+uc-io.workspace = true
+
+[[bench]]
+name = "search"
+harness = false

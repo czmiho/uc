@@ -1,0 +1,814 @@
+<template id="labels" data-title="Ultimate Commander: {{cmd-manual}}" data-search="Hledat v příručce" data-contents="Obsah" data-system="Operační systém" data-theme="{{cmd-toggle-theme}}" data-none="Nic nenalezeno. Zkuste méně slov nebo kratší slova."></template>
+
+<header>
+<h1>Ultimate Commander</h1>
+<p>{{cmd-manual}} pro verzi {{version}}</p>
+</header>
+
+<section id="start">
+<h2>První kroky</h2>
+<p>Ultimate Commander je správce souborů se dvěma panely vedle sebe. V jednom panelu soubory jsou, do druhého mají přijít. Díky tomu jde většina práce se soubory rychle: pořád vidíte obě strany kopírování a nemusíte nic přetahovat přes plochu plnou oken.</p>
+<p>Většinu práce zvládnete jen s klávesnicí a stejně dobře i myší. Pokud jste už používali Total Commander, většinu zkratek máte v prstech; <a href="#from-tc">co je jinak</a>, popisuje samostatná kapitola.</p>
+
+<h3 id="window">Okno programu</h3>
+<figure>
+<div class="scroll"><div class="win" aria-hidden="true">
+<div class="row"><b class="n">1</b><div>{{menu-files}}</div><div>{{menu-mark}}</div><div>{{menu-commands}}</div><div>{{menu-net}}</div><div>{{menu-show}}</div><div>{{menu-options}}</div><div>{{menu-help}}</div></div>
+<div class="row icons"><b class="n">2</b><i></i></div>
+<div class="panels">
+<div>
+<div class="row"><b class="n">3</b><div data-os="linux mac"><span class="chip">/</span> <span class="chip">~</span> <span class="chip">usb</span></div><div data-os="windows"><span class="chip">C:</span> <span class="chip">D:</span> <span class="chip">E:</span></div></div>
+<div class="row"><b class="n">4</b><span class="chip">photos</span><span class="off">music</span><span class="off">+</span></div>
+<div class="row now"><b class="n">5</b><div data-os="linux">/home/joe/photos</div><div data-os="windows">C:\Users\joe\photos</div><div data-os="mac">/Users/joe/photos</div></div>
+<div class="cols heads"><div><b class="n">6</b> {{column-name}}</div><div>{{column-ext}}</div><div>{{column-size}}</div><div>{{column-date}}</div></div>
+<div class="files">
+<div class="cols"><div>..</div><div></div><div>{{dir-mark}}</div><div></div></div>
+<div class="cols"><div>summer</div><div></div><div>{{dir-mark}}</div><div>2026-08-02</div></div>
+<div class="cols on"><div>beach</div><div>jpg</div><div>3 481 220</div><div>2026-07-14</div></div>
+<div class="cols at"><div><b class="n">7</b> forest</div><div>jpg</div><div>2 950 113</div><div>2026-07-15</div></div>
+<div class="cols on"><div>lake</div><div>jpg</div><div>4 120 006</div><div>2026-07-19</div></div>
+</div>
+<div class="row"><b class="n">8</b><span class="off">7 601 226 / 10 551 339</span></div>
+</div>
+<div>
+<div class="row"><div data-os="linux mac"><span class="chip">/</span> <span class="chip">~</span> <span class="chip">usb</span></div><div data-os="windows"><span class="chip">C:</span> <span class="chip">D:</span> <span class="chip">E:</span></div></div>
+<div class="row"><span class="chip">backup</span><span class="off">+</span></div>
+<div class="row"><div data-os="linux">/media/joe/usb/backup</div><div data-os="windows">E:\backup</div><div data-os="mac">/Volumes/usb/backup</div></div>
+<div class="cols heads"><div>{{column-name}}</div><div>{{column-ext}}</div><div>{{column-size}}</div><div>{{column-date}}</div></div>
+<div class="files">
+<div class="cols"><div>..</div><div></div><div>{{dir-mark}}</div><div></div></div>
+<div class="cols"><div>2024</div><div></div><div>{{dir-mark}}</div><div>2025-01-03</div></div>
+<div class="cols"><div>2025</div><div></div><div>{{dir-mark}}</div><div>2026-01-02</div></div>
+<div class="cols"><div>list</div><div>txt</div><div>1 204</div><div>2026-01-02</div></div>
+<div class="cols"><div>readme</div><div>md</div><div>388</div><div>2025-01-03</div></div>
+</div>
+<div class="row"><span class="off">0 / 1 592</span></div>
+</div>
+</div>
+<div class="row"><b class="n">9</b><div class="line"></div></div>
+<div class="row keys"><b class="n">10</b><span>F3 {{cmd-view}}</span><span>F4 {{cmd-edit}}</span><span>F5 {{cmd-copy}}</span><span>F6 {{cmd-move}}</span><span>F7 {{cmd-make-dir}}</span><span>F8 {{cmd-delete}}</span></div>
+</div></div>
+<figcaption>Aktivní je levý panel: jeho cesta je barevná. Dva soubory jsou označené a kurzor stojí na třetím.</figcaption>
+</figure>
+<ol class="legend">
+<li><b>Hlavní menu.</b> U každé položky je vidět její zkratka. Otevřete ho klávesou {{key:main-menu}}.</li>
+<li><b>{{bar-tools}}.</b> Nejčastější příkazy; když na tlačítko ukážete, zobrazí se jeho název.</li>
+<li><b>{{bar-volumes}}.</b> Jednotky, domovský adresář, připojené servery a volné místo.</li>
+<li><b>{{bar-tabs}}.</b> Každý panel může mít otevřeno několik adresářů.</li>
+<li><b>Cesta.</b> Klepnutím na její část tam přejdete, klepnutím do prázdného místa za ní můžete psát.</li>
+<li><b>Záhlaví sloupců.</b> Klepnutím soubory seřadíte, dalším klepnutím pořadí obrátíte.</li>
+<li><b>Soubory.</b> Kurzor ukazuje aktuální soubor. Označené soubory mají jinou barvu.</li>
+<li><b>Stavový řádek.</b> Kolik je označeno a kolik je toho celkem.</li>
+<li><b>{{bar-line}}.</b> Spouští příkazy v aktuálním adresáři.</li>
+<li><b>{{bar-keys}}.</b> Dá se na ně klepnout. Když podržíte <kbd data-os="linux windows">Ctrl</kbd><kbd data-os="mac">⌘</kbd>, <kbd data-os="linux windows">Alt</kbd><kbd data-os="mac">⌥</kbd> nebo <kbd data-os="linux windows">Shift</kbd><kbd data-os="mac">⇧</kbd>, uvidíte, co klávesy dělají s nimi.</li>
+</ol>
+<p>Lišty, které nepotřebujete, vypnete v <a href="#settings">nastavení</a>. V úzkém okně ustoupí sloupce s datem a atributy názvům.</p>
+
+<h3 id="first-copy">První kopírování</h3>
+<ol>
+<li>V jednom panelu přejděte do adresáře se soubory. Kurzorem hýbou šipky, {{key1:open}} do adresáře vstoupí a {{key1:go-up}} ho opustí.</li>
+<li>Klávesou {{key1:switch-panel}} se přepněte do druhého panelu a přejděte tam, kde mají soubory být.</li>
+<li>Vraťte se klávesou {{key1:switch-panel}} a soubory označte klávesou {{key:toggle-select-size}}. U jediného souboru stačí, když na něm stojí kurzor.</li>
+<li>Stiskněte {{key:copy}}. Jako cíl je už vyplněný druhý panel, takže stačí potvrdit klávesou <kbd>Enter</kbd>.</li>
+</ol>
+<p>Stejně funguje přesun klávesou {{key:move}}. Tohle pravidlo platí v celém programu: <strong>příkaz pracuje s označenými soubory, a není-li označený žádný, se souborem pod kurzorem; cílem je druhý panel.</strong></p>
+
+<h3 id="dialogs">Dialogy</h3>
+<p><kbd>Enter</kbd> potvrzuje a <kbd>Esc</kbd> ruší. Pole si pamatují dřívější hodnoty: procházíte je šipkami <kbd>↑</kbd> a <kbd>↓</kbd>. Vedle pole pro adresář je tlačítko, kterým ho vyberete ze stromu. Méně obvyklé možnosti se skrývají pod tlačítkem <b>{{options}}</b>.</p>
+
+<h3 id="about-manual">O této příručce</h3>
+<p>Ukazuje původní zkratky a jen ty části, které platí pro váš systém. Přepínačem nahoře si zobrazíte totéž pro jiný systém. Pokud jste některou zkratku změnili, její současnou podobu najdete v hlavním menu.</p>
+<aside class="tip" data-os="linux"><p>Linux je systém, na kterém se Ultimate Commander vyvíjí a nejvíc zkouší.</p></aside>
+<aside class="warn" data-os="windows"><p>Verze pro Windows je mladší než ta pro Linux a v každodenním provozu se používala mnohem méně. Vyzkoušejte ji nejdřív na souborech, které máte zálohované.</p></aside>
+<aside class="warn" data-os="mac"><p>Verze pro macOS je nová. Na skutečném Macu prochází testy, ale téměř nikdo ji zatím nepoužíval. Zkoušejte ji nejdřív na souborech, které máte zálohované.</p></aside>
+</section>
+
+<section id="move">
+<h2>Pohyb po adresářích</h2>
+<table>
+<thead><tr><th>Co chcete</th><th>Stiskněte</th></tr></thead>
+<tbody>
+<tr><td>vstoupit do adresáře nebo archivu, otevřít soubor</td><td>{{key:open}} nebo dvojí klepnutí</td></tr>
+<tr><td>přejít do nadřazeného adresáře</td><td>{{key:go-up}}</td></tr>
+<tr><td>přejít do kořenového adresáře</td><td>{{key:go-root}}</td></tr>
+<tr><td>zpět a vpřed</td><td>{{key:history-back}}, {{key:history-forward}}</td></tr>
+<tr><td>napsat cestu</td><td>{{key:edit-path}}</td></tr>
+<tr><td>zobrazit adresář pod kurzorem v levém nebo pravém panelu</td><td>{{key:open-in-left}}, {{key:open-in-right}}</td></tr>
+<tr><td>zobrazit stejný adresář ve druhém panelu</td><td>{{key:same-path}}</td></tr>
+<tr><td>prohodit panely</td><td>{{key:swap-panels}}</td></tr>
+</tbody>
+</table>
+<p>Obyčejné soubory se otevřou v programu, který pro ně používá váš systém. Zapsaná cesta může začínat znakem <code>~</code>, který znamená domovský adresář, a může to být i cesta k souboru: kurzor se pak postaví na něj.</p>
+<p>Místní adresáře se v panelech načtou znovu, když se do okna vrátíte. Pro ostatní, nebo kdykoli chcete, stiskněte {{key1:refresh}}.</p>
+
+<h3 id="quick-search">Rychlé hledání</h3>
+<p>Prostě začněte psát název. Kurzor skočí na nejbližší soubor, který těmi písmeny začíná; písmeno, které by nikam nevedlo, se nepřijme. <kbd>Backspace</kbd> poslední písmeno smaže a <kbd>Esc</kbd> hledání ukončí.</p>
+
+<h3 id="filter">{{cmd-quick-filter}}</h3>
+<p>{{key:quick-filter}} otevře pole pod panelem a viditelné zůstanou jen soubory, které text obsahují. Fungují i masky: <code>*.jpg</code>. <kbd>Enter</kbd> se vrátí do seznamu a filtr ponechá, <kbd>Esc</kbd> ho zruší. Soubory, které filtr skryje, ztratí označení, takže nikdy nepracujete s něčím, co nevidíte.</p>
+
+<h3 id="drives"><span data-os="linux mac">Disky a svazky</span><span data-os="windows">Jednotky a sdílené složky</span></h3>
+<p>{{key:volumes-left}} a {{key:volumes-right}} otevřou seznam disků pro levý a pravý panel; vybírá se prvním písmenem. Stejná místa jsou na liště nad každým panelem, včetně připojených serverů.</p>
+<p data-os="linux">V Linuxu nejsou písmena jednotek. Lišta ukazuje kořen <code>/</code>, domovský adresář <code>~</code> a disky a síťové svazky připojené pod <code>/media</code>, <code>/run/media</code> a <code>/mnt</code>. Disky musí připojit pracovní prostředí, nebo vy ručně; pravé tlačítko pak nabídne <b>{{volume-eject}}</b>, u síťového svazku <b>{{volume-disconnect}}</b>.</p>
+<p data-os="mac">V macOS nejsou písmena jednotek. Lišta ukazuje kořen <code>/</code>, domovský adresář <code>~</code> a všechno ve <code>/Volumes</code>. Pravé tlačítko na svazku nabídne <b>{{volume-eject}}</b>.</p>
+<p data-os="mac">macOS ukazuje programy a některé dokumenty jako jeden soubor, i když jsou to adresáře. {{key1:open}} je otevře stejně jako Finder; dovnitř vede <b>{{cmd-package-contents}}</b> v kontextovém menu nebo {{key:package-contents}}.</p>
+<p data-os="windows">Pravé tlačítko na jednotce nabídne její vlastnosti a <b>{{volume-eject}}</b> nebo <b>{{volume-disconnect}}</b>. Do sdílené složky se dostanete klávesou {{key:edit-path}} a zapsáním <code>\\server\share</code>; samotné <code>\\server</code> vypíše, co server sdílí. Je-li potřeba přihlášení, zeptají se na něj Windows. Příkaz <b>{{menu-net}} › {{cmd-map-drive|plain}}</b> přidělí sdílené složce písmeno jednotky.</p>
+<p>Když disk zmizí, panely, které ho zobrazovaly, se vrátí do vašeho domovského adresáře.</p>
+
+<h3 id="tabs">Záložky</h3>
+<p>{{key:new-tab}} otevře aktuální adresář v nové záložce, {{key:close-tab}} ji zavře a {{key:next-tab}} a {{key:prev-tab}} mezi nimi přecházejí. Prostřední tlačítko myši záložku zavře, pravé otevře nabídku.</p>
+<p>Záložka zamčená příkazem <b>{{tab-lock}}</b> drží svůj adresář. Když z ní přejdete jinam, otevře se nová, a zavřít ji nejde, dokud ji neodemknete.</p>
+<p>Program začíná se záložkami, které jste měli naposled, nebo se dvěma adresáři podle vlastního výběru. Servery a archivy se znovu neotvírají; taková záložka se vrátí do adresáře, ze kterého byly otevřené.</p>
+
+<h3 id="hotlist">Místa, kam se vracíte</h3>
+<ul>
+<li><b>{{cmd-hotlist}}</b> ({{key:hotlist}}) jsou nabídka adresářů, které používáte nejčastěji. Aktuální do ní vložíte volbou <b>{{hotlist-add|plain}}</b>. Lomítko v názvu vytvoří podnabídku: <code>Práce/Faktury</code>. Přidat jde jen adresáře tohoto počítače.</li>
+<li><b>{{cmd-dir-history}}</b> ({{key:dir-history}}) vypíše, kde jste v poslední době byli, i na serverech.</li>
+<li><b>{{cmd-dir-tree|plain}}</b> ({{key:dir-tree}}) ukáže strom adresářů. Napište část názvu a bude se hledat v celém stromu; šipky větve otevírají a zavírají.</li>
+</ul>
+
+<h3 id="views">Zobrazení a řazení</h3>
+<p><b>{{cmd-view-full}}</b> ({{key:view-full}}) má všechny sloupce, <b>{{cmd-view-brief}}</b> ({{key:view-brief}}) jen názvy, v tolika sloupcích, kolik se jich vejde. Řadíte klepnutím na záhlaví nebo klávesami {{key:sort-name}}, {{key:sort-ext}}, {{key:sort-date}} a {{key:sort-size}}; stejný příkaz podruhé pořadí obrátí. Adresáře jsou vždycky první a čísla v názvech se řadí podle hodnoty, takže <code>photo 9</code> je před <code>photo 10</code>.</p>
+<p>{{key:toggle-hidden}} ukáže a zase skryje skryté soubory. <b>{{cmd-dir-sizes}}</b> ({{key:dir-sizes}}) zjistí, kolik který adresář zabírá, a zobrazí to ve sloupci <b>{{column-size}}</b>.</p>
+
+<h3 id="branch-view">Zobrazení včetně podadresářů</h3>
+<p>{{key:branch-view}} vypíše všechny soubory aktuálního adresáře a všeho pod ním do jednoho seznamu, jako by podadresáře neexistovaly. Hodí se to k nalezení největších souborů v projektu nebo k posbírání fotografií z mnoha adresářů. Stejnou zkratkou se vrátíte do běžného zobrazení.</p>
+
+<h3 id="command-line">{{cmd-command-line}}</h3>
+<p>{{key:command-line}} přejde do pole dole. Co tam napíšete, spustí se v adresáři aktivního panelu. {{key:insert-name}} tam vloží název pod kurzorem, {{key:insert-path}} celou cestu. Šipkami <kbd>↑</kbd> a <kbd>↓</kbd> procházíte dřívější příkazy, <kbd>Esc</kbd> se vrátí k souborům. Příkaz <code>cd</code> s adresářem přejde v panelu jinam, i na serveru. Ostatní příkazy se spouštějí jen v adresářích tohoto počítače; když panel ukazuje server nebo archiv, nic se nespustí a text v poli zůstane.</p>
+<aside class="warn"><p>Příkazový řádek neukazuje, co příkaz vypíše. Pro programy, se kterými potřebujete komunikovat nebo jejichž výstup chcete číst, otevřete v aktuálním adresáři skutečný terminál klávesou {{key:terminal}}. Na serveru připojeném přes SFTP nebo SCP se terminál přihlásí přímo tam.</p></aside>
+</section>
+
+<section id="mark">
+<h2>Označování souborů</h2>
+<p>Označené soubory mají jinou barvu a stavový řádek ukazuje, kolik jich je a kolik zabírají.</p>
+<table>
+<thead><tr><th>Co označit</th><th>Stiskněte</th></tr></thead>
+<tbody>
+<tr><td>soubor; u adresáře se zároveň spočítá velikost</td><td>{{key:toggle-select-size}}</td></tr>
+<tr data-os="linux windows"><td>soubor a posunout se dolů</td><td>{{key:toggle-select}}</td></tr>
+<tr><td>několik souborů za sebou</td><td>{{key:select-down}}, {{key:select-up}}</td></tr>
+<tr><td>všechno, nebo nic</td><td>{{key:select-all}}, {{key:unselect-all}}</td></tr>
+<tr><td>opak toho, co je teď označené</td><td>{{key:invert-selection}}</td></tr>
+<tr><td>soubory stejného typu jako aktuální</td><td>{{key:select-same-ext}}</td></tr>
+<tr><td>podle masky, a opak</td><td>{{key:select-mask}}, {{key:unselect-mask}}</td></tr>
+<tr><td>stejné soubory jako posledně</td><td>{{key:restore-selection}}</td></tr>
+</tbody>
+</table>
+<p data-os="linux"><kbd>Num</kbd> znamená číselnou klávesnici. Pokud ji nemáte, použijte menu <b>{{menu-mark}}</b> nebo si zvolte vlastní zkratky.</p>
+<p data-os="windows mac"><kbd>Num</kbd> znamená číselnou klávesnici, ale klávesy <kbd>+</kbd>, <kbd>-</kbd> a <kbd>*</kbd> fungují i jinde na klávesnici.</p>
+
+<h3 id="mouse">Myší</h3>
+<p>Se zkratkami Total Commanderu <strong>označuje pravé tlačítko</strong>: klepněte na soubor, nebo táhněte přes několik. Když tlačítko půl sekundy podržíte, otevře se místní nabídka. S nativními zkratkami otevře pravé tlačítko nabídku hned, klepnutí s klávesou <kbd data-os="linux windows">Ctrl</kbd><kbd data-os="mac">⌘</kbd> označí jeden soubor a s klávesou <kbd data-os="linux windows">Shift</kbd><kbd data-os="mac">⇧</kbd> celý rozsah. Způsob si můžete vybrat na stránce <a href="#settings-control">{{page-control}}</a>.</p>
+<p>Soubory přetažené do druhého panelu se zkopírují, stejně jako soubory puštěné sem z jiného programu. Přetahovat soubory ven do jiných programů zatím nejde. Když je pustíte na adresář, uloží se do něj.</p>
+
+<h3 id="masks">Masky</h3>
+<p>Maska popisuje názvy. <code>*</code> zastupuje cokoli a <code>?</code> právě jeden znak. Na velikosti písmen nezáleží. Stejná pravidla platí ve filtrech, při hledání a všude jinde, kde se program na masku ptá.</p>
+<table>
+<thead><tr><th>Maska</th><th>Vyhovuje</th></tr></thead>
+<tbody>
+<tr><td><code>*.jpg</code></td><td>všechny soubory s příponou jpg</td></tr>
+<tr><td><code>*.jpg; *.png</code></td><td>jedno i druhé</td></tr>
+<tr><td><code>IMG_????.*</code></td><td>IMG_ a právě čtyři znaky, libovolná přípona</td></tr>
+<tr><td><code>* | *.bak; *.tmp</code></td><td>všechno kromě toho, co následuje za svislou čarou</td></tr>
+<tr><td><code>*.rs | target\</code></td><td>soubory s příponou rs, ale ne v adresářích s názvem target</td></tr>
+</tbody>
+</table>
+<p>Pokud v masce není středník, můžete masky oddělovat i mezerami; název s mezerou pak musí být v uvozovkách. Volba <b>{{mask-dirs}}</b> v dialogu označí i adresáře a <b>{{mask-keep}}</b> připne masku, kterou často potřebujete, na začátek seznamu.</p>
+
+<h3 id="selection-tricks">Zapamatování a porovnání</h3>
+<ul>
+<li><b>{{cmd-save-selection}}</b> a <b>{{cmd-restore-selection}}</b> se řídí názvy, a to i v jiném adresáři. Snadno tak najdete stejnou sadu souborů jinde. Program si označení zapamatuje i sám, kdykoli ho nějaký příkaz spotřebuje.</li>
+<li><b>{{cmd-only-marked}}</b> skryje všechno ostatní, dokud příkaz nezvolíte znovu.</li>
+<li><b>{{cmd-compare-dirs}}</b> označí v obou panelech, co je novější nebo co na druhé straně chybí. Na celé stromy použijte příkaz <a href="#sync">{{cmd-sync-dirs|plain}}</a>.</li>
+<li>{{key:copy-names}} vloží názvy do schránky, každý na samostatný řádek. <b>{{cmd-copy-paths}}</b> udělá totéž s celými cestami.</li>
+</ul>
+</section>
+
+<section id="copy">
+<h2>Kopírování a přesouvání</h2>
+<p>{{key:copy}} kopíruje a {{key:move}} přesouvá. Dialog nabídne adresář druhého panelu; můžete ho změnit. Název bez cesty vytvoří kopii vedle originálu: napište <code>letter-2.odt</code> a máte druhý dopis. U více souborů zakončete cestu lomítkem, pokud adresář ještě neexistuje. Pokud cílový adresář sám zmizel, třeba protože chybí disk, program se před jeho vytvořením zeptá.</p>
+<p>U více souborů nebo adresáře dialog také spočítá, kolik toho je, a do pole <b>{{only-files|plain}}</b> lze zadat <a href="#masks">masku</a>: z celého stromu tak zkopírujete třeba jen <code>*.pdf</code>. Při zobrazení včetně podadresářů a ve výsledcích hledání vytvoří volba <b>{{keep-structure}}</b> v cíli stejné podadresáře.</p>
+<p>Pod tlačítkem <b>{{options}}</b> najdete:</p>
+<ul>
+<li><b>{{on-conflict|plain}}</b> předem určí, co se soubory, které v cíli už jsou.</li>
+<li><b>{{follow-links}}</b> zkopíruje místo odkazu to, kam vede. Při přesouvání se neuplatní.</li>
+<li><b>{{verify-copy}}</b> každou kopii znovu přečte a porovná s originálem. Trvá to asi dvakrát déle a vyplatí se u disku nebo kabelu, kterému nevěříte.</li>
+<li data-os="windows"><b>{{copy-security}}</b> přenese vlastníka a přístupová práva, a to mezi místními disky a sdílenými složkami. Bez této volby dostane kopie práva adresáře, do kterého přijde.</li>
+</ul>
+
+<h3 id="conflicts">Když soubor už existuje</h3>
+<p>Program se zeptá. Ukáže oba soubory s velikostí a datem, řekne, který je novější a který větší, a u místních obrázků a textů přidá i náhled.</p>
+<ul>
+<li><b>{{overwrite}}</b>, <b>{{skip}}</b> a <b>{{rename}}</b> rozhodnou o tomto jednom souboru. Při přejmenování můžete nový název upravit. Jakmile ho upravíte, <kbd>Enter</kbd> přejmenuje.</li>
+<li><b>{{overwrite-all}}</b>, <b>{{skip-all}}</b> a <b>{{rename-all}}</b> rozhodnou i o všech dalších. Přejmenované soubory dostanou číslo: <code>photo (2).jpg</code>. Dva stejně pojmenované soubory z jedné operace se nikdy nepřepíšou navzájem: i ten pozdější dostane číslo.</li>
+<li><b>{{overwrite-older}}</b>, <b>{{overwrite-smaller}}</b> a <b>{{overwrite-larger}}</b> nahradí jen ty soubory v cíli, které jsou starší, menší nebo větší než nové. Ostatní se přeskočí.</li>
+<li><b>{{append}}</b> přidá obsah na konec existujícího souboru. Jen pro cíle na tomto počítači.</li>
+<li><b>{{cmd-compare-content|plain}}</b> ukáže před rozhodnutím oba soubory vedle sebe.</li>
+</ul>
+<p>Adresáře, které existují na obou stranách, se sloučí. <kbd>Esc</kbd> zastaví celou operaci; co se už zkopírovalo, zůstane.</p>
+
+<h3 id="background">Na pozadí a ve frontě</h3>
+<p>Krátké operace prostě proběhnou. U delších ukazuje průběh okno a tlačítko <b>{{background}}</b> ho odklidí, abyste mohli pracovat dál. Oznámení vám řekne, až bude hotovo nebo až bude potřeba odpověď.</p>
+<p>Operace spuštěné tlačítkem <b>{{ok}}</b> běží současně. Pokud sdílejí jeden disk, navzájem se zpomalují. <kbd>F2</kbd> <b>{{queue}}</b> je místo toho spouští jednu po druhé: všechno na tomto počítači má jednu frontu a každý server má svou.</p>
+<figure>
+<div class="queues">
+<div>Tento počítač</div>
+<div class="jobs"><span class="run">{{cmd-copy}} photos<small>{{state-running}}</small></span><span>{{cmd-move}} music<small>{{state-queued}}</small></span><span>{{cmd-copy}} letters<small>{{state-queued}}</small></span></div>
+<div>files.example.com</div>
+<div class="jobs"><span class="run">{{cmd-copy}} web<small>{{state-running}}</small></span><span>{{cmd-copy}} backup<small>{{state-queued}}</small></span></div>
+</div>
+<figcaption>Dvě fronty. V každé běží jedna operace a ostatní čekají; fronty na sebe navzájem nečekají.</figcaption>
+</figure>
+
+<h3 id="transfers">{{cmd-transfers}}</h3>
+<p>{{key:transfers}} otevře seznam všech operací. Těm, které čekají, tam můžete tlačítky <b>{{move-up}}</b> a <b>{{move-down}}</b> změnit pořadí, jednu z nich začít ihned tlačítkem <b>{{start-now}}</b>, na čekající otázku odpovědět tlačítkem <b>{{decide|plain}}</b> a použít <b>{{pause}}</b>, <b>{{resume}}</b> a <b>{{cancel}}</b>. Pozastavená operace pustí další ve své frontě před sebe.</p>
+<p><b>{{speed-limit}}</b> je počet bajtů za sekundu: <code>500K</code>, <code>10M</code>, nebo prázdné pole bez omezení. Měnit ho můžete i během kopírování.</p>
+
+<h3 id="copy-safety">Co chrání vaše soubory</h3>
+<ul>
+<li>Soubor se zapisuje pod dočasným názvem a svůj vlastní dostane, až když je celý. Napůl zkopírovaný soubor tak nikdy nevypadá jako hotový a starý soubor zůstane, dokud není nový připravený.</li>
+<li>Při přesunu na jiný disk se originál smaže, až když je kopie úplná. Pokud se mezitím změnil, zůstane.</li>
+<li>Když nastane chyba, vyberete si <b>{{retry}}</b>, <b>{{skip}}</b> nebo <b>{{skip-all}}</b>. Upozornění na přeskočené soubory se zobrazí na konci.</li>
+</ul>
+<p data-os="linux">Na souborových systémech Btrfs, XFS a bcachefs se kopie v rámci jednoho disku klonují: jsou hotové hned a nezabírají další místo, dokud se jedna z nich nezmění. Oprávnění, časy, rozšířené atributy a pevné odkazy se zachovají, pokud to cíl umožňuje. Zařízení a sokety se nekopírují.</p>
+<p data-os="mac">Na souborovém systému APFS se kopie v rámci jednoho svazku klonují: jsou hotové hned a nezabírají další místo, dokud se jedna z nich nezmění. Oprávnění, časy a rozšířené atributy se zachovají, pokud to cíl umožňuje. Zachovají se i značky z Finderu, přístupová práva (ACL) po zaškrtnutí <b>{{copy-access}}</b>.</p>
+<p data-os="windows">Na souborovém systému ReFS se kopie v rámci jednoho svazku klonují: jsou hotové hned a nezabírají další místo, dokud se jedna z nich nezmění. Je-li soubor otevřený jinde, chybová zpráva řekne, který program ho drží.</p>
+
+<h3 id="resume">Přerušená spojení a nedokončené soubory</h3>
+<p>Když server přestane odpovídat, program se připojí znovu sám, ve výchozím nastavení čtyřikrát, s rostoucími přestávkami. Přenos pak pokračuje tam, kde skončil, a program si předtím ověří, že konec nedokončené části souhlasí. Pokud selžou všechny pokusy, tato část zůstane uložená. Zkopírujte stejný soubor později znovu a naváže se na ni, pokud se originál nezměnil.</p>
+<p>Na co přesně lze navázat, <a href="#protocols">závisí na protokolu</a>. Se zapnutou volbou <b>{{verify-copy}}</b> se nenavazuje nikdy: soubor se vždy pošle celý.</p>
+</section>
+
+<section id="delete">
+<h2>Vytváření a mazání</h2>
+<h3 id="make-dir">{{cmd-make-dir}}</h3>
+<p>{{key:make-dir}} se zeptá na název. <code>2026/spring</code> vytvoří jeden adresář uvnitř druhého, <code>draft|final</code> vytvoří dva vedle sebe.</p>
+<h3 id="trash">{{cmd-delete}}</h3>
+<p>{{key:delete}} přesune soubory do <span data-os="linux mac">koše</span><span data-os="windows">koše</span>. {{key:delete-permanent}} je smaže natrvalo. Obojí se nejdřív zeptá, pokud v nastavení nevypnete volbu <b>{{confirm-delete}}</b>. Smazání odkazu se nikdy nedotkne toho, kam odkaz vede. Pokud je uvnitř adresáře, který mažete natrvalo, připojený jiný disk, program se před smazáním jeho obsahu zeptá.</p>
+<p>Když chcete soubor z <span data-os="linux mac">koše</span><span data-os="windows">koše</span> vrátit, použijte nástroje systému; samotný program na to příkaz nemá.</p>
+<aside class="warn"><p>Servery a archivy koš nemají, takže tam {{key:delete}} maže natrvalo. <span data-os="windows">Nemají ho ani síťové disky a vyměnitelná zařízení, jako jsou flash disky. Tam se program zeptá vždy, i když je potvrzování vypnuté.</span> Dialog řekne, která z obou možností nastane.</p></aside>
+</section>
+
+<section id="rename">
+<h2>Přejmenování</h2>
+<p>Jeden soubor přejmenujete klávesou {{key:rename-inline}} přímo v seznamu. Na více souborů je tu {{key:multi-rename}}.</p>
+
+<h3 id="multi-rename">{{cmd-multi-rename|plain}}</h3>
+<p>Nejdřív soubory označte. Okno ukáže u každého starý a nový název a seznam se mění při psaní. Dokud nestisknete <b>{{rename-start}}</b>, se soubory se nic nestane.</p>
+<p>Nové názvy vznikají ze dvou masek, jedné pro název a druhé pro příponu. Text v masce se použije tak, jak je, a zástupné symboly v hranatých závorkách se nahradí.</p>
+<figure>
+<div class="parts">
+<div class="mask"><span><code>Holiday </code>text</span><span><code>[Y-M-D]</code>datum souboru</span><span><code> no. </code>text</span><span><code>[C:3]</code>čítač, tři číslice</span><span><code>.</code></span><span><code>[L][E]</code>přípona, malými písmeny</span></div>
+<p><code>DSC04211.JPG</code> → <code>Holiday 2026-07-14 no. 001.jpg</code></p>
+</div>
+<figcaption>Maska pro název je <code>Holiday [Y-M-D] no. [C:3]</code>, pro příponu <code>[L][E]</code>.</figcaption>
+</figure>
+
+<h3 id="placeholders">Zástupné symboly</h3>
+<p>Příklady používají soubor <code>Summer party.JPEG</code> v adresáři <code>Photos/2026</code>, změněný 14. července 2026 v 18:05:09.</p>
+<table>
+<thead><tr><th>Symbol</th><th>Význam</th><th>Výsledek</th></tr></thead>
+<tbody>
+<tr><td><code>[N]</code></td><td>původní název bez přípony</td><td>Summer party</td></tr>
+<tr><td><code>[N1]</code></td><td>jeho první znak</td><td>S</td></tr>
+<tr><td><code>[N1-3]</code></td><td>1. až 3. znak</td><td>Sum</td></tr>
+<tr><td><code>[N8-]</code></td><td>od 8. znaku do konce</td><td>party</td></tr>
+<tr><td><code>[N2,5]</code></td><td>pět znaků od druhého</td><td>ummer</td></tr>
+<tr><td><code>[N-1]</code></td><td>poslední znak</td><td>y</td></tr>
+<tr><td><code>[N-5,3]</code></td><td>tři znaky od pátého od konce</td><td>par</td></tr>
+<tr><td><code>[N-5-2]</code></td><td>od pátého do druhého znaku od konce</td><td>part</td></tr>
+<tr><td><code>[E]</code></td><td>původní přípona; její části stejně jako u <code>[N]</code></td><td>JPEG</td></tr>
+<tr><td><code>[P]</code></td><td>název adresáře; jeho části stejně jako u <code>[N]</code></td><td>2026</td></tr>
+<tr><td><code>[G]</code></td><td>název adresáře o úroveň výš</td><td>Photos</td></tr>
+<tr><td><code>[C]</code></td><td>čítač podle nastavení v okně</td><td>1, 2, 3</td></tr>
+<tr><td><code>[C:3]</code></td><td>na tři číslice</td><td>001, 002, 003</td></tr>
+<tr><td><code>[C10+2:4]</code></td><td>od 10 po 2, na čtyři číslice</td><td>0010, 0012, 0014</td></tr>
+<tr><td><code>[C10-5]</code></td><td>od 10 dolů po 5</td><td>10, 5, 0</td></tr>
+<tr><td><code>[Caa]</code></td><td>písmena místo číslic</td><td>aa, ab, ac</td></tr>
+<tr><td><code>[Y]</code> <code>[M]</code> <code>[D]</code></td><td>rok, měsíc a den poslední změny; <code>[y]</code> je rok na dvě číslice</td><td>2026 07 14</td></tr>
+<tr><td><code>[h]</code> <code>[m]</code> <code>[s]</code></td><td>hodiny, minuty, sekundy</td><td>18 05 09</td></tr>
+<tr><td><code>[Y-M-D]</code></td><td>několik najednou, také <code>[YMD]</code></td><td>2026-07-14</td></tr>
+<tr><td><code>[d]</code> <code>[t]</code></td><td>celé datum, celý čas</td><td>2026-07-14 18-05-09</td></tr>
+<tr><td><code>[U]</code> <code>[L]</code></td><td>odtud dál velká písmena, malá písmena</td><td><code>[U][N]</code>: SUMMER PARTY</td></tr>
+<tr><td><code>[F]</code></td><td>odtud dál velké první písmeno každého slova</td><td><code>[F][N]</code>: Summer Party</td></tr>
+<tr><td><code>[n]</code></td><td>odtud dál písmena beze změny</td><td><code>[U][N1-6][n][N7-]</code>: SUMMER party</td></tr>
+<tr><td><code>[[]</code> <code>[]]</code></td><td>samotné závorky</td><td>[ ]</td></tr>
+</tbody>
+</table>
+
+<h3 id="rename-replace">{{rename-search-replace}}</h3>
+<p>Nejdřív se použijí masky a na výsledek pak pole <b>{{rename-search|plain}}</b> a <b>{{rename-replace|plain}}</b>. Najednou jde nahradit i několik textů, oddělených svislou čarou: hledejte <code>ä|ö|ü</code> a nahraďte za <code>ae|oe|ue</code>. Je-li pole pro náhradu prázdné, nalezený text se smaže.</p>
+<p>S volbou <b>{{regex}}</b> je hledaný text vzor a <code>$1</code>, <code>$2</code> je to, co zachytily závorky:</p>
+<table>
+<thead><tr><th>{{rename-search|plain}}</th><th>{{rename-replace|plain}}</th><th>Co to udělá</th></tr></thead>
+<tbody>
+<tr><td><code>^(\d+) - (.*)$</code></td><td><code>$2 ($1)</code></td><td>z <code>07 - Blue</code> bude <code>Blue (07)</code></td></tr>
+<tr><td><code>\s+</code></td><td><code>_</code></td><td>z mezer, i několika za sebou, bude jedno podtržítko</td></tr>
+<tr><td><code>^(\d\d)(\d\d)(\d{4})</code></td><td><code>$3-$2-$1</code></td><td>z <code>14072026</code> bude <code>2026-07-14</code></td></tr>
+</tbody>
+</table>
+<p>Nakonec se upraví velikost písmen podle seznamu <b>{{rename-case}}</b>.</p>
+
+<h3 id="rename-order">Pořadí, vlastní názvy, předvolby</h3>
+<ul>
+<li>Čítač se řídí pořadím řádků. Řádek přetáhněte, nebo ho posuňte klávesami <kbd data-os="linux windows">Shift+↑</kbd><kbd data-os="mac">⇧↑</kbd> a <kbd data-os="linux windows">Shift+↓</kbd><kbd data-os="mac">⇧↓</kbd>.</li>
+<li><b>{{edit-names|plain}}</b> otevře nové názvy v textovém editoru, každý na svém řádku. Tam je změňte, soubor uložte a převezměte je tlačítkem <b>{{edit-names-load}}</b>. Počet řádků se změnit nesmí.</li>
+<li><b>{{preset-save|plain}}</b> uchová masky a všechny další volby na příště.</li>
+</ul>
+
+<h3 id="rename-undo">Problémy a vrácení zpět</h3>
+<p>Sloupec <b>{{rename-note}}</b> upozorní na název, který by se opakoval, který už existuje nebo který není povolený. Dokud tam takový je, přejmenovat nejde nic. Prohodit názvy, třeba <code>a</code> a <code>b</code>, není problém.</p>
+<p>Přejmenují se buď všechny soubory, nebo žádný: když se jeden nepovede, ostatní dostanou zpět své původní názvy. Tlačítko <b>{{undo}}</b> vrátí poslední přejmenování, i když jste program mezitím zavřeli.</p>
+</section>
+
+<section id="view">
+<h2>Prohlížení, úpravy a porovnání souborů</h2>
+<h3 id="viewer">{{cmd-view}}</h3>
+<p>{{key:view}} ukáže soubor, aniž by otevíral jiný program. Čte jen to, co je na obrazovce, takže záznam o velikosti mnoha gigabajtů se otevře stejně rychle jako krátká poznámka. Na adresáři spočítá {{key:view}} jeho velikost.</p>
+<table>
+<thead><tr><th>Klávesa</th><th>V prohlížeči</th></tr></thead>
+<tbody>
+<tr><td><kbd>1</kbd> <kbd>3</kbd> <kbd>5</kbd></td><td>zobrazit: {{view-text}}, šestnáctkové bajty, {{view-image}}</td></tr>
+<tr><td><kbd>W</kbd></td><td>zalomit dlouhé řádky</td></tr>
+<tr><td><kbd>E</kbd></td><td>další kódování; tlačítko na liště nabízí všechna</td></tr>
+<tr><td><kbd>F7</kbd>, <kbd>F3</kbd></td><td>{{find}}, {{find-next}}; i šestnáctkové bajty</td></tr>
+<tr><td><kbd data-os="linux windows">Ctrl+G</kbd><kbd data-os="mac">⌘G</kbd></td><td>{{go-to-place}} místo v procentech nebo určitý bajt</td></tr>
+<tr><td><kbd data-os="linux windows">Ctrl+A</kbd><kbd data-os="mac">⌘A</kbd> <kbd data-os="linux windows">Ctrl+C</kbd><kbd data-os="mac">⌘C</kbd></td><td>vybrat vše, kopírovat; myší lze vybírat celé řádky</td></tr>
+<tr><td><kbd>N</kbd>, <kbd>P</kbd></td><td>další a předchozí soubor v adresáři</td></tr>
+<tr><td><kbd>F4</kbd></td><td>upravit soubor</td></tr>
+<tr><td><kbd>Esc</kbd></td><td>zavřít</td></tr>
+</tbody>
+</table>
+<p>Obrázky mohou být PNG, JPEG, WebP, GIF, SVG, BMP, TIFF a ICO do 64 MB. Zdrojový kód v UTF-8 se barevně zvýrazní do 1 MB. Kódování jsou UTF-8, UTF-16, Windows-1250, ISO-8859-2 a Windows-1252. Kancelářské dokumenty, PDF, zvuk a video se ukážou jen jako bajty: ty otevřete klávesou {{key1:open}}.</p>
+
+<h3 id="quick-view">{{cmd-quick-view}}</h3>
+<p>{{key:quick-view}} změní druhý panel v náhled, který sleduje kurzor. U souborů na serverech funguje do 32 MB. Stejnou zkratkou ho ukončíte.</p>
+
+<h3 id="edit">{{cmd-edit}}</h3>
+<p>{{key:edit}} otevře soubor ve vašem editoru. Vybrat si ho můžete v <a href="#settings-operations">nastavení</a>; jinak se použije ten z proměnných <code>VISUAL</code> nebo <code>EDITOR</code>, případně výchozí program pro daný soubor.</p>
+<p>Soubor na serveru se nejdřív zkopíruje do tohoto počítače. Když ho v editoru uložíte, program si toho všimne a nabídne tlačítko <b>{{upload}}</b>. Soubor z archivu takto vrátit nejde; zpráva vám řekne, kde je změněná kopie, abyste ji mohli do archivu zkopírovat sami. Pokud mezitím soubor na serveru změnil někdo jiný, program se před jeho nahrazením zeptá. Při ukončení vám připomene změny, které jste nenahráli zpět.</p>
+
+<h3 id="compare-files">{{cmd-compare-content|plain}}</h3>
+<p>Označte dva soubory v jednom panelu, nebo v každém panelu postavte kurzor na jeden, a stiskněte {{key:compare-content}}. Texty se ukážou vedle sebe se zvýrazněnými změněnými slovy, jiné soubory a texty nad 32 MB bajt po bajtu.</p>
+<ul>
+<li><kbd>F8</kbd> a <kbd>F7</kbd> přejdou na další a předchozí rozdíl.</li>
+<li><b>{{ignore-blanks}}</b> a <b>{{ignore-case}}</b> přejdou rozdíly, na kterých vám nezáleží. Konce řádků se za rozdíl nepovažují nikdy.</li>
+<li><b>{{only-differences}}</b> vynechá stejné řádky, až na několik kolem každé změny.</li>
+<li><kbd data-os="linux windows">Ctrl+F</kbd><kbd data-os="mac">⌘F</kbd> hledá text v obou souborech, <kbd>F3</kbd> najde další výskyt.</li>
+<li><kbd>F2</kbd> načte soubory znovu, například když jste jeden upravili.</li>
+</ul>
+<p>Okno rozdíly jen ukazuje. Když chcete něco změnit, upravte soubory.</p>
+</section>
+
+<section id="search">
+<h2>Hledání</h2>
+<p>{{key:search}} hledá soubory v aktuálním adresáři a pod ním. Zadejte část názvu nebo <a href="#masks">masku</a> a stiskněte <kbd>Enter</kbd>; bez <code>*</code> a <code>?</code> může být text v názvu kdekoli. Výsledky přibývají už během hledání.</p>
+
+<h3 id="search-general">{{search-general}}</h3>
+<ul>
+<li><b>{{search-in|plain}}</b> přijme několik míst oddělených středníkem. Tlačítko <b>{{drives}}</b> nabídne celé disky.</li>
+<li><b>{{search-depth|plain}}</b> omezí hloubku hledání, od <b>{{depth-none}}</b> po <b>{{depth-all}}</b>.</li>
+<li><b>{{search-archives}}</b> se podívá i dovnitř archivů. Trvá to déle, hlavně na serverech.</li>
+<li><b>{{search-marked}}</b> prohledá pouze adresáře, které jste v panelu označili.</li>
+<li><b>{{regex}}</b> vedle názvu udělá z masky regulární výraz. Pokud obsahuje lomítko, porovnává se s celou cestou.</li>
+<li><b>{{search-text|plain}}</b> hledá soubory podle obsahu: jako prostý text, s volbami <b>{{whole-words}}</b> a <b>{{case-sensitive}}</b>, jako <b>{{regex}}</b> pro jednotlivé řádky, nebo <b>{{text-hex}}</b> jako bajty, například <code>50 4B 03 04</code>. <b>{{search-negate}}</b> najde soubory, ve kterých text není. Pokud se nenajdou starší texty, zaškrtněte i jejich kódování.</li>
+</ul>
+
+<h3 id="search-advanced">{{search-advanced}}</h3>
+<ul>
+<li><b>Datum:</b> mezi dvěma dny, ne starší než, nebo starší než zadaná doba, od minut až po roky. Data se zapisují <code>2026-07-14</code> nebo <code>2026-07-14 18:05</code>.</li>
+<li><b>{{search-size|plain}}:</b> přesně, více než, nebo méně než.</li>
+<li><b>Atributy:</b> každé políčko má tři stavy. Pomlčka znamená, že na atributu nezáleží, zaškrtnutí, že ho soubor musí mít, prázdné políčko, že ho mít nesmí.</li>
+<li><b>{{duplicates|plain}}:</b> co mají soubory společné, určují volby <b>{{same-name}}</b>, <b>{{same-size}}</b> a <b>{{same-content}}</b>, i v kombinaci. Skupiny jsou očíslované. Obsah se opravdu porovnává, neodhaduje se podle velikosti.</li>
+</ul>
+<p>Na stránce <b>{{presets}}</b> můžete celé hledání uložit pod názvem.</p>
+
+<h3 id="search-results">Práce s výsledky</h3>
+<p><kbd>Enter</kbd> nebo dvojí klepnutí přejde na soubor v panelu, <kbd>F3</kbd> ho zobrazí, <kbd>F4</kbd> ho otevře k úpravám. <b>{{search-in-found}}</b> (<kbd>F2</kbd>) hledá znovu, ale jen mezi nalezenými soubory: nejdřív všechny texty se slovem „faktura“, pak mezi nimi ty s „2026“.</p>
+<p><b>{{feed-to-listbox}}</b> vloží výsledky do nové záložky, jako by to byl jeden adresář. Tam je můžete označovat, kopírovat, přejmenovávat a mazat, ať jsou kdekoli. Tak se dají uklidit i duplikáty.</p>
+<p><b>{{background}}</b> nechá dlouhé hledání běžet, zatímco pracujete; výsledky vrátí oznámení. <kbd>Esc</kbd> hledání zastaví a při druhém stisknutí zavře okno.</p>
+</section>
+
+<section id="sync">
+<h2>Synchronizace adresářů</h2>
+<p>{{key:sync-dirs}} porovná adresáře obou panelů, ukáže, čím se liší, a navrhne, jak je sjednotit. Typicky to poslouží pro zálohu na jiný disk nebo pro web na serveru.</p>
+<ol>
+<li>Otevřete v panelech oba adresáře a stiskněte {{key:sync-dirs}}.</li>
+<li>Zvolte možnosti a stiskněte <b>{{sync-compare}}</b>.</li>
+<li>Projděte seznam. Klepnutí na symbol uprostřed nebo <kbd>mezerník</kbd> akci změní; pravé tlačítko nabídne všechny, i pro všechno zobrazené.</li>
+<li><b>{{sync-start}}</b> ještě jednou ukáže, kolik souborů se zkopíruje a smaže, a začne, až budete souhlasit.</li>
+</ol>
+<table>
+<thead><tr><th>Symbol</th><th>Význam</th></tr></thead>
+<tbody>
+<tr><td>→ ←</td><td>zkopírovat doprava, doleva; vyhrává novější soubor, nebo ten jediný</td></tr>
+<tr><td>=</td><td>stejné, není co dělat; zpočátku skryté</td></tr>
+<tr><td>≠</td><td>rozdílné, ale není jasné, co je správně. Dokud nerozhodnete, nestane se nic.</td></tr>
+<tr><td>✗</td><td>bude smazáno</td></tr>
+</tbody>
+</table>
+<p>Tlačítka s těmito symboly řádky daného druhu zobrazují a skrývají. <strong>Provedou se jen řádky, které vidíte.</strong> Dvojím klepnutím na řádek oba soubory porovnáte.</p>
+
+<h3 id="sync-options">Volby</h3>
+<ul>
+<li><b>{{sync-subdirs}}</b>: zahrnout všechno pod nimi.</li>
+<li><b>{{sync-by-content}}</b>: soubory přečíst, nespoléhat na velikost a datum. Pomalé, ale jisté.</li>
+<li><b>{{sync-ignore-time}}</b>: rozhoduje jen velikost. Užitečné tam, kde se data nezachovávají. Soubory různé velikosti pak čekají na vaše rozhodnutí.</li>
+<li><b>{{sync-asymmetric}}</b>: soubory, které jsou jen vpravo, program navrhne smazat.</li>
+<li><b>{{ignore-case}}</b>: <code>Photo.jpg</code> a <code>photo.jpg</code> je stejný soubor.</li>
+<li><b>{{sync-only-marked}}</b>: vynechat, co v panelech není označené.</li>
+<li><b>{{mask}}</b>: jen některé soubory, například <code>* | *.tmp; cache\</code>.</li>
+</ul>
+<p>Data se smějí lišit o dvě sekundy, protože některé disky je přesněji neukládají. Mazané soubory jdou do koše, dokud je zaškrtnutá volba <b>{{sync-trash}}</b>. Soubor, který se od porovnání změnil, zůstane beze změny. Program si nepamatuje předchozí stav: když soubor na jedné straně chybí, nemůže vědět, jestli jste ho tam smazali, nebo tady přidali. Pokud je jedna strana prázdná a na druhé by se mazalo, dotaz před spuštěním vás na to upozorní.</p>
+</section>
+
+<section id="archives">
+<h2>Archivy</h2>
+<p>{{key1:open}} otevře archiv jako adresář. Můžete se v něm rozhlédnout, prohlížet soubory, hledat a kopírovat ven klávesou {{key:copy}}. Fungují i archivy uvnitř archivů.</p>
+<table>
+<thead><tr><th>Formát</th><th>Otevřít a rozbalit</th><th>Vytvořit</th><th>Změnit</th><th>Heslo</th></tr></thead>
+<tbody>
+<tr><td>ZIP</td><td>ano</td><td>ano</td><td>ano</td><td>ano</td></tr>
+<tr><td>7z</td><td>ano</td><td>ano</td><td>ne</td><td>ano, skryje i názvy</td></tr>
+<tr><td>tar, tar.gz, tar.bz2, tar.xz, tar.zst</td><td>ano</td><td>ano</td><td>ne</td><td>ne</td></tr>
+<tr><td>gz, bz2, xz, zst (jediný soubor)</td><td>ano</td><td>ne</td><td>ne</td><td>ne</td></tr>
+<tr><td>RAR</td><td>ano</td><td>ne</td><td>ne</td><td>ano, k otevření</td></tr>
+</tbody>
+</table>
+<p>Archivy se poznají podle přípony. Dokumenty, které jsou uvnitř soubory ZIP, například <code>.docx</code>, se otevřou ve svém programu.</p>
+
+<h3 id="pack">{{cmd-pack|plain}}</h3>
+<p>{{key:pack}} sbalí označené soubory do druhého panelu. Vyberte formát, kompresi v rozmezí <b>{{level-store}}</b> až <b>{{level-best}}</b> a u formátů ZIP a 7z i heslo (AES-256). <b>{{pack-each}}</b> vytvoří jeden archiv pro každou položku. <b>{{pack-move}}</b> odstraní originály, jakmile je archiv hotový. Originály, které se mezitím změnily nebo se je nepodařilo sbalit, zůstanou.</p>
+<aside class="warn"><p>V archivu ZIP s heslem je chráněný jen obsah; názvy souborů si může přečíst kdokoli. Jsou-li tajné i názvy, zvolte 7z.</p></aside>
+
+<h3 id="zip-change">Změna archivu ZIP</h3>
+<p>Do otevřeného archivu ZIP kopírujte soubory klávesou {{key:copy}}, nebo je v něm mažte klávesou {{key:delete}}. Archiv se pokaždé zapíše znovu a starý nahradí, až když je úplný, takže musí být místo pro oba.</p>
+
+<h3 id="unpack">{{cmd-unpack|plain}}</h3>
+<p>{{key:unpack}} rozbalí celé archivy, aniž byste je otevírali, i několik najednou, když je označíte. <b>{{unpack-own-dir}}</b> udrží jejich obsah odděleně. {{key:test-archive}} jen ověří, že archivy nejsou poškozené.</p>
+<p>Pokud jsou názvy ze starého archivu ZIP nečitelné, byl sbalen se znakovou sadou jiné země. Program předpokládá tu, která je obvyklá pro jazyk, ve kterém běží, takže může pomoci jazyk přepnout.</p>
+</section>
+
+<section id="tools">
+<h2>Kontrolní součty, dělení a velikosti</h2>
+<h3 id="checksums">Kontrolní součty</h3>
+<p>Kontrolní součet je otisk souboru. Vytvořte ho teď a později zjistíte, jestli se změnil byť jen jediný bajt.</p>
+<p><b>{{menu-files}} › {{cmd-checksum|plain}}</b> zapíše malý soubor s kontrolními součty všech označených souborů a adresářů. Dobrá volba je SHA-256; CRC32 (<code>.sfv</code>) a MD5 slouží pro výměnu se staršími programy, k dispozici jsou i SHA-512 a BLAKE3. Když je chcete zkontrolovat, postavte na takový soubor kurzor a zvolte <b>{{cmd-verify-checksum}}</b>.</p>
+<h3 id="split">Rozdělení a spojení</h3>
+<p><b>{{cmd-split-file|plain}}</b> rozřeže velký soubor na části zvolené velikosti, například <code>100 MB</code>. Jmenují se <code>video.001</code>, <code>video.002</code> a tak dále, nejvýš 999. Patří k nim malý soubor <code>video.crc</code>: je v něm původní název a umožní výsledek zkontrolovat. Částem rozumí i Total Commander.</p>
+<p>Když je chcete spojit, postavte se na část <code>.001</code> a zvolte <b>{{cmd-combine-files|plain}}</b>.</p>
+<h3 id="occupied">{{cmd-occupied-space|plain}}</h3>
+<p>Ukáže, kolik souborů a adresářů je označeno, jak jsou velké a kolik na disku skutečně zabírají. Obě čísla se liší, protože disky přidělují místo po blocích a některé soubory jsou komprimované nebo klonované.</p>
+</section>
+
+<section id="attributes">
+<h2><span data-os="linux mac">Práva a vlastník</span><span data-os="windows">Atributy a práva</span></h2>
+<p data-os="linux mac"><b>{{menu-files}} › {{cmd-permissions|plain}}</b> nebo {{key1:properties}} změní oprávnění všech označených souborů najednou. Pokud se soubory v něčem liší, je v políčku pomlčka, a dokud na ně neklepnete, zůstane každému souboru to jeho. Můžete také napsat číslo, například <code>644</code>.</p>
+<p data-os="windows"><b>{{menu-files}} › {{cmd-attributes|plain}}</b> změní atributy <b>{{dos-readonly}}</b>, <b>{{dos-hidden}}</b>, <b>{{dos-system}}</b>, <b>{{dos-archive}}</b> a <b>{{dos-compressed}}</b> u všech označených souborů najednou. Pokud se soubory v něčem liší, je v políčku pomlčka, a dokud na ně neklepnete, zůstane každému souboru to jeho.</p>
+<ul>
+<li><b>{{permissions-deep}}</b> změnu provede ve všem pod adresářem a dovolí vybrat <b>{{apply-to-files}}</b> nebo <b>{{apply-to-dirs}}</b>.</li>
+<li><b>{{set-modified|plain}}</b> nastaví čas poslední změny.</li>
+<li data-os="linux mac"><b>{{file-owner}}</b> a <b>{{file-group}}</b> se vybírají ze seznamů. Předat soubory někomu jinému dovolí systém jen správci; skupinu můžete zvolit takovou, do které patříte.</li>
+<li data-os="mac"><b>{{dos-hidden}}</b> a <b>{{file-locked}}</b> jsou příznaky, které zná i Finder. Uzamčený soubor nejde změnit, přejmenovat ani smazat, dokud ho neodemknete.</li>
+<li data-os="linux"><b>{{as-administrator}}</b> provede změnu s právy správce. Na heslo se systém zeptá ve vlastním okně; tento program ho nikdy neuvidí. Funguje to u souborů tohoto počítače a je k tomu potřeba polkit, který většina pracovních prostředí má.</li>
+</ul>
+<p>Řádek dole vždy slovy řekne, co se změní.</p>
+<div data-os="windows">
+<p>U jediného souboru vidíte také jeho vlastníka a kdo s ním smí co dělat. <b>{{access-edit|plain}}</b> otevře okno Windows, kde to jde upravit. <b>{{access-reset}}</b> odstraní zvláštní práva, takže platí jen ta zděděná z nadřazeného adresáře. Často to pomůže u souborů, které přišly z jiného počítače.</p>
+<p>{{key1:properties}} otevře stejné vlastnosti jako Průzkumník Windows, i pro několik souborů.</p>
+</div>
+<p data-os="linux mac">Funguje to i na serverech, pokud to umějí: SFTP a SCP ano, FTP obvykle dovolí oprávnění, ale ne vlastníky, WebDAV a S3 neznají ani jedno.</p>
+<p data-os="windows">Na serverech připojených přes SFTP, SCP nebo FTP nabízí stejné okno unixová oprávnění: čtení, zápis a spouštění pro vlastníka, skupinu a ostatní.</p>
+</section>
+
+<section id="servers">
+<h2>Servery</h2>
+<p>{{key:connections}} otevře seznam vašich připojení. Jakmile jste připojení, chová se server jako každý jiný adresář: můžete kopírovat, prohlížet, upravovat, hledat i synchronizovat. {{key:disconnect}} spojení ukončí.</p>
+
+<h3 id="vault">Hlavní heslo</h3>
+<p>Připojení a jejich hesla jsou uložená v jednom zašifrovaném souboru. Při prvním použití si k němu zvolíte hlavní heslo.</p>
+<aside class="warn"><p>Hlavní heslo nedokáže nikdo obnovit. Když ho zapomenete, uložená připojení jsou ztracená.</p></aside>
+<ul>
+<li>Po 15 minutách nečinnosti se připojení sama zamknou; dobu můžete změnit v nastavení. Servery, ke kterým už jste připojení, zůstanou připojené.</li>
+<li><b>{{vault-keychain}}</b> předá klíč do <span data-os="linux">klíčenky vašeho pracovního prostředí</span><span data-os="windows">Správce přihlašovacích údajů systému Windows</span><span data-os="mac">Klíčenky systému macOS</span> a na tomto počítači se vás už program ptát nebude. Tlačítko <b>{{vault-lock}}</b> ho odtud zase odebere.</li>
+<li>Když u připojení zaškrtnete <b>{{no-password}}</b>, zeptá se program pokaždé.</li>
+</ul>
+
+<h3 id="new-connection">Nové připojení</h3>
+<p>Stiskněte <b>{{connection-new|plain}}</b> a vyplňte protokol, server a uživatele. Ostatní je nepovinné:</p>
+<ul>
+<li><b>{{host|plain}}</b> přijme i celou adresu, například <code>sftp://joe@files.example.com:2222/srv</code>. Program ji rozebere do správných polí.</li>
+<li><b>{{connection-folder|plain}}</b> třídí připojení do složek a podsložek.</li>
+<li><b>{{remote-dir|plain}}</b> a <b>{{local-dir|plain}}</b> se otevřou po připojení, místní ve druhém panelu.</li>
+</ul>
+
+<h3 id="protocols">Který protokol?</h3>
+<p>Které nabízí, vám řekne provozovatel serveru. Můžete-li si vybrat, zvolte SFTP.</p>
+<table>
+<thead><tr><th>Protokol</th><th>Šifrovaný</th><th>Zachová datum souborů</th><th>Po přerušení spojení</th></tr></thead>
+<tbody>
+<tr><td>SFTP</td><td>ano</td><td>ano</td><td>naváže oběma směry</td></tr>
+<tr><td>SCP</td><td>ano</td><td>ano</td><td>naváže oběma směry</td></tr>
+<tr><td>FTPS</td><td>ano</td><td>pokud to server umí</td><td>naváže, pokud to server umí</td></tr>
+<tr><td>FTP</td><td><strong>ne</strong></td><td>pokud to server umí</td><td>naváže, pokud to server umí</td></tr>
+<tr><td>WebDAV</td><td>ano, kromě WebDAV (HTTP)</td><td>jen Nextcloud a ownCloud</td><td>stahování naváže, nahrávání začne znovu</td></tr>
+<tr><td>S3</td><td>ano, kromě S3 (HTTP)</td><td>ne, nahrané soubory dostanou aktuální čas</td><td>stahování naváže, nahrávání začne znovu</td></tr>
+</tbody>
+</table>
+<p>Na S3 a Nextcloud se velké soubory posílají po částech. Krátký výpadek pak stojí jen jednu část, ne celý soubor.</p>
+
+<h3 id="ssh">SFTP a SCP</h3>
+<p>Oba běží přes SSH, obvyklý způsob správy linuxových serverů. SCP je pro servery, které dovolí přihlášení, ale nemají SFTP.</p>
+<ul>
+<li>Přihlásit se můžete heslem, souborem s klíčem nebo přes agenta SSH<span data-os="windows">, a to buď toho z Windows, nebo Pageant</span>. Na jednorázové kódy se program zeptá, když je server vyžaduje.</li>
+<li>Respektuje se váš soubor <code>~/.ssh/config</code>: názvy serverů, uživatelé, porty, klíče a <code>ProxyJump</code>. <code>ProxyCommand</code> podporován není.</li>
+<li><b>{{jump-host|plain}}</b> je pole pro server, přes který se k cíli dostanete.</li>
+<li>Klíče z PuTTY (<code>.ppk</code>) je třeba nejdřív převést do formátu OpenSSH. Umí to PuTTYgen.</li>
+</ul>
+
+<h3 id="host-keys">Neznámé a změněné klíče serverů</h3>
+<p>Při prvním připojení ukáže program otisk klíče serveru. Než stisknete <b>{{trust}}</b>, porovnejte ho s tím, který vám dal správce. Přijaté klíče se ukládají do <code>~/.ssh/known_hosts</code>, spolu s klíči ostatních programů pro SSH.</p>
+<p>Je-li klíč příště jiný, připojení se odmítne. Buď byl server znovu nainstalován, nebo se za něj někdo vydává. Zeptejte se správce. Pokud je změna v pořádku, odstraňte ze souboru <code>known_hosts</code> řádek, který zpráva uvádí.</p>
+<p>FTPS, WebDAV a S3 používají certifikáty stejně jako webové stránky. Pokud nějaký nejde ověřit, například u serveru doma, uvidíte důvod a otisk a rozhodnete se sami.</p>
+
+<h3 id="ftp">FTP a FTPS</h3>
+<p>Obyčejné FTP posílá heslo i soubory tak, že si je cestou může kdokoli přečíst. Používejte ho, jen když není nic jiného. Běžná je explicitní varianta FTPS; implicitní patří ke starším serverům a používá port 990.</p>
+<p>Volbu <b>{{ftp-passive}}</b> nechte zapnutou, ledaže nejde vypsat adresáře. <b>{{ftp-ascii}}</b> převádí konce řádků v souborech jako <code>.txt</code>, <code>.html</code> a <code>.php</code>; obvykle to nechcete.</p>
+
+<h3 id="webdav">WebDAV a Nextcloud</h3>
+<p>Kromě serveru potřebujete cestu na něm. U Nextcloudu je to <code>remote.php/dav/files/</code> a za tím vaše uživatelské jméno. Nejsnazší je zkopírovat adresu WebDAV z nastavení na stránce se soubory do pole <b>{{host|plain}}</b>.</p>
+<aside class="tip"><p>Pokud se do Nextcloudu přihlašujete s druhým faktorem, vytvořte si tam v nastavení zabezpečení heslo aplikace a použijte ho zde. Přihlášení přes webovou stránku není možné.</p></aside>
+
+<h3 id="s3">S3 a kompatibilní úložiště</h3>
+<p>Uživatel je ID přístupového klíče a heslo je tajný klíč. Když necháte pole <b>{{s3-bucket|plain}}</b> prázdné, uvidíte všechny buckety; klíč, který smí jen k jednomu z nich, tu potřebuje jeho název. U jiných služeb než Amazon zadejte jako server jejich adresu. Pokud se bucket nenajde, zkuste přepnout volbu <b>{{s3-bucket-in-host}}</b>.</p>
+<p>S3 nemá skutečné adresáře, jen názvy s lomítky. Přejmenování adresáře proto každý soubor v něm zkopíruje a smaže, což chvíli trvá. Buckety zde nejde vytvářet ani mazat.</p>
+
+<h3 id="import">Import a export</h3>
+<p><b>{{menu-net}} › {{cmd-import|plain}}</b> převezme připojení z jiných programů:</p>
+<ul>
+<li><b>Total Commander:</b> <code>wcx_ftp.ini</code> se servery a <code>wincmd.ini</code> s oblíbenými adresáři.</li>
+<li><b>WinSCP:</b> <code>WinSCP.ini</code>, nebo jeho klíč registru exportovaný do souboru <code>.reg</code>.</li>
+</ul>
+<p>Převezmou se i hesla. Pokud je chrání hlavní heslo daného programu, zadejte ho; jinak se vynechají jen hesla. Než se cokoli uloží, uvidíte, co se našlo a co si žádá vaši pozornost, například klíče ve formátu PuTTY.<span data-os="windows"> Jsou-li soubory na svém obvyklém místě, první z nich je už vyplněný.</span></p>
+<p><b>{{export}}</b> v seznamu připojení je zapíše do souboru: buď s hesly a šifrovaně, pro váš druhý počítač, nebo bez hesel jako čitelný text, pro kolegu.</p>
+</section>
+
+<section id="settings">
+<h2>Nastavení</h2>
+<p>{{key:settings}} otevře nastavení. <b>{{apply}}</b> změny uloží a okno nechá otevřené, abyste viděli výsledek.</p>
+
+<h3 id="settings-look">{{page-look}}</h3>
+<p><b>{{language|plain}}</b> a <b>{{theme|plain}}</b> se mohou řídit systémem. {{cmd-toggle-theme}} je také tlačítko na liště ikon. Zde si vyberete i písmo seznamů souborů a jeho velikost a které lišty okno ukazuje.</p>
+<p>S programem je dodáváno čtrnáct jazyků. Většinu překladů ještě musí zkontrolovat rodilí mluvčí.</p>
+
+<h3 id="settings-files">{{page-files}}</h3>
+<p>Ikony, způsob zápisu velikostí a dat a zda ukazovat skryté soubory. V části <b>{{type-colors}}</b> přidělíte typům souborů barvu, například všem <code>*.zip; *.7z</code>. Rozhoduje první maska, která vyhoví, proto dejte zvláštní případy na začátek.</p>
+
+<h3 id="settings-control">{{page-control}}</h3>
+<p><b>{{key-profile|plain}}</b> mají dvě sady. Výchozí je <b>Total Commander</b>. Sada <b>{{profile-native}}</b> mění tyto na to, co používají jiné programy:</p>
+<table>
+<thead><tr><th>Příkaz</th><th>{{profile-native}}</th></tr></thead>
+<tbody>
+<tr><td>{{cmd-copy}}, {{cmd-move}}</td><td><kbd data-os="linux windows">Ctrl+C</kbd><kbd data-os="mac">⌘C</kbd>, <kbd data-os="linux windows">Ctrl+X</kbd><kbd data-os="mac">⌘X</kbd> (dialog otevřou hned, nic se nevkládá)</td></tr>
+<tr><td>{{cmd-rename-inline}}, {{cmd-refresh}}</td><td><kbd>F2</kbd>, <kbd>F5</kbd></td></tr>
+<tr><td>{{cmd-search|plain}}</td><td><kbd data-os="linux windows">Ctrl+F</kbd><kbd data-os="mac">⌘F</kbd></td></tr>
+<tr><td>{{cmd-make-dir}}</td><td><kbd data-os="linux windows">Ctrl+Shift+N</kbd><kbd data-os="mac">⇧⌘N</kbd></td></tr>
+<tr><td>{{cmd-connections|plain}}</td><td><kbd data-os="linux windows">Ctrl+K</kbd><kbd data-os="mac">⌘K</kbd></td></tr>
+<tr><td>{{cmd-go-up}}</td><td><kbd data-os="linux windows">Alt+↑</kbd><kbd data-os="mac">⌥↑</kbd></td></tr>
+<tr><td>{{cmd-quick-view}}</td><td><kbd>Space</kbd></td></tr>
+<tr data-os="mac"><td>{{cmd-delete}}</td><td><kbd>⌘⌫</kbd></td></tr>
+<tr><td>{{cmd-quit}}</td><td><kbd data-os="linux windows">Ctrl+Q</kbd><kbd data-os="mac">⌘Q</kbd></td></tr>
+</tbody>
+</table>
+<p><strong>Vlastní zkratku</strong> nastavíte tak, že v seznamu najdete příkaz, stisknete <b>{{change}}</b> a pak nové klávesy. Nahradí všechny zkratky, které příkaz měl. Pokud patřily jinému příkazu, program vám řekne, který o ně přišel. <b>{{reset}}</b> vrátí původní stav. Tyto změny platí hned.</p>
+<div data-os="mac">
+<p>Na Macu používají zkratky <kbd>⌘</kbd> tam, kde mají jiné systémy Ctrl; změní to volba <b>{{strict-ctrl}}</b>. {{mac-function-keys}}</p>
+</div>
+
+<h3 id="settings-operations">{{page-operations}}</h3>
+<ul>
+<li><b>{{editor|plain}}</b> a <b>{{terminal-program|plain}}</b>: příkaz, i s parametry. Cesta s mezerami patří do uvozovek.<span data-os="linux"> Editory, které běží v terminálu, například <code>vim</code> nebo <code>nano</code>, ho dostanou.</span></li>
+<li><b>{{on-conflict|plain}}</b> a <b>{{verify-copy}}</b> určují, co nabídne dialog pro kopírování.</li>
+<li><b>{{confirm-delete}}</b>: před smazáním se zeptat.</li>
+<li><b>{{advanced}}</b>: klonování, velikost vyrovnávací paměti a kopírování mimo mezipaměť systému. Výchozí hodnoty jsou dobré; měňte je, jen když rozdíl změříte.</li>
+</ul>
+
+<h3 id="settings-history">{{page-history}}</h3>
+<p>S čím začít a kolik si pamatovat: navštívené adresáře a dřívější hodnoty polí. Při nule se nepamatuje nic, <b>{{clear-history}}</b> zapomene všechno dosavadní.</p>
+
+<h3 id="settings-connections">{{page-connections}}</h3>
+<p>Kdy připojení zamknout, kolik sekund čekat na server a kolikrát to po přerušení spojení zkusit znovu.</p>
+
+<h3 id="where">Kde je co uložené</h3>
+<p data-os="linux">V adresáři <code>~/.config/ultimatecommander</code>, nebo pod <code>$XDG_CONFIG_HOME</code>, pokud ho máte nastavený.</p>
+<p data-os="windows">V adresáři <code>%APPDATA%\miho\ultimatecommander\config</code>. Průzkumník Windows ho otevře, když tuto cestu vložíte do jeho adresního řádku.</p>
+<p data-os="mac">V adresáři <code>~/Library/Application Support/win.miho.ultimatecommander</code>.</p>
+<table>
+<thead><tr><th>Soubor</th><th>Obsah</th></tr></thead>
+<tbody>
+<tr><td><code>config.toml</code></td><td>nastavení, zkratky, oblíbené adresáře; textový soubor, který lze upravovat, když program neběží</td></tr>
+<tr><td><code>state.toml</code></td><td>otevřené záložky, historie, velikost okna</td></tr>
+<tr><td><code>connections.ucvault</code></td><td>připojení, šifrovaně</td></tr>
+<tr><td><code>certificates</code></td><td>certifikáty serverů, které jste přijali</td></tr>
+<tr><td><code>search-presets.toml</code>, <code>rename-presets.toml</code></td><td>uložená hledání a přejmenování</td></tr>
+<tr><td><code>rename-history.json</code></td><td>co je potřeba k vrácení posledního přejmenování</td></tr>
+</tbody>
+</table>
+<p>Při přechodu na jiný počítač nebo pro zálohu zkopírujte celý adresář. Je-li nastavená proměnná <code>UC_CONFIG_DIR</code>, použije program adresář, který je v ní uvedený; může tak bydlet i na flash disku.</p>
+</section>
+
+<section id="shortcuts">
+<h2>Všechny zkratky</h2>
+<p>Příkazy s pomlčkou zkratku nemají; můžete jim ji <a href="#settings-control">přidělit</a>. Stejný seznam, vždy aktuální a s polem pro hledání, otevřete příkazem <b>{{menu-help}} › {{cmd-help}}</b>.</p>
+
+<h3 id="keys-panels">V panelech</h3>
+<table class="keys">
+<thead><tr><th>Příkaz</th><th>Zkratka</th></tr></thead>
+<tbody>
+<tr><td>{{cmd-switch-panel}}</td><td>{{key:switch-panel}}</td></tr>
+<tr><td>{{cmd-open}}</td><td>{{key:open}}</td></tr>
+<tr><td>{{cmd-go-up}}</td><td>{{key:go-up}}</td></tr>
+<tr><td>{{cmd-go-root}}</td><td>{{key:go-root}}</td></tr>
+<tr><td>{{cmd-open-in-left}}</td><td>{{key:open-in-left}}</td></tr>
+<tr><td>{{cmd-open-in-right}}</td><td>{{key:open-in-right}}</td></tr>
+<tr><td>{{cmd-volumes-left}}</td><td>{{key:volumes-left}}</td></tr>
+<tr><td>{{cmd-volumes-right}}</td><td>{{key:volumes-right}}</td></tr>
+<tr><td>{{cmd-toggle-select}}</td><td>{{key:toggle-select}}</td></tr>
+<tr><td>{{cmd-toggle-select-size}}</td><td>{{key:toggle-select-size}}</td></tr>
+<tr><td>{{cmd-select-up}}</td><td>{{key:select-up}}</td></tr>
+<tr><td>{{cmd-select-down}}</td><td>{{key:select-down}}</td></tr>
+<tr><td>{{cmd-next-tab}}</td><td>{{key:next-tab}}</td></tr>
+<tr><td>{{cmd-prev-tab}}</td><td>{{key:prev-tab}}</td></tr>
+<tr><td>{{cmd-command-line}}</td><td>{{key:command-line}}</td></tr>
+<tr><td>{{cmd-insert-name}}</td><td>{{key:insert-name}}</td></tr>
+<tr><td>{{cmd-insert-path}}</td><td>{{key:insert-path}}</td></tr>
+<tr><td>{{cmd-main-menu}}</td><td>{{key:main-menu}}</td></tr>
+</tbody>
+</table>
+
+<h3 id="keys-files">{{menu-files}}</h3>
+<table class="keys">
+<thead><tr><th>Příkaz</th><th>Zkratka</th></tr></thead>
+<tbody>
+<tr><td>{{cmd-view}}</td><td>{{key:view}}</td></tr>
+<tr><td>{{cmd-edit}}</td><td>{{key:edit}}</td></tr>
+<tr><td>{{cmd-copy}}</td><td>{{key:copy}}</td></tr>
+<tr><td>{{cmd-move}}</td><td>{{key:move}}</td></tr>
+<tr><td>{{cmd-rename-inline}}</td><td>{{key:rename-inline}}</td></tr>
+<tr><td>{{cmd-make-dir}}</td><td>{{key:make-dir}}</td></tr>
+<tr><td>{{cmd-delete}}</td><td>{{key:delete}}</td></tr>
+<tr><td>{{cmd-delete-permanent}}</td><td>{{key:delete-permanent}}</td></tr>
+<tr data-os="linux mac"><td>{{cmd-permissions|plain}}</td><td>{{key:properties}}</td></tr>
+<tr data-os="windows"><td>{{cmd-attributes|plain}}</td><td>{{key:permissions}}</td></tr>
+<tr data-os="windows"><td>{{cmd-properties|plain}}</td><td>{{key:properties}}</td></tr>
+<tr><td>{{cmd-multi-rename|plain}}</td><td>{{key:multi-rename}}</td></tr>
+<tr><td>{{cmd-compare-content|plain}}</td><td>{{key:compare-content}}</td></tr>
+<tr><td>{{cmd-pack|plain}}</td><td>{{key:pack}}</td></tr>
+<tr><td>{{cmd-unpack|plain}}</td><td>{{key:unpack}}</td></tr>
+<tr><td>{{cmd-test-archive}}</td><td>{{key:test-archive}}</td></tr>
+<tr><td>{{cmd-split-file|plain}}</td><td>{{key:split-file}}</td></tr>
+<tr><td>{{cmd-combine-files|plain}}</td><td>{{key:combine-files}}</td></tr>
+<tr><td>{{cmd-checksum|plain}}</td><td>{{key:checksum}}</td></tr>
+<tr><td>{{cmd-verify-checksum}}</td><td>{{key:verify-checksum}}</td></tr>
+<tr><td>{{cmd-occupied-space|plain}}</td><td>{{key:occupied-space}}</td></tr>
+<tr><td>{{cmd-quit}}</td><td>{{key:quit}}</td></tr>
+</tbody>
+</table>
+
+<h3 id="keys-mark">{{menu-mark}}</h3>
+<table class="keys">
+<thead><tr><th>Příkaz</th><th>Zkratka</th></tr></thead>
+<tbody>
+<tr><td>{{cmd-select-mask|plain}}</td><td>{{key:select-mask}}</td></tr>
+<tr><td>{{cmd-unselect-mask|plain}}</td><td>{{key:unselect-mask}}</td></tr>
+<tr><td>{{cmd-select-all}}</td><td>{{key:select-all}}</td></tr>
+<tr><td>{{cmd-unselect-all}}</td><td>{{key:unselect-all}}</td></tr>
+<tr><td>{{cmd-invert-selection}}</td><td>{{key:invert-selection}}</td></tr>
+<tr><td>{{cmd-select-same-ext}}</td><td>{{key:select-same-ext}}</td></tr>
+<tr><td>{{cmd-save-selection}}</td><td>{{key:save-selection}}</td></tr>
+<tr><td>{{cmd-restore-selection}}</td><td>{{key:restore-selection}}</td></tr>
+<tr><td>{{cmd-compare-dirs}}</td><td>{{key:compare-dirs}}</td></tr>
+<tr><td>{{cmd-copy-names}}</td><td>{{key:copy-names}}</td></tr>
+<tr><td>{{cmd-copy-paths}}</td><td>{{key:copy-paths}}</td></tr>
+</tbody>
+</table>
+
+<h3 id="keys-commands">{{menu-commands}}</h3>
+<table class="keys">
+<thead><tr><th>Příkaz</th><th>Zkratka</th></tr></thead>
+<tbody>
+<tr><td>{{cmd-search|plain}}</td><td>{{key:search}}</td></tr>
+<tr><td>{{cmd-sync-dirs|plain}}</td><td>{{key:sync-dirs}}</td></tr>
+<tr><td>{{cmd-dir-sizes}}</td><td>{{key:dir-sizes}}</td></tr>
+<tr><td>{{cmd-transfers}}</td><td>{{key:transfers}}</td></tr>
+<tr><td>{{cmd-terminal}}</td><td>{{key:terminal}}</td></tr>
+<tr><td>{{cmd-dir-tree|plain}}</td><td>{{key:dir-tree}}</td></tr>
+<tr><td>{{cmd-hotlist}}</td><td>{{key:hotlist}}</td></tr>
+<tr><td>{{cmd-dir-history}}</td><td>{{key:dir-history}}</td></tr>
+<tr><td>{{cmd-history-back}}</td><td>{{key:history-back}}</td></tr>
+<tr><td>{{cmd-history-forward}}</td><td>{{key:history-forward}}</td></tr>
+<tr><td>{{cmd-edit-path}}</td><td>{{key:edit-path}}</td></tr>
+<tr><td>{{cmd-swap-panels}}</td><td>{{key:swap-panels}}</td></tr>
+<tr><td>{{cmd-same-path}}</td><td>{{key:same-path}}</td></tr>
+</tbody>
+</table>
+
+<h3 id="keys-net">{{menu-net}}</h3>
+<table class="keys">
+<thead><tr><th>Příkaz</th><th>Zkratka</th></tr></thead>
+<tbody>
+<tr><td>{{cmd-connections|plain}}</td><td>{{key:connections}}</td></tr>
+<tr><td>{{cmd-disconnect}}</td><td>{{key:disconnect}}</td></tr>
+<tr data-os="windows"><td>{{cmd-map-drive|plain}}</td><td>{{key:map-drive}}</td></tr>
+<tr><td>{{cmd-import|plain}}</td><td>{{key:import}}</td></tr>
+</tbody>
+</table>
+
+<h3 id="keys-show">{{menu-show}}</h3>
+<table class="keys">
+<thead><tr><th>Příkaz</th><th>Zkratka</th></tr></thead>
+<tbody>
+<tr><td>{{cmd-view-brief}}</td><td>{{key:view-brief}}</td></tr>
+<tr><td>{{cmd-view-full}}</td><td>{{key:view-full}}</td></tr>
+<tr><td>{{cmd-quick-view}}</td><td>{{key:quick-view}}</td></tr>
+<tr><td>{{cmd-branch-view}}</td><td>{{key:branch-view}}</td></tr>
+<tr><td>{{cmd-toggle-hidden}}</td><td>{{key:toggle-hidden}}</td></tr>
+<tr><td>{{cmd-only-marked}}</td><td>{{key:only-marked}}</td></tr>
+<tr><td>{{cmd-quick-filter}}</td><td>{{key:quick-filter}}</td></tr>
+<tr><td>{{cmd-sort-name}}</td><td>{{key:sort-name}}</td></tr>
+<tr><td>{{cmd-sort-ext}}</td><td>{{key:sort-ext}}</td></tr>
+<tr><td>{{cmd-sort-date}}</td><td>{{key:sort-date}}</td></tr>
+<tr><td>{{cmd-sort-size}}</td><td>{{key:sort-size}}</td></tr>
+<tr><td>{{cmd-sort-none}}</td><td>{{key:sort-none}}</td></tr>
+<tr><td>{{cmd-sort-reverse}}</td><td>{{key:sort-reverse}}</td></tr>
+<tr><td>{{cmd-new-tab}}</td><td>{{key:new-tab}}</td></tr>
+<tr><td>{{cmd-close-tab}}</td><td>{{key:close-tab}}</td></tr>
+<tr><td>{{cmd-refresh}}</td><td>{{key:refresh}}</td></tr>
+</tbody>
+</table>
+
+<h3 id="keys-other">{{menu-options}}, {{menu-help}}</h3>
+<table class="keys">
+<thead><tr><th>Příkaz</th><th>Zkratka</th></tr></thead>
+<tbody>
+<tr><td>{{cmd-settings|plain}}</td><td>{{key:settings}}</td></tr>
+<tr><td>{{cmd-toggle-theme}}</td><td>{{key:toggle-theme}}</td></tr>
+<tr><td>{{cmd-manual}}</td><td>{{key:manual}}</td></tr>
+<tr><td>{{cmd-help}}</td><td>{{key:help}}</td></tr>
+<tr><td>{{cmd-about}}</td><td>{{key:about}}</td></tr>
+</tbody>
+</table>
+</section>
+
+<section id="from-tc">
+<h2>Přecházíte z Total Commanderu</h2>
+<p>Dva panely, funkční klávesy, masky, zástupné symboly hromadného přejmenování i způsob označování jsou takové, na jaké jste zvyklí. Servery a oblíbené adresáře si můžete <a href="#import">naimportovat</a>. Jiné je tohle:</p>
+<ul>
+<li><strong>Pluginy</strong> nefungují. Mnohé, kvůli čemu si je lidé instalují, je už uvnitř: SFTP, WebDAV, S3, 7z a kontrolní součty.</li>
+<li>Není tu <strong>upravitelná lišta tlačítek</strong>, uživatelské menu ani vlastní sloupce.</li>
+<li>Není tu <strong>zobrazení miniatur</strong>; na obrázky použijte {{key:quick-view}}.</li>
+<li>Měnit lze jen archivy ZIP. U ostatních formátů archiv rozbalte a znovu sbalte.</li>
+<li>{{key:edit-path}} upravuje cestu. Kolik místa soubory zabírají, ukáže <b>{{cmd-occupied-space|plain}}</b>, nebo {{key:toggle-select-size}} na adresáři.</li>
+<li>Příkazový řádek neukazuje výstup; {{key:terminal}} otevře terminál.</li>
+<li>S3, WebDAV a všechny ostatní servery jsou v jednom seznamu, {{key:connections}}.</li>
+<li>Nastavení je ve vlastním souboru. <code>wincmd.ini</code> se jen čte, když z něj importujete, a nikdy se nemění.</li>
+</ul>
+</section>
+
+<section id="trouble">
+<h2>Když něco nefunguje</h2>
+
+<h3 id="q-keys">Zkratka nedělá nic, nebo dělá něco jiného</h3>
+<p>Často si ji vzalo pracovní prostředí nebo jiný program dřív, než se sem dostala. Dejte příkazu <a href="#settings-control">jinou zkratku</a>.<span data-os="linux"> V mnoha pracovních prostředích otevírají {{key:volumes-left}} a {{key:volumes-right}} menu nebo dialog pro spouštění programů; v nastavení prostředí to jde vypnout.</span><span data-os="mac"> Klávesy F1 až F12 ovládají jas a zvuk, pokud zároveň nedržíte Fn. {{mac-function-keys}}</span></p>
+
+<h3 id="q-hidden">V seznamu chybí soubor</h3>
+<p>Podívejte se, jestli není zapnutý filtr (<kbd>Esc</kbd> ho zruší), jestli není zapnutý příkaz <b>{{cmd-only-marked}}</b> a jestli soubor není skrytý ({{key:toggle-hidden}}).</p>
+
+<h3 id="q-denied">“{{error-permission}}”</h3>
+<p data-os="linux">Soubor patří někomu jinému, často systému. V okně pro <a href="#attributes">oprávnění</a> to můžete změnit jako správce. Kopírovat a mazat s těmito právy nejde; použijte na to terminál.</p>
+<p data-os="mac">Soubor patří někomu jinému, nebo adresář chrání macOS. Pro Dokumenty, Stahování a další disky povolte přístup v Nastavení systému › Soukromí a zabezpečení.</p>
+<p data-os="windows">Soubor patří někomu jinému nebo systému, nebo ho má otevřený jiný program; zpráva ho pak obvykle jmenuje. Podívejte se na práva pod příkazem <a href="#attributes">{{cmd-attributes|plain}}</a>.</p>
+
+<h3 id="q-login">K serveru se nejde přihlásit</h3>
+<ul>
+<li>Zkontrolujte protokol a port. SFTP není totéž co FTPS.</li>
+<li>Zpráva „{{error-login}}“ uvádí i to, co server přijímá. Je-li tam jen <code>publickey</code>, heslo nestačí a potřebujete klíč.</li>
+<li>Pokud nepřijde vůbec žádná odpověď, může být špatně název serveru nebo stojí v cestě firewall.</li>
+<li>U WebDAV obvykle chybí cesta na serveru.</li>
+</ul>
+
+<h3 id="q-slow">Kopírování je pomalé</h3>
+<p>Mnoho malých souborů trvá déle než jeden velký stejné velikosti; u serveru často pomůže nejdřív je sbalit. Podívejte se, jestli není zapnutá volba <b>{{verify-copy}}</b>, jestli několik operací nesdílí jeden disk a jestli není nastavené <b>{{speed-limit}}</b>.</p>
+
+<h3 id="q-master">Zapomenuté hlavní heslo</h3>
+<p>Bez něj se k uloženým připojením nikdo nedostane. Zavřete program a přejmenujte soubor <code>connections.ucvault</code> v <a href="#where">adresáři s nastavením</a>; příště můžete začít s novým. Připojení, která máte v jiném programu, lze naimportovat znovu.</p>
+
+<h3 id="q-config">Nastavení nešlo načíst</h3>
+<p>V souboru <code>config.toml</code> je chyba, nejspíš po ruční úpravě. Program začne s výchozími hodnotami a soubor nechá být, dokud nastavení neuložíte; i pak si nechá kopii jako <code>config.toml.broken</code>. Zpráva říká, kde chyba je.</p>
+
+<h3 id="q-unfinished">Jsou tu soubory s názvem .uc-part-…</h3>
+<p>Jsou to nedokončené kopie, ponechané po přerušení spojení, aby se na ně dalo navázat. Pokud v nich pokračovat nechcete, smažte je.</p>
+</section>
+
+<p class="end">Ultimate Commander {{version}}</p>

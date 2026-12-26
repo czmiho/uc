@@ -1,0 +1,237 @@
+#[cfg(unix)]
+use std::io::{Seek, SeekFrom, Write};
+use std::{
+    fs,
+    path::Path,
+    sync::atomic::{AtomicU64, Ordering},
+};
+use uc_core::{VfsError, VfsErrorKind, config::IoConfig};
+#[cfg(unix)]
+use uc_io::Strategy;
+use uc_io::{CopyOptions, copy_file};
+
+fn data(n: usize) -> Vec<u8> {
+    (0..n).map(|i| (i * 31 + i / 251) as u8).collect()
+}
+
+fn opts(clone: bool, threshold: u64, verify: bool) -> CopyOptions {
+    CopyOptions {
+        io: IoConfig {
+            direct_io_threshold: threshold,
+            buffer_size: 64 * 1024,
+            verify_after_copy: verify,
+            use_clone: clone,
+            copy_security: false,
+        },
+        ..Default::default()
+    }
+}
+
+/// Real disk (target dir) and, on Linux, tmpfs.
+fn dirs() -> Vec<tempfile::TempDir> {
+    let mut v = vec![tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).unwrap()];
+    if Path::new("/dev/shm").is_dir() {
+        v.extend(tempfile::tempdir_in("/dev/shm"));
+    }
+    v
+}
+
+fn only(dir: &Path, names: &[&str]) {
+    let mut n: Vec<_> =
+        fs::read_dir(dir).unwrap().map(|e| e.unwrap().file_name().into_string().unwrap()).collect();
+    n.sort();
+    assert_eq!(n, names, "leftover files");
+}
+
+#[test]
+fn every_strategy_copies_exactly() {
+    for d in dirs() {
+        let src = d.path().join("src");
+        for size in [0, 1, 4095, 4096, 4097, 65535, 65536, 65537, 300_001, 1 << 20] {
+            fs::write(&src, data(size)).unwrap();
+            for (clone, threshold, verify) in [
+                (true, u64::MAX, false),
+                (false, u64::MAX, false),
+                (false, u64::MAX, true),
+                (false, 1, false),
+                (false, 1, true),
+            ] {
+                let dst = d.path().join("dst");
+                let seen = AtomicU64::new(0);
+                let r = copy_file(&src, &dst, &opts(clone, threshold, verify), &|n| {
+                    seen.fetch_add(n, Ordering::Relaxed);
+                    Ok(())
+                })
+                .unwrap();
+                assert!(fs::read(&dst).unwrap() == data(size), "{size} {r:?}");
+                assert_eq!(seen.into_inner(), size as u64);
+                assert_eq!(
+                    fs::metadata(&src).unwrap().modified().unwrap(),
+                    fs::metadata(&dst).unwrap().modified().unwrap()
+                );
+                fs::remove_file(&dst).unwrap();
+            }
+        }
+        only(d.path(), &["src"]);
+    }
+}
+
+#[test]
+fn cancel_and_errors_leave_the_target_alone() {
+    for d in dirs() {
+        let (src, dst) = (d.path().join("src"), d.path().join("dst"));
+        fs::write(&src, data(1 << 20)).unwrap();
+        fs::write(&dst, b"precious").unwrap();
+        for threshold in [1, u64::MAX] {
+            let mut o = opts(false, threshold, false);
+            let e = copy_file(&src, &dst, &o, &|_| Ok(())).unwrap_err();
+            assert_eq!(e.kind, VfsErrorKind::AlreadyExists);
+            o.overwrite = true;
+            let n = AtomicU64::new(0);
+            let e = copy_file(&src, &dst, &o, &|b| {
+                if n.fetch_add(b, Ordering::Relaxed) > 200_000 {
+                    return Err(VfsError::cancelled());
+                }
+                Ok(())
+            })
+            .unwrap_err();
+            assert!(e.is_cancelled());
+            assert_eq!(fs::read(&dst).unwrap(), b"precious");
+            only(d.path(), &["dst", "src"]);
+        }
+        copy_file(
+            &src,
+            &dst,
+            &CopyOptions { overwrite: true, ..opts(true, 1, false) },
+            &|_| Ok(()),
+        )
+        .unwrap();
+        assert!(fs::read(&dst).unwrap() == data(1 << 20));
+    }
+}
+
+#[test]
+fn same_file_is_refused() {
+    let d = tempfile::tempdir().unwrap();
+    let (a, b) = (d.path().join("a"), d.path().join("b"));
+    fs::write(&a, b"x").unwrap();
+    fs::hard_link(&a, &b).unwrap();
+    let o = CopyOptions { overwrite: true, ..Default::default() };
+    for t in [&a, &b] {
+        assert_eq!(copy_file(&a, t, &o, &|_| Ok(())).unwrap_err().kind, VfsErrorKind::InvalidInput);
+    }
+    assert_eq!(fs::read(&a).unwrap(), b"x");
+}
+
+#[cfg(unix)]
+#[test]
+fn sparse_files_stay_sparse() {
+    use std::os::unix::fs::MetadataExt;
+    for d in dirs() {
+        let (src, dst) = (d.path().join("src"), d.path().join("dst"));
+        let mut f = fs::File::create(&src).unwrap();
+        f.write_all(b"head").unwrap();
+        f.seek(SeekFrom::Start(20 << 20)).unwrap();
+        f.write_all(b"middle").unwrap();
+        f.set_len(50 << 20).unwrap();
+        drop(f);
+        for verify in [false, true] {
+            let seen = AtomicU64::new(0);
+            let r = copy_file(&src, &dst, &opts(false, 1, verify), &|n| {
+                seen.fetch_add(n, Ordering::Relaxed);
+                Ok(())
+            })
+            .unwrap();
+            assert_eq!(r.strategy, Strategy::Sparse);
+            assert_eq!(seen.into_inner(), 50 << 20);
+            let m = fs::metadata(&dst).unwrap();
+            assert_eq!(m.len(), 50 << 20);
+            assert!(m.blocks() * 512 < 1 << 20);
+            assert!(fs::read(&src).unwrap() == fs::read(&dst).unwrap());
+            fs::remove_file(&dst).unwrap();
+        }
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn attributes_and_special_files() {
+    use std::os::unix::fs::PermissionsExt;
+    let d = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).unwrap();
+    let (src, dst) = (d.path().join("src"), d.path().join("dst"));
+    fs::write(&src, b"x").unwrap();
+    let name = if cfg!(target_os = "macos") { "uc" } else { "user.uc" };
+    rustix::fs::setxattr(&src, name, b"tag", rustix::fs::XattrFlags::empty()).unwrap();
+    fs::set_permissions(&src, fs::Permissions::from_mode(0o440)).unwrap();
+    for clone in [true, false] {
+        let r = copy_file(&src, &dst, &opts(clone, u64::MAX, false), &|_| Ok(())).unwrap();
+        assert!(r.warnings.is_empty(), "{:?}", r.warnings);
+        let mut buf = [0; 16];
+        let n = rustix::fs::getxattr(&dst, name, &mut buf[..]).unwrap();
+        assert_eq!(&buf[..n], b"tag");
+        assert_eq!(fs::metadata(&dst).unwrap().permissions().mode() & 0o777, 0o440);
+        fs::remove_file(&dst).unwrap();
+    }
+    assert_eq!(
+        copy_file(Path::new("/dev/null"), &dst, &opts(true, 1, false), &|_| Ok(()))
+            .unwrap_err()
+            .kind,
+        VfsErrorKind::Unsupported
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn fifo_never_blocks() {
+    let d = tempfile::tempdir().unwrap();
+    let p = d.path().join("pipe");
+    uc_io::local::make_fifo(&p, 0o600).unwrap();
+    let e = copy_file(&p, &d.path().join("x"), &CopyOptions::default(), &|_| Ok(())).unwrap_err();
+    assert_eq!(e.kind, VfsErrorKind::Unsupported);
+    use uc_core::Vfs;
+    assert!(uc_io::LocalVfs.open_read(&uc_core::VfsPath::local(&p), 0).is_err());
+}
+
+#[test]
+fn longest_file_name_works() {
+    let d = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).unwrap();
+    let src = d.path().join("s");
+    fs::write(&src, b"x").unwrap();
+    let dst = d.path().join("n".repeat(255));
+    copy_file(&src, &dst, &CopyOptions::default(), &|_| Ok(())).unwrap();
+    assert_eq!(fs::read(&dst).unwrap(), b"x");
+    // The other calls of the system must take such a name as well.
+    use uc_core::{Vfs, VfsPath};
+    let v = uc_io::LocalVfs;
+    let to = d.path().join("m".repeat(255));
+    v.rename(&VfsPath::local(&dst), &VfsPath::local(&to), false).unwrap();
+    assert!(v.symlink_metadata(&VfsPath::local(&to)).unwrap().id.is_some());
+    assert!(v.allocated(&VfsPath::local(&to)).is_some());
+}
+
+/// To a disk that knows neither streams nor files with holes, such as a USB
+/// stick with exFAT: `UC_SIMPLE_DISK=G:/`.
+#[cfg(windows)]
+#[test]
+fn to_a_simple_disk() {
+    use std::io::{Seek, SeekFrom, Write};
+    let Some(disk) = std::env::var_os("UC_SIMPLE_DISK") else { return };
+    let (from, to) = (tempfile::tempdir().unwrap(), tempfile::tempdir_in(disk).unwrap());
+    let (src, dst) = (from.path().join("a"), to.path().join("a"));
+    let mut f = fs::File::create(&src).unwrap();
+    let ok = std::process::Command::new("fsutil").args(["sparse", "setflag"]).arg(&src).status();
+    assert!(ok.unwrap().success());
+    f.seek(SeekFrom::Start(20 << 20)).unwrap();
+    f.write_all(b"end").unwrap();
+    drop(f);
+    // `join` would take it for a file on drive A.
+    fs::write(format!("{}:note", src.display()), "more").unwrap();
+    for verify in [false, true] {
+        let r = copy_file(&src, &dst, &opts(true, 1 << 20, verify), &|_| Ok(())).unwrap();
+        assert!(fs::read(&src).unwrap() == fs::read(&dst).unwrap());
+        // It is said, but a move is still possible.
+        assert!(!r.keep_source && r.warnings.len() == 1, "{:?}", r.warnings);
+        fs::remove_file(&dst).unwrap();
+    }
+    only(to.path(), &[]);
+}

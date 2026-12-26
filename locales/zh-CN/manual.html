@@ -1,0 +1,814 @@
+<template id="labels" data-title="Ultimate Commander：{{cmd-manual}}" data-search="在手册中搜索" data-contents="目录" data-system="操作系统" data-theme="{{cmd-toggle-theme}}" data-none="未找到任何内容。请减少词语，或换用更短的词语。"></template>
+
+<header>
+<h1>Ultimate Commander</h1>
+<p>{{cmd-manual}}，适用于 {{version}} 版</p>
+</header>
+
+<section id="start">
+<h2>入门</h2>
+<p>Ultimate Commander 是一款文件管理器，两个面板并排显示：一个面板里是要处理的文件，另一个面板里是它们要去的地方。这个简单的思路让大多数文件操作变得很快：复制的起点和终点始终都在眼前，不必在堆满窗口的桌面上拖来拖去。</p>
+<p>大多数操作只用键盘就能完成，用鼠标也同样方便。如果您用过 Total Commander，大部分快捷键您早已熟悉；<a href="#from-tc">不同之处</a>另有一章说明。</p>
+
+<h3 id="window">主窗口</h3>
+<figure>
+<div class="scroll"><div class="win" aria-hidden="true">
+<div class="row"><b class="n">1</b><div>{{menu-files}}</div><div>{{menu-mark}}</div><div>{{menu-commands}}</div><div>{{menu-net}}</div><div>{{menu-show}}</div><div>{{menu-options}}</div><div>{{menu-help}}</div></div>
+<div class="row icons"><b class="n">2</b><i></i></div>
+<div class="panels">
+<div>
+<div class="row"><b class="n">3</b><div data-os="linux mac"><span class="chip">/</span> <span class="chip">~</span> <span class="chip">usb</span></div><div data-os="windows"><span class="chip">C:</span> <span class="chip">D:</span> <span class="chip">E:</span></div></div>
+<div class="row"><b class="n">4</b><span class="chip">photos</span><span class="off">music</span><span class="off">+</span></div>
+<div class="row now"><b class="n">5</b><div data-os="linux">/home/joe/photos</div><div data-os="windows">C:\Users\joe\photos</div><div data-os="mac">/Users/joe/photos</div></div>
+<div class="cols heads"><div><b class="n">6</b> {{column-name}}</div><div>{{column-ext}}</div><div>{{column-size}}</div><div>{{column-date}}</div></div>
+<div class="files">
+<div class="cols"><div>..</div><div></div><div>{{dir-mark}}</div><div></div></div>
+<div class="cols"><div>summer</div><div></div><div>{{dir-mark}}</div><div>2026-08-02</div></div>
+<div class="cols on"><div>beach</div><div>jpg</div><div>3 481 220</div><div>2026-07-14</div></div>
+<div class="cols at"><div><b class="n">7</b> forest</div><div>jpg</div><div>2 950 113</div><div>2026-07-15</div></div>
+<div class="cols on"><div>lake</div><div>jpg</div><div>4 120 006</div><div>2026-07-19</div></div>
+</div>
+<div class="row"><b class="n">8</b><span class="off">7 601 226 / 10 551 339</span></div>
+</div>
+<div>
+<div class="row"><div data-os="linux mac"><span class="chip">/</span> <span class="chip">~</span> <span class="chip">usb</span></div><div data-os="windows"><span class="chip">C:</span> <span class="chip">D:</span> <span class="chip">E:</span></div></div>
+<div class="row"><span class="chip">backup</span><span class="off">+</span></div>
+<div class="row"><div data-os="linux">/media/joe/usb/backup</div><div data-os="windows">E:\backup</div><div data-os="mac">/Volumes/usb/backup</div></div>
+<div class="cols heads"><div>{{column-name}}</div><div>{{column-ext}}</div><div>{{column-size}}</div><div>{{column-date}}</div></div>
+<div class="files">
+<div class="cols"><div>..</div><div></div><div>{{dir-mark}}</div><div></div></div>
+<div class="cols"><div>2024</div><div></div><div>{{dir-mark}}</div><div>2025-01-03</div></div>
+<div class="cols"><div>2025</div><div></div><div>{{dir-mark}}</div><div>2026-01-02</div></div>
+<div class="cols"><div>list</div><div>txt</div><div>1 204</div><div>2026-01-02</div></div>
+<div class="cols"><div>readme</div><div>md</div><div>388</div><div>2025-01-03</div></div>
+</div>
+<div class="row"><span class="off">0 / 1 592</span></div>
+</div>
+</div>
+<div class="row"><b class="n">9</b><div class="line"></div></div>
+<div class="row keys"><b class="n">10</b><span>F3 {{cmd-view}}</span><span>F4 {{cmd-edit}}</span><span>F5 {{cmd-copy}}</span><span>F6 {{cmd-move}}</span><span>F7 {{cmd-make-dir}}</span><span>F8 {{cmd-delete}}</span></div>
+</div></div>
+<figcaption>左侧面板是活动面板：它的路径带有颜色。有两个文件已标记，光标停在第三个文件上。</figcaption>
+</figure>
+<ol class="legend">
+<li><b>主菜单。</b>每条命令旁边都标有快捷键。按 {{key:main-menu}} 打开。</li>
+<li><b>{{bar-tools}}。</b>最常用的命令；将鼠标指向按钮即可看到它的名称。</li>
+<li><b>{{bar-volumes}}。</b>驱动器、主目录、已连接的服务器和可用空间。</li>
+<li><b>{{bar-tabs}}。</b>每个面板都可以同时打开多个目录。</li>
+<li><b>路径。</b>点击其中一段可转到该处，点击后面的空白处可输入路径。</li>
+<li><b>列标题。</b>点击一次进行排序，再点击一次则反转顺序。</li>
+<li><b>文件。</b>光标指示当前文件。已标记的文件显示为另一种颜色。</li>
+<li><b>状态行。</b>已标记的数量和总数。</li>
+<li><b>{{bar-line}}。</b>在当前目录中运行命令。</li>
+<li><b>{{bar-keys}}。</b>也可以用鼠标点击。按住 <kbd data-os="linux windows">Ctrl</kbd><kbd data-os="mac">⌘</kbd>、<kbd data-os="linux windows">Alt</kbd><kbd data-os="mac">⌥</kbd> 或 <kbd data-os="linux windows">Shift</kbd><kbd data-os="mac">⇧</kbd>，可以看到组合使用时它们的作用。</li>
+</ol>
+<p>不需要的栏可以在<a href="#settings">设置</a>中关闭。窗口较窄时，日期列和属性列会让位给名称。</p>
+
+<h3 id="first-copy">第一次复制</h3>
+<ol>
+<li>在一个面板中，转到文件所在的目录。箭头键移动光标，{{key1:open}} 进入目录，{{key1:go-up}} 离开目录。</li>
+<li>按 {{key1:switch-panel}} 切换到另一个面板，转到要存放文件的位置。</li>
+<li>再按 {{key1:switch-panel}} 切换回来，用 {{key:toggle-select-size}} 标记文件。如果只有一个文件，把光标放在它上面就行。</li>
+<li>按 {{key:copy}}。另一个面板已经自动填为目标，只需按 <kbd>Enter</kbd> 确认。</li>
+</ol>
+<p>用 {{key:move}} 移动文件，方法相同。整个程序都遵循同一条规则：<strong>命令作用于已标记的文件；如果没有标记任何文件，则作用于光标处的文件；另一个面板就是目标。</strong></p>
+
+<h3 id="dialogs">对话框</h3>
+<p><kbd>Enter</kbd> 确认，<kbd>Esc</kbd> 取消。输入框会记住以前的值，可用 <kbd>↑</kbd> 和 <kbd>↓</kbd> 浏览。目录输入框旁边有一个按钮，可以在目录树中选择。不太常用的设置在<b>{{options}}</b>按钮后面。</p>
+
+<h3 id="about-manual">关于本手册</h3>
+<p>本手册显示的是默认快捷键，并只显示适用于您的系统的内容。用顶部的切换按钮可以查看其他系统的内容。如果您修改过某个快捷键，可以在主菜单中看到当前的快捷键。</p>
+<aside class="tip" data-os="linux"><p>Ultimate Commander 是在 Linux 上开发的，在 Linux 上的测试也最充分。</p></aside>
+<aside class="warn" data-os="windows"><p>Windows 版比 Linux 版推出得晚，日常使用的检验也少得多。请先用有备份的文件试用。</p></aside>
+<aside class="warn" data-os="mac"><p>macOS 版是新的。它在真正的 Mac 上通过了测试，但几乎还没有人使用过。请先用有备份的文件试用。</p></aside>
+</section>
+
+<section id="move">
+<h2>浏览目录</h2>
+<table>
+<thead><tr><th>操作</th><th>按键</th></tr></thead>
+<tbody>
+<tr><td>进入目录或压缩包，打开文件</td><td>{{key:open}} 或双击</td></tr>
+<tr><td>转到上级目录</td><td>{{key:go-up}}</td></tr>
+<tr><td>转到根目录</td><td>{{key:go-root}}</td></tr>
+<tr><td>后退和前进</td><td>{{key:history-back}}, {{key:history-forward}}</td></tr>
+<tr><td>输入路径</td><td>{{key:edit-path}}</td></tr>
+<tr><td>在左侧或右侧面板中显示光标处的目录</td><td>{{key:open-in-left}}, {{key:open-in-right}}</td></tr>
+<tr><td>在另一个面板中显示同一目录</td><td>{{key:same-path}}</td></tr>
+<tr><td>交换两个面板</td><td>{{key:swap-panels}}</td></tr>
+</tbody>
+</table>
+<p>普通文件用系统为其指定的程序打开。输入的路径可以用 <code>~</code> 开头，代表您的主目录；也可以是文件的路径，这时光标会移到该文件上。</p>
+<p>切换回本窗口时，本地目录会重新读取。对于其他位置，或在您需要时，请按 {{key1:refresh}}。</p>
+
+<h3 id="quick-search">快速搜索</h3>
+<p>直接输入名称即可。光标会跳到下一个以这些字母开头的文件；如果输入某个字母后没有匹配的文件，该字母不会被接受。<kbd>Backspace</kbd> 删去一个字母，<kbd>Esc</kbd> 结束搜索。</p>
+
+<h3 id="filter">{{cmd-quick-filter}}</h3>
+<p>{{key:quick-filter}} 会在面板下方打开一个输入框，只有包含所输入文本的文件才保持可见。也可以使用通配符：<code>*.jpg</code>。<kbd>Enter</kbd> 返回列表并保留筛选，<kbd>Esc</kbd> 取消筛选。被筛掉的文件会失去标记，因此您绝不会操作到看不见的文件。</p>
+
+<h3 id="drives"><span data-os="linux mac">磁盘和卷</span><span data-os="windows">驱动器和共享</span></h3>
+<p>{{key:volumes-left}} 和 {{key:volumes-right}} 分别打开左侧和右侧面板的驱动器列表，按首字母即可选择。每个面板上方的栏中也有同样的位置，包括已连接的服务器。</p>
+<p data-os="linux">Linux 没有盘符。栏中显示根目录 <code>/</code>、您的主目录 <code>~</code>，以及挂载在 <code>/media</code>、<code>/run/media</code> 和 <code>/mnt</code> 下的磁盘和网络共享。挂载由桌面环境完成，或由您自己完成；之后可以右键点击，选择<b>{{volume-eject}}</b>，对网络共享则是<b>{{volume-disconnect}}</b>。</p>
+<p data-os="mac">macOS 没有盘符。栏中显示根目录 <code>/</code>、您的主目录 <code>~</code> 和 <code>/Volumes</code> 中的所有内容。右键点击某个卷可以选择<b>{{volume-eject}}</b>。</p>
+<p data-os="mac">macOS 把程序和某些文稿显示为一个文件，其实它们是目录。{{key1:open}} 会像访达一样打开它们；右键菜单中的 <b>{{cmd-package-contents}}</b> 或 {{key:package-contents}} 可以进入其中。</p>
+<p data-os="windows">右键点击驱动器可以查看其属性，并选择<b>{{volume-eject}}</b>或<b>{{volume-disconnect}}</b>。要访问共享文件夹，请按 {{key:edit-path}} 并输入 <code>\\server\share</code>；只输入 <code>\\server</code> 则显示该服务器共享的内容。需要登录时，由 Windows 询问。<b>{{menu-net}} › {{cmd-map-drive|plain}}</b>可以为共享分配盘符。</p>
+<p>磁盘消失时，显示它的面板会回到您的主目录。</p>
+
+<h3 id="tabs">标签页</h3>
+<p>{{key:new-tab}} 在新标签页中打开当前目录，{{key:close-tab}} 关闭标签页，{{key:next-tab}} 和 {{key:prev-tab}} 在标签页之间切换。鼠标中键关闭标签页，右键打开菜单。</p>
+<p>用<b>{{tab-lock}}</b>锁定的标签页会保持其目录不变。从那里转到别处时会打开新标签页；锁定的标签页在解锁之前无法关闭。</p>
+<p>程序启动时会打开上次的标签页，或您指定的两个目录。服务器和压缩包不会重新打开；这样的标签页会回到当初打开它们时所在的目录。</p>
+
+<h3 id="hotlist">经常返回的位置</h3>
+<ul>
+<li><b>{{cmd-hotlist}}</b>（{{key:hotlist}}）：列出您最常用目录的菜单。<b>{{hotlist-add|plain}}</b>会把当前所在的目录加入其中。名称中的斜杠会创建子菜单：<code>工作/发票</code>。只能添加本机上的目录。</li>
+<li><b>{{cmd-dir-history}}</b>（{{key:dir-history}}）：您最近到过的位置，包括服务器。</li>
+<li><b>{{cmd-dir-tree|plain}}</b>（{{key:dir-tree}}）：以层级方式显示所有目录。输入名称的一部分即可在整棵树中查找，箭头键展开和折叠分支。</li>
+</ul>
+
+<h3 id="views">视图和排序</h3>
+<p><b>{{cmd-view-full}}</b>（{{key:view-full}}）显示所有列，<b>{{cmd-view-brief}}</b>（{{key:view-brief}}）只显示名称，能排下几栏就排几栏。点击列标题，或用 {{key:sort-name}}、{{key:sort-ext}}、{{key:sort-date}} 和 {{key:sort-size}} 排序；再次执行同一命令则反转顺序。目录始终排在最前，名称中的数字按数值大小排序：<code>photo 9</code> 排在 <code>photo 10</code> 之前。</p>
+<p>{{key:toggle-hidden}} 显示或隐藏隐藏文件。<b>{{cmd-dir-sizes}}</b>（{{key:dir-sizes}}）会算出每个目录占用的空间，并显示在<b>{{column-size}}</b>列中。</p>
+
+<h3 id="branch-view">所有文件列在一起</h3>
+<p>{{key:branch-view}} 把当前目录及其下所有目录中的文件显示在同一个列表中，就像没有子目录一样。要找出项目中最大的文件，或者从许多目录中收集照片时，这很方便。再按一次同一快捷键即可返回普通视图。</p>
+
+<h3 id="command-line">{{cmd-command-line}}</h3>
+<p>{{key:command-line}} 转到底部的输入框。在那里输入的内容会在活动面板的目录中运行。{{key:insert-name}} 插入光标处的名称，{{key:insert-path}} 插入完整路径。<kbd>↑</kbd> 和 <kbd>↓</kbd> 浏览以前的命令，<kbd>Esc</kbd> 返回文件列表。<code>cd</code> 加目录可以切换面板的目录，在服务器上也可以。其他命令只能在本机的目录中运行；如果面板显示的是服务器或压缩包，则不会运行任何命令，您输入的内容会留在输入框中。</p>
+<aside class="warn"><p>命令行不显示命令的输出。对于会提问的程序，或者需要查看输出的程序，请用 {{key:terminal}} 在当前目录中打开真正的终端。如果是通过 SFTP 或 SCP 连接的服务器，终端会登录到该服务器。</p></aside>
+</section>
+
+<section id="mark">
+<h2>标记文件</h2>
+<p>已标记的文件显示为另一种颜色，状态行会显示它们的数量和占用的空间。</p>
+<table>
+<thead><tr><th>要标记</th><th>按键</th></tr></thead>
+<tbody>
+<tr><td>一个文件；对于目录，还会计算其大小</td><td>{{key:toggle-select-size}}</td></tr>
+<tr data-os="linux windows"><td>一个文件，然后下移一行</td><td>{{key:toggle-select}}</td></tr>
+<tr><td>连续的多个文件</td><td>{{key:select-down}}, {{key:select-up}}</td></tr>
+<tr><td>全部标记或全部取消</td><td>{{key:select-all}}, {{key:unselect-all}}</td></tr>
+<tr><td>与当前标记相反的文件</td><td>{{key:invert-selection}}</td></tr>
+<tr><td>与当前文件类型相同的文件</td><td>{{key:select-same-ext}}</td></tr>
+<tr><td>按通配符标记，以及相反的操作</td><td>{{key:select-mask}}, {{key:unselect-mask}}</td></tr>
+<tr><td>与上次相同的文件</td><td>{{key:restore-selection}}</td></tr>
+</tbody>
+</table>
+<p data-os="linux"><kbd>Num</kbd> 表示数字小键盘。如果没有小键盘，请使用<b>{{menu-mark}}</b>菜单，或设置自己的快捷键。</p>
+<p data-os="windows mac"><kbd>Num</kbd> 表示数字小键盘，但键盘其他位置的 <kbd>+</kbd>、<kbd>-</kbd> 和 <kbd>*</kbd> 键同样可用。</p>
+
+<h3 id="mouse">使用鼠标</h3>
+<p>使用 Total Commander 快捷键时，<strong>用鼠标右键标记</strong>：点击一个文件，或拖过多个文件。按住右键半秒钟可打开快捷菜单。使用系统风格快捷键时，右键会立即打开菜单；按住 <kbd data-os="linux windows">Ctrl</kbd><kbd data-os="mac">⌘</kbd> 点击可标记一个文件，按住 <kbd data-os="linux windows">Shift</kbd><kbd data-os="mac">⇧</kbd> 点击可标记一段范围。您可以在<a href="#settings-control">{{page-control}}</a>页面中选择任意一种方式。</p>
+<p>拖到另一个面板的文件会被复制，从其他程序拖放到这里的文件也一样。目前还不能把文件拖到其他程序中。拖放到某个目录上，就会复制到该目录中。</p>
+
+<h3 id="masks">通配符</h3>
+<p>通配符用来描述名称。<code>*</code> 代表任意内容，<code>?</code> 恰好代表一个字符。不区分大小写。在筛选、搜索以及其他所有可以输入通配符的地方，规则都相同。</p>
+<table>
+<thead><tr><th>通配符</th><th>匹配</th></tr></thead>
+<tbody>
+<tr><td><code>*.jpg</code></td><td>所有扩展名为 jpg 的文件</td></tr>
+<tr><td><code>*.jpg; *.png</code></td><td>两者之一</td></tr>
+<tr><td><code>IMG_????.*</code></td><td>IMG_ 加恰好四个字符，扩展名任意</td></tr>
+<tr><td><code>* | *.bak; *.tmp</code></td><td>除竖线之后的内容以外的所有文件</td></tr>
+<tr><td><code>*.rs | target\</code></td><td>扩展名为 rs 的文件，但不包括名为 target 的目录中的文件</td></tr>
+</tbody>
+</table>
+<p>如果没有用到分号，也可以用空格分隔多个通配符；这时，含有空格的名称需要加引号。在对话框中，<b>{{mask-dirs}}</b>会连同目录一起标记，<b>{{mask-keep}}</b>会把您常用的通配符放在列表顶部。</p>
+
+<h3 id="selection-tricks">记住和比较</h3>
+<ul>
+<li><b>{{cmd-save-selection}}</b>和<b>{{cmd-restore-selection}}</b>按名称工作，在另一个目录中也有效，因此可以轻松地在别处找到同一组文件。每当命令用掉标记时，标记也会自动记住。</li>
+<li><b>{{cmd-only-marked}}</b>会隐藏其他所有文件，直到您再次选择该命令。</li>
+<li><b>{{cmd-compare-dirs}}</b>会在两侧标记较新的文件，以及另一侧没有的文件。要比较整个目录树，请使用<a href="#sync">{{cmd-sync-dirs|plain}}</a>。</li>
+<li>{{key:copy-names}} 把名称放入剪贴板，每行一个。<b>{{cmd-copy-paths}}</b>则放入完整路径。</li>
+</ul>
+</section>
+
+<section id="copy">
+<h2>复制和移动</h2>
+<p>{{key:copy}} 复制，{{key:move}} 移动。对话框会建议使用另一个面板的目录，您可以更改。输入不带路径的名称，会在原文件旁边创建副本：输入 <code>letter-2.odt</code> 就能得到第二封信。处理多个文件时，如果目录尚不存在，请在路径末尾加上斜杠。如果目标目录本身已经不存在（例如缺少某个磁盘），程序会在创建之前询问。</p>
+<p>处理多个文件或目录时，对话框还会统计总量，<b>{{only-files|plain}}</b>中可以输入<a href="#masks">通配符</a>，例如只从整个目录树中复制 <code>*.pdf</code>。在平铺视图和搜索结果中，<b>{{keep-structure}}</b>会在目标位置创建同样的子目录。</p>
+<p><b>{{options}}</b>后面有：</p>
+<ul>
+<li><b>{{on-conflict|plain}}</b>：预先决定如何处理目标位置已有的文件。</li>
+<li><b>{{follow-links}}</b>：复制链接所指向的内容，而不是链接本身。移动时不起作用。</li>
+<li><b>{{verify-copy}}</b>：重新读取每个副本，并与原文件比较。耗时大约加倍；如果您信不过某个磁盘或某条数据线，就值得这样做。</li>
+<li data-os="windows"><b>{{copy-security}}</b>：在本地磁盘和共享之间一并复制所有者和访问权限。不选此项时，副本会采用所在目录的权限。</li>
+</ul>
+
+<h3 id="conflicts">文件已存在时</h3>
+<p>程序会询问您。它会显示两个文件的大小和日期，指出哪个较新、哪个较大，对于本地的图像和文本还会显示预览。</p>
+<ul>
+<li><b>{{overwrite}}</b>、<b>{{skip}}</b>和<b>{{rename}}</b>只决定这一个文件。重命名时，您可以编辑新名称。修改名称后，按 <kbd>Enter</kbd> 即为重命名。</li>
+<li><b>{{overwrite-all}}</b>、<b>{{skip-all}}</b>和<b>{{rename-all}}</b>对其余文件也同样生效。重命名的文件会加上编号：<code>photo (2).jpg</code>。同一次操作中的两个同名文件绝不会互相覆盖：后一个文件也会加上编号。</li>
+<li><b>{{overwrite-older}}</b>、<b>{{overwrite-smaller}}</b>和<b>{{overwrite-larger}}</b>只替换目标位置中比新文件更旧、更小或更大的文件，其余的跳过。</li>
+<li><b>{{append}}</b>会把内容加到现有文件的末尾。仅适用于目标在本机上的情况。</li>
+<li><b>{{cmd-compare-content|plain}}</b>会并排显示两个文件，方便您做决定。</li>
+</ul>
+<p>两侧都有的目录会合并。<kbd>Esc</kbd> 会停止整个操作；已经复制的内容会保留。</p>
+
+<h3 id="background">在后台排队执行</h3>
+<p>短时间的操作会直接完成。时间较长的操作会有窗口显示进度，点击<b>{{background}}</b>可以收起窗口，让您继续工作。全部完成或需要您答复时，会有通知提醒。</p>
+<p>用<b>{{ok}}</b>启动的操作会同时运行。如果它们使用同一个磁盘，就会互相拖慢。按 <kbd>F2</kbd> <b>{{queue}}</b>则让它们依次运行：本机上的所有操作共用一个队列，每台服务器各有自己的队列。</p>
+<figure>
+<div class="queues">
+<div>本机</div>
+<div class="jobs"><span class="run">{{cmd-copy}} photos<small>{{state-running}}</small></span><span>{{cmd-move}} music<small>{{state-queued}}</small></span><span>{{cmd-copy}} letters<small>{{state-queued}}</small></span></div>
+<div>files.example.com</div>
+<div class="jobs"><span class="run">{{cmd-copy}} web<small>{{state-running}}</small></span><span>{{cmd-copy}} backup<small>{{state-queued}}</small></span></div>
+</div>
+<figcaption>两个队列。每个队列中有一项操作正在运行，其余的在等待；队列之间互不等待。</figcaption>
+</figure>
+
+<h3 id="transfers">{{cmd-transfers}}</h3>
+<p>{{key:transfers}} 打开所有操作的列表。在那里，您可以用<b>{{move-up}}</b>和<b>{{move-down}}</b>调整等待中操作的顺序，用<b>{{start-now}}</b>让某项操作马上开始，用<b>{{decide|plain}}</b>答复待处理的问题，还可以使用<b>{{pause}}</b>、<b>{{resume}}</b>和<b>{{cancel}}</b>。暂停的操作会让队列中的下一项先运行。</p>
+<p><b>{{speed-limit}}</b>是每秒的字节数：<code>500K</code>、<code>10M</code>，留空则不限制。复制过程中也可以更改。</p>
+
+<h3 id="copy-safety">文件如何得到保护</h3>
+<ul>
+<li>写入文件时先使用临时名称，完整之后才改为正式名称。因此，只复制了一半的文件绝不会看起来像已完成的文件，而且在新文件准备好之前，旧文件会一直保留。</li>
+<li>移动到另一个磁盘时，只有副本完整之后才会删除原文件。如果原文件在此期间发生了更改，则会保留。</li>
+<li>出错时，您可以选择<b>{{retry}}</b>、<b>{{skip}}</b>或<b>{{skip-all}}</b>。有关已跳过文件的警告会在最后显示。</li>
+</ul>
+<p data-os="linux">在 Btrfs、XFS 和 bcachefs 上，同一磁盘内的复制采用克隆方式：立即完成，而且在其中一份发生更改之前不占用额外空间。在目标允许的情况下，会保留权限、时间、扩展属性和硬链接。设备文件和套接字不会复制。</p>
+<p data-os="mac">在 APFS 上，同一卷内的复制采用克隆方式：立即完成，而且在其中一份发生更改之前不占用额外空间。在目标允许的情况下，会保留权限、时间和扩展属性。访达的标签也会保留；勾选 <b>{{copy-access}}</b> 后，访问控制列表 (ACL) 也会保留。</p>
+<p data-os="windows">在 ReFS 上，同一卷内的复制采用克隆方式：立即完成，而且在其中一份发生更改之前不占用额外空间。如果文件正在别处打开，错误消息会指出是哪个程序占用了它。</p>
+
+<h3 id="resume">连接中断和未完成的文件</h3>
+<p>服务器不再响应时，程序会自动重新连接，默认尝试四次，间隔逐次加长。确认未完成部分的末尾一致后，传输会从中断处继续。如果所有尝试都失败，已完成的那部分会保留。以后再次复制同一文件时会接着进行，除非原文件已经更改。</p>
+<p>具体哪些可以续传，<a href="#protocols">取决于协议</a>。<b>{{verify-copy}}</b>打开时不会续传：这样的文件总是完整地重新传输。</p>
+</section>
+
+<section id="delete">
+<h2>新建和删除</h2>
+<h3 id="make-dir">{{cmd-make-dir}}</h3>
+<p>{{key:make-dir}} 会询问名称。<code>2026/spring</code> 在一个目录中创建另一个目录，<code>draft|final</code> 创建两个并列的目录。</p>
+<h3 id="trash">{{cmd-delete}}</h3>
+<p>{{key:delete}} 把文件移到<span data-os="linux mac">回收站</span><span data-os="windows">回收站</span>。{{key:delete-permanent}} 则彻底删除文件。两者都会先询问，除非您在设置中关闭<b>{{confirm-delete}}</b>。删除链接绝不会影响它所指向的内容。如果要永久删除的目录中挂载了另一个磁盘，程序会在删除该磁盘上的内容之前询问。</p>
+<p>要从<span data-os="linux mac">回收站</span><span data-os="windows">回收站</span>中取回文件，请使用系统自带的工具；本程序没有相应的命令。</p>
+<aside class="warn"><p>服务器和压缩包没有回收站，因此在那里 {{key:delete}} 会永久删除。<span data-os="windows">网络共享和 U 盘等可移动磁盘也没有回收站。对于它们，即使关闭了确认，程序也总是会询问。</span>对话框会说明将执行的是哪一种。</p></aside>
+</section>
+
+<section id="rename">
+<h2>重命名</h2>
+<p>只重命名一个文件时，按 {{key:rename-inline}} 直接在列表中编辑名称。要处理许多文件，请用 {{key:multi-rename}}。</p>
+
+<h3 id="multi-rename">{{cmd-multi-rename|plain}}</h3>
+<p>先标记文件。窗口会显示每个文件的旧名称和新名称，列表会随着您的输入而变化。在您点击<b>{{rename-start}}</b>之前，文件不会有任何改动。</p>
+<p>新名称由两个模板生成，一个用于名称，一个用于扩展名。模板中的文本保持原样，方括号中的占位符会被替换。</p>
+<figure>
+<div class="parts">
+<div class="mask"><span><code>Holiday </code>文本</span><span><code>[Y-M-D]</code>文件日期</span><span><code> no. </code>文本</span><span><code>[C:3]</code>计数器，三位数</span><span><code>.</code></span><span><code>[L][E]</code>扩展名，小写</span></div>
+<p><code>DSC04211.JPG</code> → <code>Holiday 2026-07-14 no. 001.jpg</code></p>
+</div>
+<figcaption>名称的模板是 <code>Holiday [Y-M-D] no. [C:3]</code>，扩展名的模板是 <code>[L][E]</code>。</figcaption>
+</figure>
+
+<h3 id="placeholders">占位符</h3>
+<p>示例使用目录 <code>Photos/2026</code> 中的文件 <code>Summer party.JPEG</code>，修改时间为 2026 年 7 月 14 日 18:05:09。</p>
+<table>
+<thead><tr><th>占位符</th><th>含义</th><th>结果</th></tr></thead>
+<tbody>
+<tr><td><code>[N]</code></td><td>不含扩展名的旧名称</td><td>Summer party</td></tr>
+<tr><td><code>[N1]</code></td><td>第一个字符</td><td>S</td></tr>
+<tr><td><code>[N1-3]</code></td><td>第 1 到第 3 个字符</td><td>Sum</td></tr>
+<tr><td><code>[N8-]</code></td><td>从第 8 个字符到末尾</td><td>party</td></tr>
+<tr><td><code>[N2,5]</code></td><td>从第二个字符起的五个字符</td><td>ummer</td></tr>
+<tr><td><code>[N-1]</code></td><td>最后一个字符</td><td>y</td></tr>
+<tr><td><code>[N-5,3]</code></td><td>从倒数第五个字符起的三个字符</td><td>par</td></tr>
+<tr><td><code>[N-5-2]</code></td><td>从倒数第五个到倒数第二个字符</td><td>part</td></tr>
+<tr><td><code>[E]</code></td><td>旧扩展名；取其中一部分的方法与 <code>[N]</code> 相同</td><td>JPEG</td></tr>
+<tr><td><code>[P]</code></td><td>目录名称；取其中一部分的方法与 <code>[N]</code> 相同</td><td>2026</td></tr>
+<tr><td><code>[G]</code></td><td>再上一级目录的名称</td><td>Photos</td></tr>
+<tr><td><code>[C]</code></td><td>计数器，按窗口中的设置</td><td>1, 2, 3</td></tr>
+<tr><td><code>[C:3]</code></td><td>三位数</td><td>001, 002, 003</td></tr>
+<tr><td><code>[C10+2:4]</code></td><td>从 10 开始，步长为 2，四位数</td><td>0010, 0012, 0014</td></tr>
+<tr><td><code>[C10-5]</code></td><td>从 10 开始，每次减 5</td><td>10, 5, 0</td></tr>
+<tr><td><code>[Caa]</code></td><td>用字母代替数字</td><td>aa, ab, ac</td></tr>
+<tr><td><code>[Y]</code> <code>[M]</code> <code>[D]</code></td><td>上次修改的年、月、日；<code>[y]</code> 是两位数的年份</td><td>2026 07 14</td></tr>
+<tr><td><code>[h]</code> <code>[m]</code> <code>[s]</code></td><td>时、分、秒</td><td>18 05 09</td></tr>
+<tr><td><code>[Y-M-D]</code></td><td>一次使用多个，也可以写成 <code>[YMD]</code></td><td>2026-07-14</td></tr>
+<tr><td><code>[d]</code> <code>[t]</code></td><td>完整日期、完整时间</td><td>2026-07-14 18-05-09</td></tr>
+<tr><td><code>[U]</code> <code>[L]</code></td><td>从此处起全部大写、全部小写</td><td><code>[U][N]</code>: SUMMER PARTY</td></tr>
+<tr><td><code>[F]</code></td><td>从此处起每个单词首字母大写</td><td><code>[F][N]</code>: Summer Party</td></tr>
+<tr><td><code>[n]</code></td><td>从此处起字母保持不变</td><td><code>[U][N1-6][n][N7-]</code>: SUMMER party</td></tr>
+<tr><td><code>[[]</code> <code>[]]</code></td><td>方括号本身</td><td>[ ]</td></tr>
+</tbody>
+</table>
+
+<h3 id="rename-replace">{{rename-search-replace}}</h3>
+<p>先应用模板，再对结果应用<b>{{rename-search|plain}}</b>和<b>{{rename-replace|plain}}</b>。可以一次替换多项，用竖线分隔：搜索 <code>ä|ö|ü</code>，替换为 <code>ae|oe|ue</code>。替换框留空则删除找到的内容。</p>
+<p>打开<b>{{regex}}</b>后，搜索文本是一个模式，<code>$1</code>、<code>$2</code> 是括号所捕获的内容：</p>
+<table>
+<thead><tr><th>{{rename-search|plain}}</th><th>{{rename-replace|plain}}</th><th>效果</th></tr></thead>
+<tbody>
+<tr><td><code>^(\d+) - (.*)$</code></td><td><code>$2 ($1)</code></td><td><code>07 - Blue</code> 变为 <code>Blue (07)</code></td></tr>
+<tr><td><code>\s+</code></td><td><code>_</code></td><td>空格（包括连续多个）变为一个下划线</td></tr>
+<tr><td><code>^(\d\d)(\d\d)(\d{4})</code></td><td><code>$3-$2-$1</code></td><td><code>14072026</code> 变为 <code>2026-07-14</code></td></tr>
+</tbody>
+</table>
+<p>最后处理字母的大小写，在<b>{{rename-case}}</b>列表中选择。</p>
+
+<h3 id="rename-order">顺序、手动编辑名称和预设</h3>
+<ul>
+<li>计数器按各行的顺序编号。可以拖动某一行，或用 <kbd data-os="linux windows">Shift+↑</kbd><kbd data-os="mac">⇧↑</kbd> 和 <kbd data-os="linux windows">Shift+↓</kbd><kbd data-os="mac">⇧↓</kbd> 移动它。</li>
+<li><b>{{edit-names|plain}}</b>会在您的文本编辑器中打开新名称，每行一个。在那里修改并保存文件，然后用<b>{{edit-names-load}}</b>读回。行数必须保持不变。</li>
+<li><b>{{preset-save|plain}}</b>会保存模板和其他所有选择，供下次使用。</li>
+</ul>
+
+<h3 id="rename-undo">问题和撤销</h3>
+<p><b>{{rename-note}}</b>列会指出重复、已存在或不允许使用的名称。只要还有这样的名称，就无法执行重命名。互换名称（例如 <code>a</code> 和 <code>b</code>）没有问题。</p>
+<p>要么所有文件都重命名，要么一个都不改：只要有一个失败，其他文件就会恢复原来的名称。<b>{{undo}}</b>会撤回上一次重命名，即使您在此期间关闭过程序也可以。</p>
+</section>
+
+<section id="view">
+<h2>查看、编辑和比较文件</h2>
+<h3 id="viewer">{{cmd-view}}</h3>
+<p>{{key:view}} 无需打开其他程序即可显示文件。程序只读取屏幕上显示的部分，因此好几 GB 的日志打开起来也和短小的便笺一样快。在目录上按 {{key:view}} 会计算其大小。</p>
+<table>
+<thead><tr><th>按键</th><th>在查看器中</th></tr></thead>
+<tbody>
+<tr><td><kbd>1</kbd> <kbd>3</kbd> <kbd>5</kbd></td><td>显示为{{view-text}}、十六进制字节、{{view-image}}</td></tr>
+<tr><td><kbd>W</kbd></td><td>长行自动换行</td></tr>
+<tr><td><kbd>E</kbd></td><td>下一种编码；栏中的按钮列出所有编码</td></tr>
+<tr><td><kbd>F7</kbd>, <kbd>F3</kbd></td><td>{{find}}、{{find-next}}；也可以查找十六进制字节</td></tr>
+<tr><td><kbd data-os="linux windows">Ctrl+G</kbd><kbd data-os="mac">⌘G</kbd></td><td>{{go-to-place}}：百分比位置或字节编号</td></tr>
+<tr><td><kbd data-os="linux windows">Ctrl+A</kbd><kbd data-os="mac">⌘A</kbd> <kbd data-os="linux windows">Ctrl+C</kbd><kbd data-os="mac">⌘C</kbd></td><td>全选、复制；用鼠标可以选择整行</td></tr>
+<tr><td><kbd>N</kbd>, <kbd>P</kbd></td><td>目录中的下一个和上一个文件</td></tr>
+<tr><td><kbd>F4</kbd></td><td>编辑该文件</td></tr>
+<tr><td><kbd>Esc</kbd></td><td>关闭</td></tr>
+</tbody>
+</table>
+<p>图像可以是 PNG、JPEG、WebP、GIF、SVG、BMP、TIFF 和 ICO，最大 64 MB。UTF-8 编码的源代码在 1 MB 以内会彩色显示。支持的编码有 UTF-8、UTF-16、Windows-1250、ISO-8859-2 和 Windows-1252。办公文档、PDF、音频和视频只能显示为字节：请用 {{key1:open}} 打开它们。</p>
+
+<h3 id="quick-view">{{cmd-quick-view}}</h3>
+<p>{{key:quick-view}} 把另一个面板变成跟随光标的预览。对于服务器上的文件，最大支持 32 MB。再按一次同一快捷键即可结束预览。</p>
+
+<h3 id="edit">{{cmd-edit}}</h3>
+<p>{{key:edit}} 在编辑器中打开文件。您可以在<a href="#settings-operations">设置</a>中选择编辑器；否则使用变量 <code>VISUAL</code> 或 <code>EDITOR</code> 中指定的编辑器，或该文件的默认程序。</p>
+<p>服务器上的文件会先复制到本机。您在编辑器中保存后，程序会察觉到并提供<b>{{upload}}</b>。压缩包中的文件不能这样存回；会有消息告诉您更改后的副本在哪里，您可以自己把它复制到压缩包中。如果在此期间其他人更改了服务器上的文件，程序会在替换之前询问。退出时，它会提醒您还有哪些更改尚未存回。</p>
+
+<h3 id="compare-files">{{cmd-compare-content|plain}}</h3>
+<p>在一个面板中标记两个文件，或把两个面板的光标各放在一个文件上，然后按 {{key:compare-content}}。文本会并排显示，更改过的词会突出显示；其他文件和超过 32 MB 的文本会逐字节比较。</p>
+<ul>
+<li><kbd>F8</kbd> 和 <kbd>F7</kbd> 转到下一处和上一处差异。</li>
+<li><b>{{ignore-blanks}}</b>和<b>{{ignore-case}}</b>会忽略对您来说无关紧要的差异。换行符的不同从不算作差异。</li>
+<li><b>{{only-differences}}</b>会略去相同的行，只保留每处更改前后的几行。</li>
+<li><kbd data-os="linux windows">Ctrl+F</kbd><kbd data-os="mac">⌘F</kbd> 在两个文件中查找文本，<kbd>F3</kbd> 查找下一个匹配项。</li>
+<li><kbd>F2</kbd> 重新读取文件，例如在您编辑了其中一个之后。</li>
+</ul>
+<p>此窗口只显示差异。要更改内容，请编辑文件本身。</p>
+</section>
+
+<section id="search">
+<h2>搜索</h2>
+<p>{{key:search}} 在当前目录及其子目录中查找文件。输入名称的一部分或<a href="#masks">通配符</a>，然后按 <kbd>Enter</kbd>；不含 <code>*</code> 和 <code>?</code> 时，文本可以出现在名称中的任何位置。搜索过程中就会陆续显示结果。</p>
+
+<h3 id="search-general">{{search-general}}</h3>
+<ul>
+<li><b>{{search-in|plain}}</b>可以填写多个位置，用分号分隔。<b>{{drives}}</b>用于选择整个磁盘。</li>
+<li><b>{{search-depth|plain}}</b>限制搜索的深度，从<b>{{depth-none}}</b>到<b>{{depth-all}}</b>。</li>
+<li><b>{{search-archives}}</b>会连同压缩包内部一起查找。这会花更多时间，在服务器上尤其如此。</li>
+<li><b>{{search-marked}}</b>搜索，即只查找您在面板中标记的目录。</li>
+<li>名称旁边的<b>{{regex}}</b>会把通配符变为正则表达式。如果其中包含斜杠，则与完整路径比较。</li>
+<li><b>{{search-text|plain}}</b>按内容查找文件：可以是普通文本，并配合<b>{{whole-words}}</b>和<b>{{case-sensitive}}</b>；可以是逐行匹配的<b>{{regex}}</b>；也可以是<b>{{text-hex}}</b>字节，例如 <code>50 4B 03 04</code>。<b>{{search-negate}}</b>则查找没有该文本的文件。如果找不到较旧的文本，请同时勾选其编码。</li>
+</ul>
+
+<h3 id="search-advanced">{{search-advanced}}</h3>
+<ul>
+<li><b>日期：</b>介于两天之间，或者不早于、早于某段时间，单位从分钟到年。日期写作 <code>2026-07-14</code> 或 <code>2026-07-14 18:05</code>。</li>
+<li><b>{{search-size|plain}}：</b>等于、大于或小于。</li>
+<li><b>属性：</b>每个复选框有三种状态。短横线表示不限，勾选表示文件必须具有该属性，空框表示不得具有该属性。</li>
+<li><b>{{duplicates|plain}}：</b>查找<b>{{same-name}}</b>、<b>{{same-size}}</b>或<b>{{same-content}}</b>的文件，条件可以单独使用，也可以组合。各组都有编号。内容是真正比较过的，而不是根据大小推测。</li>
+</ul>
+<p>在<b>{{presets}}</b>页面中，可以给整个搜索取个名称保存下来。</p>
+
+<h3 id="search-results">处理搜索结果</h3>
+<p>按 <kbd>Enter</kbd> 或双击会在面板中转到该文件，<kbd>F3</kbd> 查看，<kbd>F4</kbd> 编辑。<b>{{search-in-found}}</b>（<kbd>F2</kbd>）会再搜索一次，但只在找到的文件中进行：例如先找出所有包含“发票”的文本，再从中找出包含“2026”的。</p>
+<p><b>{{feed-to-listbox}}</b>会把结果放到新标签页中，就像它们在同一个目录里一样。无论文件实际在哪里，您都可以在那里标记、复制、重命名或删除它们。清理重复文件也可以这样做。</p>
+<p><b>{{background}}</b>让长时间的搜索在您工作时继续进行；点击通知即可回到结果。<kbd>Esc</kbd> 停止搜索，再按一次则关闭窗口。</p>
+</section>
+
+<section id="sync">
+<h2>同步目录</h2>
+<p>{{key:sync-dirs}} 比较两个面板中的目录，显示不同之处，并建议如何使它们一致。典型用途是另一个磁盘上的备份，或服务器上的网站。</p>
+<ol>
+<li>在两个面板中打开这两个目录，然后按 {{key:sync-dirs}}。</li>
+<li>选择选项，然后点击<b>{{sync-compare}}</b>。</li>
+<li>检查列表。点击中间的符号或按<kbd>空格键</kbd>可更改操作；点击右键会列出所有操作，也可以应用到所有显示的项目。</li>
+<li><b>{{sync-start}}</b>会再次显示将复制和删除多少个文件，您同意后才开始。</li>
+</ol>
+<table>
+<thead><tr><th>符号</th><th>含义</th></tr></thead>
+<tbody>
+<tr><td>→ ←</td><td>复制到右侧、复制到左侧；以较新的文件为准，或以唯一存在的文件为准</td></tr>
+<tr><td>=</td><td>相同，无需处理；起初不显示</td></tr>
+<tr><td>≠</td><td>不同，但不清楚哪个才是对的。在您决定之前不会有任何操作。</td></tr>
+<tr><td>✗</td><td>将被删除</td></tr>
+</tbody>
+</table>
+<p>带有这些符号的按钮用来显示和隐藏相应的行。<strong>只会执行您看得见的行。</strong>双击某一行可比较这两个文件。</p>
+
+<h3 id="sync-options">选项</h3>
+<ul>
+<li><b>{{sync-subdirs}}</b>：包括下面的所有内容。</li>
+<li><b>{{sync-by-content}}</b>：读取文件内容，而不是只看大小和日期。速度慢，但可靠。</li>
+<li><b>{{sync-ignore-time}}</b>：只看大小。适用于不保留日期的位置。大小不同的文件则等待您决定。</li>
+<li><b>{{sync-asymmetric}}</b>：只在右侧存在的文件会被建议删除。</li>
+<li><b>{{ignore-case}}</b>：<code>Photo.jpg</code> 和 <code>photo.jpg</code> 视为同一个文件。</li>
+<li><b>{{sync-only-marked}}</b>：略去面板中未标记的内容。</li>
+<li><b>{{mask}}</b>：只处理某些文件，例如 <code>* | *.tmp; cache\</code>。</li>
+</ul>
+<p>日期允许相差两秒，因为有些磁盘无法更精确地存储日期。只要<b>{{sync-trash}}</b>处于勾选状态，删除的文件就会进入回收站。比较之后发生更改的文件不会被改动。程序不记得以前的状态：如果某一侧缺少一个文件，它无法知道是您在那一侧删除了，还是在这一侧新增了。如果一侧为空，而另一侧的文件将被删除，开始前的询问会提醒您。</p>
+</section>
+
+<section id="archives">
+<h2>压缩包</h2>
+<p>在压缩包上按 {{key1:open}} 会像目录一样打开它。您可以在其中浏览、查看文件、搜索，并用 {{key:copy}} 把文件复制出来。压缩包里的压缩包也可以打开。</p>
+<table>
+<thead><tr><th>格式</th><th>打开和解压</th><th>创建</th><th>修改</th><th>密码</th></tr></thead>
+<tbody>
+<tr><td>ZIP</td><td>是</td><td>是</td><td>是</td><td>是</td></tr>
+<tr><td>7z</td><td>是</td><td>是</td><td>否</td><td>是，名称也会隐藏</td></tr>
+<tr><td>tar, tar.gz, tar.bz2, tar.xz, tar.zst</td><td>是</td><td>是</td><td>否</td><td>否</td></tr>
+<tr><td>gz、bz2、xz、zst（单个文件）</td><td>是</td><td>否</td><td>否</td><td>否</td></tr>
+<tr><td>RAR</td><td>是</td><td>否</td><td>否</td><td>是，仅限打开</td></tr>
+</tbody>
+</table>
+<p>程序根据扩展名识别压缩包。本质上是 ZIP 文件的文档（例如 <code>.docx</code>）会用它们自己的程序打开。</p>
+
+<h3 id="pack">{{cmd-pack|plain}}</h3>
+<p>{{key:pack}} 把已标记的文件压缩到另一个面板。请选择格式和压缩级别（从<b>{{level-store}}</b>到<b>{{level-best}}</b>），ZIP 和 7z 还可以设置密码（AES-256）。<b>{{pack-each}}</b>会为每个项目创建一个压缩包。<b>{{pack-move}}</b>会在压缩包完整之后删除原文件。在此期间发生更改或未能压缩的原文件会保留。</p>
+<aside class="warn"><p>在有密码的 ZIP 中，只有内容受到保护，任何人都能看到文件名。如果文件名也需要保密，请选择 7z。</p></aside>
+
+<h3 id="zip-change">修改 ZIP</h3>
+<p>用 {{key:copy}} 把文件复制到打开的 ZIP 中，或用 {{key:delete}} 从中删除文件。每次都会重新写入整个压缩包，完整之后才替换旧的，因此必须有足够的空间同时容纳两者。</p>
+
+<h3 id="unpack">{{cmd-unpack|plain}}</h3>
+<p>{{key:unpack}} 不打开压缩包即可解压全部内容；标记多个压缩包，就可以一次全部解压。<b>{{unpack-own-dir}}</b>可以避免内容混在一起。{{key:test-archive}} 只检查压缩包是否完好。</p>
+<p>如果旧 ZIP 中的名称是乱码，说明它是用其他国家的字符集压缩的。程序会按自身界面语言的常用字符集来解读，因此切换语言可能会有帮助。</p>
+</section>
+
+<section id="tools">
+<h2>校验和、分割和大小</h2>
+<h3 id="checksums">校验和</h3>
+<p>校验和就是文件的指纹。现在创建它，以后就能知道文件是否有哪怕一个字节的变化。</p>
+<p><b>{{menu-files}} › {{cmd-checksum|plain}}</b>会写入一个小文件，其中包含所有已标记文件和目录的校验和。推荐使用 SHA-256；CRC32（<code>.sfv</code>）和 MD5 用于与较旧的程序交换，另外还有 SHA-512 和 BLAKE3。要验证时，把光标放在这样的文件上，然后选择<b>{{cmd-verify-checksum}}</b>。</p>
+<h3 id="split">分割和合并</h3>
+<p><b>{{cmd-split-file|plain}}</b>把大文件切成指定大小的若干部分，例如 <code>100 MB</code>。它们命名为 <code>video.001</code>、<code>video.002</code>，依此类推，最多 999 个。同时还会生成一个小文件 <code>video.crc</code>：其中保存了原来的名称，并可用于检查结果。Total Commander 也能识别这些部分。</p>
+<p>要重新合并，请把光标放在 <code>.001</code> 部分上，然后选择<b>{{cmd-combine-files|plain}}</b>。</p>
+<h3 id="occupied">{{cmd-occupied-space|plain}}</h3>
+<p>该命令显示标记了多少个文件和目录、它们有多大，以及在磁盘上实际占用多少空间。两个数值不同，是因为磁盘按块分配空间，而且有些文件经过压缩或克隆。</p>
+</section>
+
+<section id="attributes">
+<h2><span data-os="linux mac">权限和所有者</span><span data-os="windows">属性和权限</span></h2>
+<p data-os="linux mac"><b>{{menu-files}} › {{cmd-permissions|plain}}</b>或 {{key1:properties}} 可以一次更改所有已标记文件的权限。如果各文件的某项设置不同，复选框会显示短横线；在您点击它之前，每个文件保持各自的设置。您也可以直接输入数字，例如 <code>644</code>。</p>
+<p data-os="windows"><b>{{menu-files}} › {{cmd-attributes|plain}}</b>可以一次更改所有已标记文件的<b>{{dos-readonly}}</b>、<b>{{dos-hidden}}</b>、<b>{{dos-system}}</b>、<b>{{dos-archive}}</b>和<b>{{dos-compressed}}</b>属性。如果各文件的某项设置不同，复选框会显示短横线；在您点击它之前，每个文件保持各自的设置。</p>
+<ul>
+<li><b>{{permissions-deep}}</b>会把更改应用到下面的所有内容，并可选择<b>{{apply-to-files}}</b>或<b>{{apply-to-dirs}}</b>。</li>
+<li><b>{{set-modified|plain}}</b>用于设置上次修改的时间。</li>
+<li data-os="linux mac"><b>{{file-owner}}</b>和<b>{{file-group}}</b>从列表中选择。系统只允许管理员把文件转给他人；组则可以选择您所属的任何一个。</li>
+<li data-os="mac"><b>{{dos-hidden}}</b> 和 <b>{{file-locked}}</b> 是访达也认识的标记。已锁定的文件在解锁之前不能修改、重命名或删除。</li>
+<li data-os="linux"><b>{{as-administrator}}</b>会用管理员的权限进行更改。系统在自己的窗口中询问密码，本程序绝不会看到它。此功能适用于本机上的文件，并需要 polkit，大多数桌面环境都有。</li>
+</ul>
+<p>底部始终有一行文字，说明将要更改什么。</p>
+<div data-os="windows">
+<p>对于单个文件，您还会看到它的所有者，以及谁可以对它做什么。<b>{{access-edit|plain}}</b>会打开 Windows 的相应窗口。<b>{{access-reset}}</b>会移除特殊权限，只保留从上级目录继承的权限。对于来自另一台电脑的文件，这往往很有用。</p>
+<p>{{key1:properties}} 打开与文件资源管理器中相同的属性窗口，也适用于多个文件。</p>
+</div>
+<p data-os="linux mac">在支持的服务器上也可以这样做：SFTP 和 SCP 支持；FTP 通常允许更改权限，但不允许更改所有者；WebDAV 和 S3 则两者都没有。</p>
+<p data-os="windows">对于通过 SFTP、SCP 或 FTP 连接的服务器，同一窗口提供 Unix 权限：所有者、组和其他用户的读取、写入和执行权限。</p>
+</section>
+
+<section id="servers">
+<h2>服务器</h2>
+<p>{{key:connections}} 打开您的连接列表。连接之后，服务器就像其他目录一样：可以复制、查看、编辑、搜索和同步。{{key:disconnect}} 断开连接。</p>
+
+<h3 id="vault">主密码</h3>
+<p>连接及其密码保存在一个加密的文件中。第一次使用时，您需要为它设置主密码。</p>
+<aside class="warn"><p>没有人能恢复主密码。如果忘记了主密码，保存的连接就无法找回。</p></aside>
+<ul>
+<li>15 分钟不使用，连接就会自动锁定；这个时间可以在设置中更改。已经连接的服务器会保持连接。</li>
+<li><b>{{vault-keychain}}</b>会把密钥交给<span data-os="linux">桌面环境的钥匙串</span><span data-os="windows"> Windows 凭据管理器</span><span data-os="mac"> macOS 钥匙串</span>保管，此后在这台电脑上不会再询问您。点击<b>{{vault-lock}}</b>按钮则会从那里取回密钥。</li>
+<li>如果为某个连接勾选了<b>{{no-password}}</b>，每次都会询问您。</li>
+</ul>
+
+<h3 id="new-connection">新建连接</h3>
+<p>点击<b>{{connection-new|plain}}</b>，填写协议、服务器和用户。其余都是可选的：</p>
+<ul>
+<li><b>{{host|plain}}</b>也可以填写完整地址，例如 <code>sftp://joe@files.example.com:2222/srv</code>。地址会自动拆分到相应的输入框中。</li>
+<li><b>{{connection-folder|plain}}</b>把连接归入文件夹和子文件夹。</li>
+<li><b>{{remote-dir|plain}}</b>和<b>{{local-dir|plain}}</b>会在连接后打开，本地目录在另一个面板中打开。</li>
+</ul>
+
+<h3 id="protocols">选择哪种协议？</h3>
+<p>服务器的提供商会告诉您支持哪些协议。如果可以选择，请使用 SFTP。</p>
+<table>
+<thead><tr><th>协议</th><th>加密</th><th>保留文件日期</th><th>连接中断后</th></tr></thead>
+<tbody>
+<tr><td>SFTP</td><td>是</td><td>是</td><td>上传和下载都可续传</td></tr>
+<tr><td>SCP</td><td>是</td><td>是</td><td>上传和下载都可续传</td></tr>
+<tr><td>FTPS</td><td>是</td><td>取决于服务器是否支持</td><td>服务器支持时可续传</td></tr>
+<tr><td>FTP</td><td><strong>否</strong></td><td>取决于服务器是否支持</td><td>服务器支持时可续传</td></tr>
+<tr><td>WebDAV</td><td>是，WebDAV (HTTP) 除外</td><td>仅 Nextcloud 和 ownCloud</td><td>下载可续传；上传从头开始</td></tr>
+<tr><td>S3</td><td>是，S3 (HTTP) 除外</td><td>否，上传的文件采用当前时间</td><td>下载可续传；上传从头开始</td></tr>
+</tbody>
+</table>
+<p>向 S3 和 Nextcloud 上传大文件时会分块传输。这样，短暂的中断只会损失一块，而不是整个文件。</p>
+
+<h3 id="ssh">SFTP 和 SCP</h3>
+<p>两者都通过 SSH 运行，这是管理 Linux 服务器的常用方式。SCP 适用于允许登录但没有 SFTP 的服务器。</p>
+<ul>
+<li>您可以用密码、密钥文件或 SSH 代理登录<span data-os="windows">，代理可以是 Windows 自带的，也可以是 Pageant</span>。服务器要求一次性验证码时，程序会询问您。</li>
+<li>程序会遵循您的 <code>~/.ssh/config</code> 文件：服务器名称、用户、端口、密钥和 <code>ProxyJump</code>。不支持 <code>ProxyCommand</code>。</li>
+<li><b>{{jump-host|plain}}</b>是到达目标服务器时要经过的服务器。</li>
+<li>PuTTY 的密钥（<code>.ppk</code>）必须先转换为 OpenSSH 格式。可以用 PuTTYgen 导出。</li>
+</ul>
+
+<h3 id="host-keys">未知或已更改的服务器密钥</h3>
+<p>第一次连接时，程序会显示服务器的指纹。请先与管理员提供给您的指纹比对，再点击<b>{{trust}}</b>。接受的密钥保存在 <code>~/.ssh/known_hosts</code> 中，与其他 SSH 程序的密钥放在一起。</p>
+<p>如果下次密钥不同，连接会被拒绝。要么是服务器重新安装过，要么是有人在冒充它。请询问管理员。如果更改没有问题，请从 <code>known_hosts</code> 中删除消息所指出的那一行。</p>
+<p>FTPS、WebDAV 和 S3 像网站一样使用证书。如果证书无法验证（例如家中的服务器），您会看到原因和指纹，可以自行决定。</p>
+
+<h3 id="ftp">FTP 和 FTPS</h3>
+<p>普通 FTP 在发送密码和文件时不加密，传输途中的任何人都能读取。只有在没有其他选择时才使用它。FTPS 通常使用显式方式；隐式方式属于较旧的服务器，使用端口 990。</p>
+<p>请保持<b>{{ftp-passive}}</b>打开，除非无法列出目录。<b>{{ftp-ascii}}</b>会转换 <code>.txt</code>、<code>.html</code> 和 <code>.php</code> 等文件中的换行符；通常并不需要。</p>
+
+<h3 id="webdav">WebDAV 和 Nextcloud</h3>
+<p>除了服务器，您还需要服务器上的路径。对于 Nextcloud，路径是 <code>remote.php/dav/files/</code> 加上您的用户名。最简单的方法是从 Nextcloud 文件页面的设置中复制 WebDAV 地址，粘贴到<b>{{host|plain}}</b>输入框中。</p>
+<aside class="tip"><p>如果您登录 Nextcloud 时使用双重验证，请在其安全设置中创建应用密码，并在这里使用。无法通过网页登录。</p></aside>
+
+<h3 id="s3">S3 和兼容的存储</h3>
+<p>用户是访问密钥 ID，密码是私有密钥。<b>{{s3-bucket|plain}}</b>输入框留空时会显示所有存储桶；如果密钥只能使用其中一个，则需要在这里填写它的名称。对于亚马逊以外的服务，请在服务器一栏填写其地址。如果找不到存储桶，请试着切换<b>{{s3-bucket-in-host}}</b>。</p>
+<p>S3 没有真正的目录，只有包含斜杠的名称。因此，重命名目录时会逐个复制并删除其中的文件，需要一些时间。无法在这里创建或删除存储桶。</p>
+
+<h3 id="import">导入和导出</h3>
+<p><b>{{menu-net}} › {{cmd-import|plain}}</b>可以从其他程序导入连接：</p>
+<ul>
+<li><b>Total Commander：</b><code>wcx_ftp.ini</code> 中有服务器，<code>wincmd.ini</code> 中有常用目录。</li>
+<li><b>WinSCP：</b><code>WinSCP.ini</code>，或导出为 <code>.reg</code> 文件的注册表项。</li>
+</ul>
+<p>密码也会一起导入。如果密码受那个程序的主密码保护，请输入主密码；不输入的话，只是不导入密码。保存之前，您会看到找到了什么，以及哪些需要您处理，例如 PuTTY 格式的密钥。<span data-os="windows">如果文件在通常的位置，第一个文件会自动填好。</span></p>
+<p>连接列表中的<b>{{export}}</b>会把连接写入文件：可以包含密码并加密，供您的另一台电脑使用；也可以不含密码，保存为可读文本，供同事使用。</p>
+</section>
+
+<section id="settings">
+<h2>设置</h2>
+<p>{{key:settings}} 打开设置。<b>{{apply}}</b>会保存更改并让窗口保持打开，方便您查看效果。</p>
+
+<h3 id="settings-look">{{page-look}}</h3>
+<p><b>{{language|plain}}</b>和<b>{{theme|plain}}</b>可以跟随系统。工具栏上也有切换“{{cmd-toggle-theme}}”的按钮。在这里还可以选择文件列表的字体和字号，以及窗口显示哪些栏。</p>
+<p>程序内置十四种语言。大多数译文还有待母语人士检查。</p>
+
+<h3 id="settings-files">{{page-files}}</h3>
+<p>图标、大小和日期的写法，以及是否显示隐藏文件。在<b>{{type-colors}}</b>中，您可以为不同类型的文件指定颜色，例如所有 <code>*.zip; *.7z</code>。以第一个匹配的通配符为准，因此请把特殊的放在前面。</p>
+
+<h3 id="settings-control">{{page-control}}</h3>
+<p><b>{{key-profile|plain}}</b>有两套方案。默认是 <b>Total Commander</b>。<b>{{profile-native}}</b>会把以下快捷键改成其他程序中常用的那些：</p>
+<table>
+<thead><tr><th>命令</th><th>{{profile-native}}</th></tr></thead>
+<tbody>
+<tr><td>{{cmd-copy}}, {{cmd-move}}</td><td><kbd data-os="linux windows">Ctrl+C</kbd><kbd data-os="mac">⌘C</kbd>、<kbd data-os="linux windows">Ctrl+X</kbd><kbd data-os="mac">⌘X</kbd>（会立即打开对话框，无需粘贴）</td></tr>
+<tr><td>{{cmd-rename-inline}}, {{cmd-refresh}}</td><td><kbd>F2</kbd>, <kbd>F5</kbd></td></tr>
+<tr><td>{{cmd-search|plain}}</td><td><kbd data-os="linux windows">Ctrl+F</kbd><kbd data-os="mac">⌘F</kbd></td></tr>
+<tr><td>{{cmd-make-dir}}</td><td><kbd data-os="linux windows">Ctrl+Shift+N</kbd><kbd data-os="mac">⇧⌘N</kbd></td></tr>
+<tr><td>{{cmd-connections|plain}}</td><td><kbd data-os="linux windows">Ctrl+K</kbd><kbd data-os="mac">⌘K</kbd></td></tr>
+<tr><td>{{cmd-go-up}}</td><td><kbd data-os="linux windows">Alt+↑</kbd><kbd data-os="mac">⌥↑</kbd></td></tr>
+<tr><td>{{cmd-quick-view}}</td><td><kbd>Space</kbd></td></tr>
+<tr data-os="mac"><td>{{cmd-delete}}</td><td><kbd>⌘⌫</kbd></td></tr>
+<tr><td>{{cmd-quit}}</td><td><kbd data-os="linux windows">Ctrl+Q</kbd><kbd data-os="mac">⌘Q</kbd></td></tr>
+</tbody>
+</table>
+<p>要设置<strong>自己的快捷键</strong>，请在列表中找到命令，点击<b>{{change}}</b>，然后按下新的按键。它们会替换该命令原有的所有快捷键。如果这些按键原本属于另一条命令，程序会告诉您是哪条命令失去了它们。<b>{{reset}}</b>会恢复原来的快捷键。这些更改立即生效。</p>
+<div data-os="mac">
+<p>在 Mac 上，其他系统使用 Ctrl 的快捷键改用 <kbd>⌘</kbd>；可以用<b>{{strict-ctrl}}</b>改变这一点。{{mac-function-keys}}</p>
+</div>
+
+<h3 id="settings-operations">{{page-operations}}</h3>
+<ul>
+<li><b>{{editor|plain}}</b>和<b>{{terminal-program|plain}}</b>：填写命令，可以带参数。含有空格的路径要加引号。<span data-os="linux">对于在终端中运行的编辑器，例如 <code>vim</code> 或 <code>nano</code>，程序会为其打开终端。</span></li>
+<li><b>{{on-conflict|plain}}</b>和<b>{{verify-copy}}</b>决定复制对话框中的默认选择。</li>
+<li><b>{{confirm-delete}}</b>：删除之前先询问。</li>
+<li><b>{{advanced}}</b>：克隆、缓冲区大小和绕过系统缓存的复制。默认值已经很合适；只有在您会测量差别时才需要更改。</li>
+</ul>
+
+<h3 id="settings-history">{{page-history}}</h3>
+<p>启动时打开什么，以及记住多少内容：访问过的目录和输入框以前的值。设为 0 则不记录任何内容，<b>{{clear-history}}</b>会清除到目前为止的所有记录。</p>
+
+<h3 id="settings-connections">{{page-connections}}</h3>
+<p>何时锁定连接，等待服务器多少秒，以及连接中断后重试多少次。</p>
+
+<h3 id="where">所有内容保存在哪里</h3>
+<p data-os="linux">在目录 <code>~/.config/ultimatecommander</code> 中；如果您设置了 <code>$XDG_CONFIG_HOME</code>，则在它下面。</p>
+<p data-os="windows">在目录 <code>%APPDATA%\miho\ultimatecommander\config</code> 中。把它粘贴到文件资源管理器的地址栏即可打开。</p>
+<p data-os="mac">在目录 <code>~/Library/Application Support/win.miho.ultimatecommander</code> 中。</p>
+<table>
+<thead><tr><th>文件</th><th>内容</th></tr></thead>
+<tbody>
+<tr><td><code>config.toml</code></td><td>设置、快捷键、常用目录；这是文本文件，程序关闭时可以编辑</td></tr>
+<tr><td><code>state.toml</code></td><td>打开的标签页、历史记录、窗口大小</td></tr>
+<tr><td><code>connections.ucvault</code></td><td>连接，已加密</td></tr>
+<tr><td><code>certificates</code></td><td>您接受过的服务器证书</td></tr>
+<tr><td><code>search-presets.toml</code>, <code>rename-presets.toml</code></td><td>保存的搜索和重命名方案</td></tr>
+<tr><td><code>rename-history.json</code></td><td>撤销上一次重命名所需的信息</td></tr>
+</tbody>
+</table>
+<p>要迁移到另一台电脑，或者进行备份，请复制整个目录。如果设置了变量 <code>UC_CONFIG_DIR</code>，程序会使用其中指定的目录；这样也可以把它放在 U 盘上。</p>
+</section>
+
+<section id="shortcuts">
+<h2>所有快捷键</h2>
+<p>显示短横线的命令没有快捷键；您可以<a href="#settings-control">为它们设置</a>。通过<b>{{menu-help}} › {{cmd-help}}</b>可以打开同样的列表，它始终是最新的，并带有搜索框。</p>
+
+<h3 id="keys-panels">在面板中</h3>
+<table class="keys">
+<thead><tr><th>命令</th><th>快捷键</th></tr></thead>
+<tbody>
+<tr><td>{{cmd-switch-panel}}</td><td>{{key:switch-panel}}</td></tr>
+<tr><td>{{cmd-open}}</td><td>{{key:open}}</td></tr>
+<tr><td>{{cmd-go-up}}</td><td>{{key:go-up}}</td></tr>
+<tr><td>{{cmd-go-root}}</td><td>{{key:go-root}}</td></tr>
+<tr><td>{{cmd-open-in-left}}</td><td>{{key:open-in-left}}</td></tr>
+<tr><td>{{cmd-open-in-right}}</td><td>{{key:open-in-right}}</td></tr>
+<tr><td>{{cmd-volumes-left}}</td><td>{{key:volumes-left}}</td></tr>
+<tr><td>{{cmd-volumes-right}}</td><td>{{key:volumes-right}}</td></tr>
+<tr><td>{{cmd-toggle-select}}</td><td>{{key:toggle-select}}</td></tr>
+<tr><td>{{cmd-toggle-select-size}}</td><td>{{key:toggle-select-size}}</td></tr>
+<tr><td>{{cmd-select-up}}</td><td>{{key:select-up}}</td></tr>
+<tr><td>{{cmd-select-down}}</td><td>{{key:select-down}}</td></tr>
+<tr><td>{{cmd-next-tab}}</td><td>{{key:next-tab}}</td></tr>
+<tr><td>{{cmd-prev-tab}}</td><td>{{key:prev-tab}}</td></tr>
+<tr><td>{{cmd-command-line}}</td><td>{{key:command-line}}</td></tr>
+<tr><td>{{cmd-insert-name}}</td><td>{{key:insert-name}}</td></tr>
+<tr><td>{{cmd-insert-path}}</td><td>{{key:insert-path}}</td></tr>
+<tr><td>{{cmd-main-menu}}</td><td>{{key:main-menu}}</td></tr>
+</tbody>
+</table>
+
+<h3 id="keys-files">{{menu-files}}</h3>
+<table class="keys">
+<thead><tr><th>命令</th><th>快捷键</th></tr></thead>
+<tbody>
+<tr><td>{{cmd-view}}</td><td>{{key:view}}</td></tr>
+<tr><td>{{cmd-edit}}</td><td>{{key:edit}}</td></tr>
+<tr><td>{{cmd-copy}}</td><td>{{key:copy}}</td></tr>
+<tr><td>{{cmd-move}}</td><td>{{key:move}}</td></tr>
+<tr><td>{{cmd-rename-inline}}</td><td>{{key:rename-inline}}</td></tr>
+<tr><td>{{cmd-make-dir}}</td><td>{{key:make-dir}}</td></tr>
+<tr><td>{{cmd-delete}}</td><td>{{key:delete}}</td></tr>
+<tr><td>{{cmd-delete-permanent}}</td><td>{{key:delete-permanent}}</td></tr>
+<tr data-os="linux mac"><td>{{cmd-permissions|plain}}</td><td>{{key:properties}}</td></tr>
+<tr data-os="windows"><td>{{cmd-attributes|plain}}</td><td>{{key:permissions}}</td></tr>
+<tr data-os="windows"><td>{{cmd-properties|plain}}</td><td>{{key:properties}}</td></tr>
+<tr><td>{{cmd-multi-rename|plain}}</td><td>{{key:multi-rename}}</td></tr>
+<tr><td>{{cmd-compare-content|plain}}</td><td>{{key:compare-content}}</td></tr>
+<tr><td>{{cmd-pack|plain}}</td><td>{{key:pack}}</td></tr>
+<tr><td>{{cmd-unpack|plain}}</td><td>{{key:unpack}}</td></tr>
+<tr><td>{{cmd-test-archive}}</td><td>{{key:test-archive}}</td></tr>
+<tr><td>{{cmd-split-file|plain}}</td><td>{{key:split-file}}</td></tr>
+<tr><td>{{cmd-combine-files|plain}}</td><td>{{key:combine-files}}</td></tr>
+<tr><td>{{cmd-checksum|plain}}</td><td>{{key:checksum}}</td></tr>
+<tr><td>{{cmd-verify-checksum}}</td><td>{{key:verify-checksum}}</td></tr>
+<tr><td>{{cmd-occupied-space|plain}}</td><td>{{key:occupied-space}}</td></tr>
+<tr><td>{{cmd-quit}}</td><td>{{key:quit}}</td></tr>
+</tbody>
+</table>
+
+<h3 id="keys-mark">{{menu-mark}}</h3>
+<table class="keys">
+<thead><tr><th>命令</th><th>快捷键</th></tr></thead>
+<tbody>
+<tr><td>{{cmd-select-mask|plain}}</td><td>{{key:select-mask}}</td></tr>
+<tr><td>{{cmd-unselect-mask|plain}}</td><td>{{key:unselect-mask}}</td></tr>
+<tr><td>{{cmd-select-all}}</td><td>{{key:select-all}}</td></tr>
+<tr><td>{{cmd-unselect-all}}</td><td>{{key:unselect-all}}</td></tr>
+<tr><td>{{cmd-invert-selection}}</td><td>{{key:invert-selection}}</td></tr>
+<tr><td>{{cmd-select-same-ext}}</td><td>{{key:select-same-ext}}</td></tr>
+<tr><td>{{cmd-save-selection}}</td><td>{{key:save-selection}}</td></tr>
+<tr><td>{{cmd-restore-selection}}</td><td>{{key:restore-selection}}</td></tr>
+<tr><td>{{cmd-compare-dirs}}</td><td>{{key:compare-dirs}}</td></tr>
+<tr><td>{{cmd-copy-names}}</td><td>{{key:copy-names}}</td></tr>
+<tr><td>{{cmd-copy-paths}}</td><td>{{key:copy-paths}}</td></tr>
+</tbody>
+</table>
+
+<h3 id="keys-commands">{{menu-commands}}</h3>
+<table class="keys">
+<thead><tr><th>命令</th><th>快捷键</th></tr></thead>
+<tbody>
+<tr><td>{{cmd-search|plain}}</td><td>{{key:search}}</td></tr>
+<tr><td>{{cmd-sync-dirs|plain}}</td><td>{{key:sync-dirs}}</td></tr>
+<tr><td>{{cmd-dir-sizes}}</td><td>{{key:dir-sizes}}</td></tr>
+<tr><td>{{cmd-transfers}}</td><td>{{key:transfers}}</td></tr>
+<tr><td>{{cmd-terminal}}</td><td>{{key:terminal}}</td></tr>
+<tr><td>{{cmd-dir-tree|plain}}</td><td>{{key:dir-tree}}</td></tr>
+<tr><td>{{cmd-hotlist}}</td><td>{{key:hotlist}}</td></tr>
+<tr><td>{{cmd-dir-history}}</td><td>{{key:dir-history}}</td></tr>
+<tr><td>{{cmd-history-back}}</td><td>{{key:history-back}}</td></tr>
+<tr><td>{{cmd-history-forward}}</td><td>{{key:history-forward}}</td></tr>
+<tr><td>{{cmd-edit-path}}</td><td>{{key:edit-path}}</td></tr>
+<tr><td>{{cmd-swap-panels}}</td><td>{{key:swap-panels}}</td></tr>
+<tr><td>{{cmd-same-path}}</td><td>{{key:same-path}}</td></tr>
+</tbody>
+</table>
+
+<h3 id="keys-net">{{menu-net}}</h3>
+<table class="keys">
+<thead><tr><th>命令</th><th>快捷键</th></tr></thead>
+<tbody>
+<tr><td>{{cmd-connections|plain}}</td><td>{{key:connections}}</td></tr>
+<tr><td>{{cmd-disconnect}}</td><td>{{key:disconnect}}</td></tr>
+<tr data-os="windows"><td>{{cmd-map-drive|plain}}</td><td>{{key:map-drive}}</td></tr>
+<tr><td>{{cmd-import|plain}}</td><td>{{key:import}}</td></tr>
+</tbody>
+</table>
+
+<h3 id="keys-show">{{menu-show}}</h3>
+<table class="keys">
+<thead><tr><th>命令</th><th>快捷键</th></tr></thead>
+<tbody>
+<tr><td>{{cmd-view-brief}}</td><td>{{key:view-brief}}</td></tr>
+<tr><td>{{cmd-view-full}}</td><td>{{key:view-full}}</td></tr>
+<tr><td>{{cmd-quick-view}}</td><td>{{key:quick-view}}</td></tr>
+<tr><td>{{cmd-branch-view}}</td><td>{{key:branch-view}}</td></tr>
+<tr><td>{{cmd-toggle-hidden}}</td><td>{{key:toggle-hidden}}</td></tr>
+<tr><td>{{cmd-only-marked}}</td><td>{{key:only-marked}}</td></tr>
+<tr><td>{{cmd-quick-filter}}</td><td>{{key:quick-filter}}</td></tr>
+<tr><td>{{cmd-sort-name}}</td><td>{{key:sort-name}}</td></tr>
+<tr><td>{{cmd-sort-ext}}</td><td>{{key:sort-ext}}</td></tr>
+<tr><td>{{cmd-sort-date}}</td><td>{{key:sort-date}}</td></tr>
+<tr><td>{{cmd-sort-size}}</td><td>{{key:sort-size}}</td></tr>
+<tr><td>{{cmd-sort-none}}</td><td>{{key:sort-none}}</td></tr>
+<tr><td>{{cmd-sort-reverse}}</td><td>{{key:sort-reverse}}</td></tr>
+<tr><td>{{cmd-new-tab}}</td><td>{{key:new-tab}}</td></tr>
+<tr><td>{{cmd-close-tab}}</td><td>{{key:close-tab}}</td></tr>
+<tr><td>{{cmd-refresh}}</td><td>{{key:refresh}}</td></tr>
+</tbody>
+</table>
+
+<h3 id="keys-other">{{menu-options}}, {{menu-help}}</h3>
+<table class="keys">
+<thead><tr><th>命令</th><th>快捷键</th></tr></thead>
+<tbody>
+<tr><td>{{cmd-settings|plain}}</td><td>{{key:settings}}</td></tr>
+<tr><td>{{cmd-toggle-theme}}</td><td>{{key:toggle-theme}}</td></tr>
+<tr><td>{{cmd-manual}}</td><td>{{key:manual}}</td></tr>
+<tr><td>{{cmd-help}}</td><td>{{key:help}}</td></tr>
+<tr><td>{{cmd-about}}</td><td>{{key:about}}</td></tr>
+</tbody>
+</table>
+</section>
+
+<section id="from-tc">
+<h2>从 Total Commander 转来</h2>
+<p>两个面板、功能键、通配符、批量重命名的占位符，以及标记文件的方式，都和您熟悉的一样。您的服务器和常用目录可以<a href="#import">导入</a>。不同之处如下：</p>
+<ul>
+<li><strong>插件</strong>无法使用。不过，人们安装插件所要的许多功能已经内置：SFTP、WebDAV、S3、7z 和校验和。</li>
+<li><strong>没有可编辑的按钮栏</strong>，也没有用户菜单和自定义列。</li>
+<li><strong>没有缩略图视图</strong>；查看图像请使用 {{key:quick-view}}。</li>
+<li>只能修改 ZIP 压缩包。对于其他格式，请先解压，再重新压缩。</li>
+<li>{{key:edit-path}} 用来编辑路径。要查看文件占用多少空间，请使用<b>{{cmd-occupied-space|plain}}</b>，或在目录上按 {{key:toggle-select-size}}。</li>
+<li>命令行不显示输出；{{key:terminal}} 打开终端。</li>
+<li>S3、WebDAV 和其他所有服务器都在同一个列表中：{{key:connections}}。</li>
+<li>设置保存在单独的文件中。只有在您导入时才会读取 <code>wincmd.ini</code>，并且绝不会修改它。</li>
+</ul>
+</section>
+
+<section id="trouble">
+<h2>遇到问题时</h2>
+
+<h3 id="q-keys">快捷键没有反应，或执行了别的操作</h3>
+<p>往往是桌面环境或其他程序先截获了它。请为该命令设置<a href="#settings-control">另一个快捷键</a>。<span data-os="linux">在许多桌面环境中，{{key:volumes-left}} 和 {{key:volumes-right}} 会打开菜单或运行程序的对话框；可以在桌面环境的设置中关闭。</span><span data-os="mac">F1 到 F12 键用来调节亮度和声音，除非同时按住 Fn。{{mac-function-keys}}</span></p>
+
+<h3 id="q-hidden">列表中缺少某个文件</h3>
+<p>请检查是否正在使用筛选（<kbd>Esc</kbd> 可取消）、是否打开了<b>{{cmd-only-marked}}</b>，以及该文件是否可能是隐藏文件（{{key:toggle-hidden}}）。</p>
+
+<h3 id="q-denied">“{{error-permission}}”</h3>
+<p data-os="linux">该文件属于他人，通常是系统。您可以在<a href="#attributes">权限</a>窗口中以管理员身份更改。无法用管理员权限复制和删除；请使用终端。</p>
+<p data-os="mac">该文件属于他人，或者该目录受 macOS 保护。要访问“文稿”、“下载”和其他磁盘，请在“系统设置”›“隐私与安全性”中允许访问。</p>
+<p data-os="windows">该文件属于他人或系统，或者正被其他程序打开；如果是后者，消息中通常会指出程序的名称。请在<a href="#attributes">{{cmd-attributes|plain}}</a>中查看权限。</p>
+
+<h3 id="q-login">无法登录服务器</h3>
+<ul>
+<li>请检查协议和端口。SFTP 与 FTPS 不是一回事。</li>
+<li>“{{error-login}}”消息中还会列出服务器接受的登录方式。如果只有 <code>publickey</code>，那么仅有密码是不够的，您还需要密钥。</li>
+<li>如果完全没有响应，可能是服务器名称写错了，或者被防火墙阻挡。</li>
+<li>使用 WebDAV 时，通常是缺少服务器上的路径。</li>
+</ul>
+
+<h3 id="q-slow">复制很慢</h3>
+<p>总大小相同时，许多小文件比一个大文件更费时间；复制到服务器时，先压缩往往会快一些。请检查是否打开了<b>{{verify-copy}}</b>、是否有多项操作在使用同一个磁盘，以及是否设置了<b>{{speed-limit}}</b>。</p>
+
+<h3 id="q-master">忘记了主密码</h3>
+<p>没有主密码就无法打开保存的连接。请关闭程序，并重命名<a href="#where">设置目录</a>中的 <code>connections.ucvault</code> 文件；下次就可以重新开始。如果您在其他程序中还有这些连接，可以再次导入。</p>
+
+<h3 id="q-config">无法读取设置</h3>
+<p><code>config.toml</code> 中有错误，很可能是手动编辑造成的。程序会以默认值启动，在您保存设置之前不会改动该文件；即使保存，也会留下名为 <code>config.toml.broken</code> 的副本。消息会指出错误的位置。</p>
+
+<h3 id="q-unfinished">有些文件的名称类似 .uc-part-…</h3>
+<p>它们是未完成的副本，在连接中断后保留下来，以便继续传输。如果您不想继续，请删除它们。</p>
+</section>
+
+<p class="end">Ultimate Commander {{version}}</p>

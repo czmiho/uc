@@ -1,0 +1,17 @@
+[package]
+name = "uc-i18n"
+description = "Translations (Fluent)"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+fluent-bundle = "0.16"
+unic-langid = "0.9"
+sys-locale = "0.3"
+parking_lot.workspace = true

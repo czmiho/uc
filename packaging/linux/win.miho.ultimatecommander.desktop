@@ -1,0 +1,13 @@
+[Desktop Entry]
+Type=Application
+Name=Ultimate Commander
+GenericName=File Manager
+GenericName[cs]=Správce souborů
+Comment=Dual-pane file manager
+Comment[cs]=Správce souborů se dvěma panely
+Exec=uc %F
+Icon=win.miho.ultimatecommander
+Terminal=false
+Categories=System;FileTools;FileManager;
+MimeType=inode/directory;
+StartupWMClass=win.miho.ultimatecommander

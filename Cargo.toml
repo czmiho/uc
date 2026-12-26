@@ -1,0 +1,75 @@
+[workspace]
+resolver = "3"
+members = ["crates/*"]
+# Everything except the GUI builds and tests headless.
+default-members = ["crates/*"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.101"
+license = "GPL-2.0-or-later"
+publish = false
+
+[workspace.dependencies]
+uc-core = { path = "crates/uc-core" }
+uc-io = { path = "crates/uc-io" }
+uc-ops = { path = "crates/uc-ops" }
+uc-search = { path = "crates/uc-search" }
+uc-mrt = { path = "crates/uc-mrt" }
+uc-net = { path = "crates/uc-net" }
+uc-vault = { path = "crates/uc-vault" }
+uc-import = { path = "crates/uc-import" }
+uc-archive = { path = "crates/uc-archive" }
+uc-i18n = { path = "crates/uc-i18n" }
+uc-manual = { path = "crates/uc-manual" }
+uc-ui = { path = "crates/uc-ui" }
+
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+toml = "0.9"
+regex = "1"
+memchr = "2"
+blake3 = "1"
+parking_lot = "0.12"
+encoding_rs = "0.8"
+unicode-normalization = "0.1"
+jiff = "1.1"
+directories = "6"
+tempfile = "3"
+proptest = "1"
+zeroize = { version = "1", features = ["derive", "serde"] }
+
+[workspace.lints.rust]
+unused_must_use = "deny"
+
+[workspace.lints.clippy]
+all = { level = "warn", priority = -1 }
+dbg_macro = "warn"
+todo = "warn"
+single_range_in_vec_init = "allow"
+too_many_arguments = "allow"
+type_complexity = "allow"
+
+[profile.dev]
+debug = "line-tables-only"
+
+[profile.dev.package."*"]
+opt-level = 2
+
+# Decoders are generic code compiled as part of this crate.
+[profile.dev.package.uc-archive]
+opt-level = 2
+
+[profile.release]
+lto = "thin"
+codegen-units = 4
+strip = "symbols"
+
+# For packages: a fifth smaller and as fast, but it takes minutes to build.
+# Optimizing for size would save another quarter; sorting gets slower by a fifth.
+# Not `panic = "abort"`: a broken archive must not take the program with it.
+[profile.dist]
+inherits = "release"
+lto = "fat"
+codegen-units = 1
