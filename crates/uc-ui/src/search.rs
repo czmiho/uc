@@ -22,6 +22,11 @@ pub struct Session {
     query: Query,
     vfs: VfsRef,
     origin: VfsPath,
+    /// Where the question was asked, so that asking again means the same.
+    cwd: VfsPath,
+    marked: Vec<VfsPath>,
+    only_marked: bool,
+    among: Option<Vec<Hit>>,
     hits: Arc<Mutex<Vec<Hit>>>,
     stats: Arc<SearchStats>,
     job: Arc<Job>,
@@ -122,9 +127,12 @@ pub fn open(app: Entity<Commander>, session: Option<Session>, cx: &mut App) {
     });
 }
 
-fn date_text(t: Option<i64>) -> String {
+/// Counterpart of `parse_date`, which adds the seconds that are not shown.
+fn date_text(t: Option<i64>, end: bool) -> String {
+    let whole = t.is_some_and(|t| t.rem_euclid(60) == if end { 59 } else { 0 });
+    let format = if whole { "%Y-%m-%d %H:%M" } else { "%Y-%m-%d %H:%M:%S" };
     let t = t.and_then(|t| jiff::Timestamp::from_second(t).ok()?.try_into().ok());
-    t.map_or(String::new(), |t| uc_core::format::local_time(t, "%Y-%m-%d %H:%M"))
+    t.map_or(String::new(), |t| uc_core::format::local_time(t, format))
 }
 
 /// Sign, value and unit of the size filter.
@@ -159,7 +167,11 @@ impl SearchView {
                 .collect();
             (a.place(a.active), marked, a.dir.join("search-presets.toml"))
         };
-        let (vfs, cwd) = session.as_ref().map_or(place, |s| (s.vfs.clone(), s.origin.clone()));
+        let before = session.as_ref();
+        let (vfs, cwd) = before.map_or(place, |s| (s.vfs.clone(), s.cwd.clone()));
+        let marked = before.map_or(marked, |s| s.marked.clone());
+        let only_marked = before.is_some_and(|s| s.only_marked);
+        let among = before.and_then(|s| s.among.clone());
         let mut subs = vec![cx.observe(&app, |this: &mut Self, _, cx| this.poll(cx))];
         let mut input = |cx: &mut Context<Self>| {
             let i = cx.new(|cx| InputState::new(window, cx));
@@ -203,8 +215,8 @@ impl SearchView {
             with_size: false,
             size_sign: 1,
             size_unit: 1,
-            among: None,
-            only_marked: false,
+            among,
+            only_marked,
             presets,
             stored,
             session,
@@ -258,8 +270,8 @@ impl SearchView {
         set(&self.name, q.name.clone(), window, cx);
         set(&self.roots, roots, window, cx);
         set(&self.text, self.t.pattern.clone(), window, cx);
-        set(&self.from, date_text(from), window, cx);
-        set(&self.to, date_text(to), window, cx);
+        set(&self.from, date_text(from, false), window, cx);
+        set(&self.to, date_text(to, true), window, cx);
         set(&self.age, age, window, cx);
         set(&self.older, older, window, cx);
         set(&self.size, size, window, cx);
@@ -319,6 +331,10 @@ impl SearchView {
         };
         let roots: Vec<_> = if self.only_marked {
             self.marked.clone()
+        } else if query.roots == self.cwd.to_string().trim() {
+            // Exactly, although its name may have a semicolon, or something
+            // that text cannot express.
+            vec![self.cwd.clone()]
         } else {
             let list = query.roots.split(';').map(str::trim).filter(|s| !s.is_empty());
             list.map(|s| parse_path(s, &*self.vfs, &self.cwd)).collect()
@@ -359,8 +375,10 @@ impl SearchView {
             let open = |v: &VfsRef,
                         e: &FileEntry,
                         check: &(dyn Fn() -> uc_core::VfsResult<()> + Sync)|
-             -> Option<VfsRef> {
-                Some(Arc::new(ArchiveVfs::open(v, &e.path, options.clone(), &|| check()).ok()?))
+             -> Option<(VfsRef, bool)> {
+                let a = ArchiveVfs::open(v, &e.path, options.clone(), &|| check()).ok()?;
+                let whole = a.damage().is_empty();
+                Some((Arc::new(a), whole))
             };
             let archives =
                 Archives { is_archive: |n| ArchiveKind::from_name(n).is_some(), open: &open };
@@ -388,7 +406,7 @@ impl SearchView {
             let r = found.and_then(|()| {
                 let Some(d) = q.duplicates else { return Ok(()) };
                 let found = std::mem::take(&mut *out.lock());
-                let twins = find_duplicates(found, d, &|| ctx.check())?;
+                let twins = find_duplicates(found, d, &st, &|| ctx.check())?;
                 *out.lock() = twins;
                 Ok(())
             });
@@ -398,48 +416,49 @@ impl SearchView {
             r
         };
         let app = self.app.clone();
-        let (vfs, bg, h, o, s2, q2) = (
-            self.vfs.clone(),
-            background.clone(),
-            hits.clone(),
-            origin.clone(),
-            stats.clone(),
-            query.clone(),
-        );
+        let (vfs, cwd, marked) = (self.vfs.clone(), self.cwd.clone(), self.marked.clone());
+        let (among, only_marked) = (self.among.clone(), self.only_marked);
         // The job must exist before this window can watch it, so it is started
         // from the main window right away.
-        let job = app.update(cx, |a, cx| {
+        let session = app.update(cx, |a, cx| {
             let job = a.jobs.submit(title, "search", Start::Now, work);
-            let own = job.clone();
-            a.watch(job.clone(), Show::Nothing, cx, move |_, _, window, cx| {
-                if !bg.get() {
+            let session = Session {
+                query,
+                vfs,
+                origin,
+                cwd,
+                marked,
+                only_marked,
+                among,
+                hits,
+                stats,
+                job: job.clone(),
+                background,
+            };
+            let started = session.clone();
+            a.watch(job, Show::Nothing, cx, move |_, done, window, cx| {
+                if !session.background.get() {
                     return;
                 }
-                let n = h.lock().len() as i64;
-                let session = Session {
-                    query: q2,
-                    vfs,
-                    origin: o,
-                    hits: h,
-                    stats: s2,
-                    job: own,
-                    background: bg,
-                };
+                let n = session.hits.lock().len() as i64;
                 let app = cx.entity();
-                window.push_notification(
+                let note = if done {
                     Notification::success(t!("search-finished", count = n))
-                        .autohide(false)
+                } else {
+                    Notification::warning(t!("search-stopped", count = n))
+                };
+                window.push_notification(
+                    note.autohide(false)
                         .on_click(move |_, _, cx| open(app.clone(), Some(session.clone()), cx)),
                     cx,
                 );
             });
-            job
+            started
         });
         self.shown.clear();
         self.complete = false;
         self.cursor = 0;
-        self.session =
-            Some(Session { query, vfs: self.vfs.clone(), origin, hits, stats, job, background });
+        self.session = Some(session);
     }
 
     fn stop(&mut self) {
@@ -552,7 +571,11 @@ impl SearchView {
         cx.spawn_in(window, async move |this, cx| {
             let r = work.await;
             let _ = this.update_here(cx, |this, window, cx| match r {
-                Ok(v) => f(this, v, e, window, cx),
+                Ok(v) => {
+                    // What is changed there goes back to the server.
+                    this.app.update(cx, |a, _| a.net.is_open_again(&v));
+                    f(this, v, e, window, cx)
+                }
                 Err(e) => notify_error(e, window, cx),
             });
         })
@@ -574,7 +597,12 @@ impl SearchView {
     fn copy_paths(&self, all: bool, cx: &mut Context<Self>) {
         let one = |i: usize| all || i == self.cursor;
         let list = self.shown.iter().enumerate().filter(|(i, _)| one(*i));
-        let text: Vec<_> = list.map(|(_, h)| h.entry.path.to_string()).collect();
+        let text = |h: &Hit| match &h.archive {
+            // As a panel inside of the archive shows it.
+            Some(a) => format!("{}{}{}", self.vfs.label(), a.path, h.entry.path),
+            None => format!("{}{}", self.vfs.label(), h.entry.path),
+        };
+        let text: Vec<_> = list.map(|(_, h)| text(h)).collect();
         cx.write_to_clipboard(ClipboardItem::new_string(text.join("\n")));
     }
 
@@ -1099,7 +1127,11 @@ impl Render for SearchView {
                 dirs = n(&s.stats.dirs),
                 errors = n(&s.stats.errors)
             );
-            if running { format!("{text} …") } else { text }
+            match s.job.state() {
+                _ if running => format!("{text} …"),
+                JobState::Cancelled => format!("{text} – {}", t!("state-cancelled")),
+                _ => text,
+            }
         });
         let some = !self.shown.is_empty();
         let side = |id: &'static str, label: String| Button::new(id).small().w_full().label(label);
@@ -1250,7 +1282,13 @@ mod tests {
     #[test]
     fn dates_and_sizes_survive_presets() {
         let t = parse_date("2026-12-24 18:30", false).unwrap();
-        assert_eq!(date_text(t), "2026-12-24 18:30");
+        assert_eq!(date_text(t, false), "2026-12-24 18:30");
+        for s in ["2026-12-24 18:30", "2026-12-24 18:30:00", "2026-12-24 18:30:59"] {
+            for end in [false, true] {
+                let t = parse_date(s, end).unwrap();
+                assert_eq!(parse_date(&date_text(t, end), end), Ok(t), "{s} {end}");
+            }
+        }
         let (a, b) =
             (parse_date("2026-12-24", false).unwrap(), parse_date("2026-12-24", true).unwrap());
         assert_eq!(b.unwrap() - a.unwrap(), 86399);

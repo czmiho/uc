@@ -59,6 +59,10 @@ impl Commander {
         cx.spawn(async move |this, cx| {
             let Ok(icons) = work.await else { return };
             let _ = this.update(cx, |a, cx| {
+                // The look may have changed meanwhile, also there and back.
+                if cx.theme().is_dark() != dark || a.config.icons != IconChoice::System {
+                    return;
+                }
                 a.icons = FileIcons { system: Some((Arc::new(icons), dark)), ..Default::default() };
                 cx.notify();
             });

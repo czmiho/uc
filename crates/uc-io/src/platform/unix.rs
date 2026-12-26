@@ -46,6 +46,7 @@ pub fn convert(m: &Metadata, path: &Path) -> FileMetadata {
         hidden: name_hides || super::is_hidden(m),
         id: Some(FileId { dev: m.dev(), ino: m.ino(), born }),
         nlink: m.nlink(),
+        unknown: false,
     }
 }
 

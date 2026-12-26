@@ -116,8 +116,16 @@ fn pack_dir(root: &Path, archive: &Path, password: Option<&str>) {
     pack(&ctx(), &v, entries(root), &v, &VfsPath::local(archive), kind, &o).unwrap();
 }
 
+/// Output of another program, `None` when it is not installed.
 fn tool(name: &str, args: &[&str], dir: &Path) -> Option<String> {
-    let o = Command::new(name).args(args).current_dir(dir).output().ok()?;
+    let o = match Command::new(name).args(args).current_dir(dir).output() {
+        Ok(o) => o,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            eprintln!("{name} is not installed, not tested with it");
+            return None;
+        }
+        Err(e) => panic!("{name}: {e}"),
+    };
     let t = String::from_utf8_lossy(&o.stdout).into_owned();
     assert!(o.status.success(), "{name} {args:?}: {t} {}", String::from_utf8_lossy(&o.stderr));
     Some(t)
@@ -135,7 +143,7 @@ fn round_trip(ext: &str, password: Option<&str>) {
 
     let a = open(&arc, password).unwrap();
     assert_eq!(a.is_encrypted(), password.is_some());
-    a.check_password().unwrap();
+    a.check_password(&|| Ok(())).unwrap();
     assert!(test(&ctx(), &a).unwrap().is_empty());
     let m = a.symlink_metadata(&VfsPath::posix("/a.txt")).unwrap();
     assert_eq!(m.size, 5);
@@ -164,8 +172,8 @@ fn round_trip(ext: &str, password: Option<&str>) {
         // On Windows 7-Zip takes passwords of ZIP in the old code page, which
         // may not have the letter. The old p7zip for macOS changes it as well.
     } else {
-        let t = tool("7z", &["t", &arg, arc.to_str().unwrap()], d.path());
-        assert!(t.is_none_or(|t| t.contains("Everything is Ok")));
+        // It fails when something is wrong.
+        tool("7z", &["t", &arg, arc.to_str().unwrap()], d.path());
     }
 }
 
@@ -210,7 +218,7 @@ fn wrong_password() {
         let arc = d.path().join(format!("x.{ext}"));
         pack_dir(&src, &arc, Some("right"));
         for p in [None, Some("wrong")] {
-            let e = open(&arc, p).and_then(|a| a.check_password()).unwrap_err();
+            let e = open(&arc, p).and_then(|a| a.check_password(&|| Ok(()))).unwrap_err();
             assert_eq!(e.kind, VfsErrorKind::Auth, "{ext} {p:?}: {e}");
         }
     }
@@ -238,7 +246,6 @@ fn foreign_archives() {
             continue;
         }
         if tool(t, args, &src).is_none() {
-            eprintln!("{t} is not installed, {file} not tested");
             continue;
         }
         let out = d.path().join(format!("out-{file}"));
@@ -288,6 +295,8 @@ fn sparse_tar() {
     }
     let a = open(&d.path().join("s.tar"), None).unwrap();
     assert!(read(&a, "/s").unwrap() == fs::read(src.join("s")).unwrap());
+    // It cannot be read from any place, as the holes are not in there.
+    assert!(!a.capabilities().random_access);
 }
 
 #[test]
@@ -388,7 +397,7 @@ fn rar() {
         fs::write(&p, build(solid, Some("pw")).to_bytes().unwrap()).unwrap();
         check(open(&p, Some("pw")).unwrap());
         for w in [None, Some("no")] {
-            let e = open(&p, w).and_then(|a| a.check_password()).unwrap_err();
+            let e = open(&p, w).and_then(|a| a.check_password(&|| Ok(()))).unwrap_err();
             assert_eq!(e.kind, VfsErrorKind::Auth, "{e}");
         }
     }
@@ -412,6 +421,8 @@ fn change_a_zip() {
     let p = VfsPath::local(&arc);
     let o = PackOptions::default();
     let update = |c: &JobCtx, remove: &[VfsPath], add| {
+        let seen = open(&arc, None).unwrap();
+        let remove = (!remove.is_empty()).then_some((&seen, remove));
         update_zip(c, &v, &p, remove, add, OemCodepage::default(), &o)
     };
     // Delete a directory.
@@ -479,10 +490,13 @@ fn originals_changed_while_packing_are_kept() {
         let arc = VfsPath::local(d.path().join("x.zip"));
         let o = PackOptions { move_files: true, ..Default::default() };
         let c = ctx();
-        c.job.set_speed_limit(8 << 20);
         std::thread::scope(|s| {
-            s.spawn(|| pack(&c, &v, entries(&src), &v, &arc, ArchiveKind::Zip, &o).unwrap());
-            while c.job.progress().bytes_done < 1 << 20 {
+            // It stands after the first block until the limit is lifted.
+            c.job.set_speed_limit(1);
+            let work =
+                s.spawn(|| pack(&c, &v, entries(&src), &v, &arc, ArchiveKind::Zip, &o).unwrap());
+            while c.job.progress().bytes_done == 0 {
+                assert!(!work.is_finished());
                 std::thread::sleep(Duration::from_millis(1));
             }
             let f = src.join(if added { "dir/new" } else { "a.txt" });
@@ -510,7 +524,7 @@ fn files_and_directories_in_a_zip_do_not_replace_each_other() {
     let (p, root) = (VfsPath::local(&arc), VfsPath::posix("/"));
     let c = JobCtx::detached(|_| Answer::SkipAll);
     let o = PackOptions { move_files: true, ..Default::default() };
-    update_zip(&c, &v, &p, &[], Some((&v, entries(&more), &root)), OemCodepage::default(), &o)
+    update_zip(&c, &v, &p, None, Some((&v, entries(&more), &root)), OemCodepage::default(), &o)
         .unwrap();
     let a = open(&arc, None).unwrap();
     for (n, want) in [("/dir/inside", b"1"), ("/file", b"2"), ("/other", b"5")] {
@@ -541,7 +555,7 @@ fn a_replacement_that_cannot_be_read_keeps_the_old_file() {
         _ => Answer::Skip,
     });
     let add = Some((&v, entries(&src), &root));
-    update_zip(&c, &v, &p, &[], add, OemCodepage::default(), &PackOptions::default()).unwrap();
+    update_zip(&c, &v, &p, None, add, OemCodepage::default(), &PackOptions::default()).unwrap();
     assert_eq!(read(&open(&arc, None).unwrap(), "/a").unwrap(), b"old");
 }
 
@@ -610,7 +624,8 @@ fn unicode_names_of_other_programs() {
     let at = VfsPath::posix(format!("/{real}"));
     assert!(open(&arc, None).unwrap().exists(&at).unwrap());
     let (v, p, o) = (local(), VfsPath::local(&arc), PackOptions::default());
-    update_zip(&ctx(), &v, &p, &[at], None, OemCodepage::default(), &o).unwrap();
+    let seen = open(&arc, None).unwrap();
+    update_zip(&ctx(), &v, &p, Some((&seen, &[at])), None, OemCodepage::default(), &o).unwrap();
     assert!(open(&arc, None).unwrap().read_dir(&VfsPath::posix("/")).unwrap().is_empty());
 }
 
@@ -662,7 +677,7 @@ fn changes_of_one_zip_wait_for_each_other() {
     let add = |c: &JobCtx, from: &Path| {
         let (v, p, root) = (local(), VfsPath::local(&arc), VfsPath::posix("/"));
         let o = PackOptions { move_files: true, ..Default::default() };
-        update_zip(c, &v, &p, &[], Some((&v, entries(from), &root)), OemCodepage::default(), &o)
+        update_zip(c, &v, &p, None, Some((&v, entries(from), &root)), OemCodepage::default(), &o)
     };
     std::thread::scope(|s| {
         let (ask, asked) = std::sync::mpsc::sync_channel(0);
@@ -677,9 +692,14 @@ fn changes_of_one_zip_wait_for_each_other() {
             add(&c, one)
         });
         asked.recv().unwrap();
-        let second = s.spawn(move || add(&ctx(), two));
-        std::thread::sleep(std::time::Duration::from_millis(200));
-        assert!(!second.is_finished());
+        let c = ctx();
+        let job = c.job.clone();
+        let second = s.spawn(move || add(&c, two));
+        let end = std::time::Instant::now() + Duration::from_secs(20);
+        while !job.progress().current.contains("x.zip") {
+            assert!(!second.is_finished() && std::time::Instant::now() < end, "does not wait");
+            std::thread::sleep(Duration::from_millis(5));
+        }
         reply.send(Answer::Overwrite).unwrap();
         first.join().unwrap().unwrap();
         second.join().unwrap().unwrap();
@@ -707,7 +727,7 @@ fn a_zip_changed_by_somebody_else_is_left_alone() {
     });
     let o = PackOptions { move_files: true, ..Default::default() };
     let add = Some((&v, entries(&more), &root));
-    assert!(update_zip(&c, &v, &p, &[], add, OemCodepage::default(), &o).is_err());
+    assert!(update_zip(&c, &v, &p, None, add, OemCodepage::default(), &o).is_err());
     assert_eq!(fs::read(&arc).unwrap(), b"somebody else's");
     assert!(more.join("a.txt").exists());
     // Nothing is read from the wrong places, and nothing is left behind.
@@ -740,13 +760,264 @@ fn a_changed_zip_keeps_its_permissions_and_links() {
     let (arc, link) = (dir.join("x.zip"), d.path().join("link.zip"));
     pack_dir(&src, &arc, None);
     symlink("real/x.zip", &link).unwrap();
-    for mode in [0o600, 0o640, 0o444] {
+    for (mode, gone) in [(0o600, "/a.txt"), (0o640, "/dir/inner"), (0o444, "/zero")] {
         fs::set_permissions(&arc, fs::Permissions::from_mode(mode)).unwrap();
-        let gone = [VfsPath::posix(if mode == 0o600 { "/a.txt" } else { "/dir/inner" })];
+        let gone = [VfsPath::posix(gone)];
         let (v, p, o) = (local(), VfsPath::local(&link), PackOptions::default());
-        update_zip(&ctx(), &v, &p, &gone, None, OemCodepage::default(), &o).unwrap();
+        let seen = open(&arc, None).unwrap();
+        let gone = Some((&seen, &gone[..]));
+        update_zip(&ctx(), &v, &p, gone, None, OemCodepage::default(), &o).unwrap();
         assert_eq!(fs::metadata(&arc).unwrap().permissions().mode() & 0o7777, mode);
         assert!(link.is_symlink());
     }
     assert!(!open(&arc, None).unwrap().exists(&VfsPath::posix("/a.txt")).unwrap());
+}
+
+/// Deleting what the panel shows must not delete what came there later.
+#[test]
+fn only_the_files_that_were_seen_are_deleted_from_a_zip() {
+    let d = tempfile::tempdir().unwrap();
+    let (src, arc) = (d.path().join("src"), d.path().join("x.zip"));
+    sample(&src);
+    pack_dir(&src, &arc, None);
+    let seen = open(&arc, None).unwrap();
+    fs::write(src.join("a.txt"), "something else").unwrap();
+    fs::write(src.join("dir/new"), "new").unwrap();
+    fs::remove_file(&arc).unwrap();
+    pack_dir(&src, &arc, None);
+    let before = fs::read(&arc).unwrap();
+    let delete = |names: &[&str]| {
+        let (v, p, o) = (local(), VfsPath::local(&arc), PackOptions::default());
+        let gone: Vec<_> = names.iter().map(|n| VfsPath::posix(*n)).collect();
+        update_zip(&ctx(), &v, &p, Some((&seen, &gone)), None, OemCodepage::default(), &o)
+    };
+    for names in [&["/a.txt"][..], &["/zero", "/dir"]] {
+        assert!(delete(names).is_err(), "{names:?}");
+        assert_eq!(fs::read(&arc).unwrap(), before);
+    }
+    delete(&["/zero", "/dir/inner"]).unwrap();
+    let now = open(&arc, None).unwrap();
+    let has = |n: &str| now.exists(&VfsPath::posix(n)).unwrap();
+    assert!(!has("/zero") && !has("/dir/inner/00.dat") && has("/dir/new") && has("/a.txt"));
+}
+
+#[test]
+fn an_archive_is_not_packed_into_itself() {
+    let d = tempfile::tempdir().unwrap();
+    let all = [
+        ("x.zip", ArchiveKind::Zip),
+        ("x.7z", ArchiveKind::SevenZ),
+        ("x.tar", ArchiveKind::Tar(None)),
+    ];
+    for (name, kind) in all {
+        let arc = d.path().join(name);
+        fs::write(&arc, "not to be lost").unwrap();
+        let c = JobCtx::detached(|_| Answer::Overwrite);
+        let to = VfsPath::local(&arc);
+        let one = entries(d.path()).into_iter().filter(|e| e.path == to).collect();
+        let o = PackOptions { overwrite: true, ..Default::default() };
+        let r = pack(&c, &local(), one, &local(), &to, kind, &o);
+        assert!(r.is_err(), "{name}");
+        assert_eq!(fs::read(&arc).unwrap(), b"not to be lost");
+    }
+}
+
+/// Files in one ZIP may have different passwords, or none.
+#[test]
+fn password_is_tried_on_an_encrypted_file() {
+    use std::io::Write;
+    let d = tempfile::tempdir().unwrap();
+    let arc = d.path().join("x.zip");
+    let mut z = zip::ZipWriter::new(fs::File::create(&arc).unwrap());
+    let o = zip::write::SimpleFileOptions::default();
+    z.start_file("open", o).unwrap();
+    z.write_all(b"1").unwrap();
+    z.start_file("locked", o.with_aes_encryption(zip::AesMode::Aes256, "right")).unwrap();
+    z.write_all(b"longer content").unwrap();
+    z.finish().unwrap();
+    let a = open(&arc, Some("wrong")).and_then(|a| a.check_password(&|| Ok(())));
+    assert_eq!(a.unwrap_err().kind, VfsErrorKind::Auth);
+    open(&arc, Some("right")).unwrap().check_password(&|| Ok(())).unwrap();
+}
+
+/// What is missing at the end of an archive is a damage, although all that is
+/// left of it can be read.
+#[test]
+fn a_tar_that_ends_too_early_is_damaged() {
+    let d = tempfile::tempdir().unwrap();
+    let (src, arc) = (d.path().join("src"), d.path().join("x.tar"));
+    fs::create_dir(&src).unwrap();
+    for n in ["a", "b"] {
+        fs::write(src.join(n), noise(5000, 1)).unwrap();
+    }
+    pack_dir(&src, &arc, None);
+    let whole = open(&arc, None).unwrap();
+    assert!(whole.damage().is_empty() && uc_archive::test(&ctx(), &whole).unwrap().is_empty());
+    let f = fs::File::options().write(true).open(&arc).unwrap();
+    // In the middle of the header of the second file.
+    f.set_len(512 + 5120 + 100).unwrap();
+    let a = open(&arc, None).unwrap();
+    assert_eq!(a.read_dir(&a.root()).unwrap().len(), 1);
+    assert!(!a.damage().is_empty());
+    assert!(!uc_archive::test(&ctx(), &a).unwrap().is_empty());
+}
+
+/// A ZIP with stored files of the same time. `d_one` becomes `d\\one`, which some
+/// programs write for `d/one`.
+fn zip_with(arc: &Path, files: &[(&str, &str)]) {
+    use std::io::Write;
+    let mut z = zip::ZipWriter::new(fs::File::create(arc).unwrap());
+    let o =
+        zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Stored);
+    for (n, text) in files {
+        z.start_file(*n, o).unwrap();
+        z.write_all(text.as_bytes()).unwrap();
+    }
+    z.finish().unwrap();
+    let mut data = fs::read(arc).unwrap();
+    while let Some(i) = data.windows(5).position(|w| w == b"d_one") {
+        data[i + 1] = b'\\';
+    }
+    fs::write(arc, &data).unwrap();
+}
+
+fn remove_from_zip(seen: &ArchiveVfs, arc: &Path, gone: &str) -> VfsResult<()> {
+    let (v, p, o) = (local(), VfsPath::local(arc), PackOptions::default());
+    let gone = [VfsPath::posix(gone)];
+    update_zip(&ctx(), &v, &p, Some((seen, &gone)), None, OemCodepage::default(), &o)
+}
+
+/// Two files for one place in a ZIP: the panel shows one of them only, so
+/// deleting it must not take the other one, unseen. Of files with exactly the
+/// same name the ZIP library tells only about the last one.
+#[test]
+fn a_place_that_is_in_a_zip_twice() {
+    let d = tempfile::tempdir().unwrap();
+    let arc = d.path().join("x.zip");
+    let one = VfsPath::posix("/d/one");
+    // The one that is shown stays the same in all of them.
+    zip_with(&arc, &[("d/one", "shown"), ("keep", "k")]);
+    let single = open(&arc, None).unwrap();
+    zip_with(&arc, &[("d/one", "first"), ("d_one", "shown"), ("keep", "k")]);
+    let other = open(&arc, None).unwrap();
+    zip_with(&arc, &[("d/one", "third"), ("d_one", "shown"), ("keep", "k")]);
+    let now = open(&arc, None).unwrap();
+    let data = fs::read(&arc).unwrap();
+    for seen in [&single, &other] {
+        let (a, b) = (seen.symlink_metadata(&one).unwrap(), now.symlink_metadata(&one).unwrap());
+        assert_eq!((a.size, a.modified), (b.size, b.modified));
+        // It was not like that when it was listed.
+        assert!(remove_from_zip(seen, &arc, "/d/one").is_err());
+        assert!(fs::read(&arc).unwrap() == data);
+    }
+    remove_from_zip(&now, &arc, "/d/one").unwrap();
+    let now = open(&arc, None).unwrap();
+    let names: Vec<_> =
+        now.read_dir(&now.root()).unwrap().iter().map(|e| e.display_name()).collect();
+    assert_eq!(names, ["keep"]);
+}
+
+/// What the user sees in a linked directory is stored in another one.
+#[cfg(unix)]
+#[test]
+fn deletes_behind_a_linked_directory_of_a_zip() {
+    let d = tempfile::tempdir().unwrap();
+    let (src, arc) = (d.path().join("src"), d.path().join("x.zip"));
+    sample(&src);
+    pack_dir(&src, &arc, None);
+    let seen = open(&arc, None).unwrap();
+    assert!(seen.exists(&VfsPath::posix("/link/01.dat")).unwrap());
+    remove_from_zip(&seen, &arc, "/link/01.dat").unwrap();
+    let now = open(&arc, None).unwrap();
+    assert!(!now.exists(&VfsPath::posix("/dir/inner/01.dat")).unwrap());
+    assert!(now.exists(&VfsPath::posix("/link/02.dat")).unwrap());
+    // Nothing may seem to be deleted that was not found.
+    let before = fs::read(&arc).unwrap();
+    assert!(remove_from_zip(&now, &arc, "/link/01.dat").is_err());
+    assert!(fs::read(&arc).unwrap() == before);
+}
+
+/// Different on the disk, but one name in the archive.
+#[cfg(target_os = "linux")]
+#[test]
+fn files_do_not_get_lost_behind_one_name() {
+    use std::os::unix::ffi::OsStrExt;
+    let odd = |b: &[u8]| std::ffi::OsStr::from_bytes(b).to_owned();
+    let lists = [
+        (vec![odd(b"d/b"), odd(b"d\\b")], ["zip", "7z"].as_slice()),
+        (vec![odd(b"x\xff"), odd(b"x\xfe")], &["zip", "7z"]),
+        (vec![odd(b"d/b/c"), odd(b"d\\b")], &["zip", "7z"]),
+    ];
+    for (names, kinds) in lists {
+        let d = tempfile::tempdir().unwrap();
+        let src = d.path().join("src");
+        for n in &names {
+            fs::create_dir_all(src.join(n).parent().unwrap()).unwrap();
+            fs::write(src.join(n), n.as_bytes()).unwrap();
+        }
+        for ext in kinds {
+            let arc = d.path().join(format!("x.{ext}"));
+            let (v, o) = (local(), PackOptions { move_files: true, ..Default::default() });
+            let kind = ArchiveKind::from_name(arc.to_str().unwrap()).unwrap();
+            let r = pack(&ctx(), &v, entries(&src), &v, &VfsPath::local(&arc), kind, &o);
+            assert!(r.is_err() && !arc.exists(), "{names:?} {ext}");
+        }
+        assert!(names.iter().all(|n| src.join(n).exists()));
+        // Others keep them as they are.
+        let arc = d.path().join("x.tar");
+        pack_dir(&src, &arc, None);
+        assert_eq!(uc_archive::test(&ctx(), &open(&arc, None).unwrap()).unwrap().len(), 0);
+    }
+}
+
+/// The size is found out by unpacking, which also finds out what is wrong.
+#[test]
+fn a_damaged_gzip_is_told_about() {
+    let d = tempfile::tempdir().unwrap();
+    let (src, arc) = (d.path().join("src"), d.path().join("f.gz"));
+    fs::create_dir(&src).unwrap();
+    fs::write(src.join("f"), noise(300_000, 3)).unwrap();
+    pack_dir(&src, &arc, None);
+    assert!(open(&arc, None).unwrap().damage().is_empty());
+    let whole = fs::read(&arc).unwrap();
+    let cancelled = ArchiveVfs::open(&local(), &VfsPath::local(&arc), Default::default(), &|| {
+        Err(VfsError::cancelled())
+    });
+    assert!(cancelled.err().unwrap().is_cancelled());
+    fs::write(&arc, &whole[..whole.len() / 2]).unwrap();
+    let a = open(&arc, None).unwrap();
+    assert!(!a.damage().is_empty());
+    assert_eq!(a.read_dir(&a.root()).unwrap().len(), 1);
+}
+
+/// Unpacking what lies in front of a file must not keep the user waiting.
+#[test]
+fn reading_from_a_solid_archive_can_be_given_up() {
+    let d = tempfile::tempdir().unwrap();
+    let (src, arc) = (d.path().join("src"), d.path().join("x.7z"));
+    fs::create_dir(&src).unwrap();
+    fs::write(src.join("a"), noise(3_000_000, 7)).unwrap();
+    fs::write(src.join("b"), "last").unwrap();
+    pack_dir(&src, &arc, None);
+    let a = open(&arc, None).unwrap();
+    // Dropped before anything came out of it.
+    drop(a.open_read(&VfsPath::posix("/b"), 0).unwrap());
+    let mut r = a.open_read(&VfsPath::posix("/a"), 0).unwrap();
+    std::io::Read::read_exact(&mut r, &mut [0; 10]).unwrap();
+    drop(r);
+    assert_eq!(read(&a, "/b").unwrap(), b"last");
+    assert!(read(&a, "/a").unwrap() == noise(3_000_000, 7));
+}
+
+#[test]
+fn a_name_for_an_archive_that_belongs_to_a_packed_file() {
+    let d = tempfile::tempdir().unwrap();
+    for n in ["a", "a.zip", "b"] {
+        fs::write(d.path().join(n), n).unwrap();
+    }
+    let (v, items) = (local(), entries(d.path()));
+    let at = |n: &str| {
+        Originals::new(&ctx(), &v, &items).unwrap().contain(&v, &VfsPath::local(d.path().join(n)))
+    };
+    assert!(at("a.zip") && !at("b.zip"));
 }

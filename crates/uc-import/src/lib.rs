@@ -8,6 +8,7 @@ mod winscp;
 pub use tc::{hotlist, total_commander};
 pub use winscp::winscp;
 
+use std::collections::HashMap;
 use uc_i18n::t;
 use uc_vault::{Connection, Protocol};
 
@@ -37,24 +38,30 @@ pub fn merge(
     mode: OnDuplicate,
 ) -> (usize, usize) {
     let (mut added, mut skipped) = (0, 0);
+    let mut at: HashMap<_, usize> = HashMap::new();
+    for (i, c) in into.iter().enumerate() {
+        at.entry(c.key()).or_insert(i);
+    }
     for mut c in new {
-        match into.iter().position(|o| o.key() == c.key()) {
+        match at.get(&c.key()) {
             Some(_) if mode == OnDuplicate::Skip => {
                 skipped += 1;
                 continue;
             }
-            Some(i) if mode == OnDuplicate::Replace => into[i] = c,
-            Some(_) => {
-                let base = c.name.clone();
-                for n in 2.. {
-                    c.name = format!("{base} ({n})");
-                    if !into.iter().any(|o| o.key() == c.key()) {
-                        break;
+            Some(i) if mode == OnDuplicate::Replace => into[*i] = c,
+            found => {
+                if found.is_some() {
+                    let base = c.name.clone();
+                    for n in 2.. {
+                        c.name = format!("{base} ({n})");
+                        if !at.contains_key(&c.key()) {
+                            break;
+                        }
                     }
                 }
+                at.insert(c.key(), into.len());
                 into.push(c);
             }
-            None => into.push(c),
         }
         added += 1;
     }

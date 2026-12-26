@@ -610,20 +610,28 @@ mod tests {
     #[test]
     fn pause_cancel_and_panic() {
         let m = JobManager::default();
-        let j = m.submit("a", "q", Start::Now, |c| {
+        let endless = |c: &JobCtx| {
             loop {
                 c.advance(1)?;
                 std::thread::sleep(Duration::from_micros(100));
             }
-        });
-        until(|| j.progress().bytes_done > 3);
+        };
+        let j = m.submit("a", "q", Start::Now, endless);
+        let other = m.submit("b", "q", Start::Now, endless);
+        let bytes = |j: &Job| j.progress().bytes_done;
+        until(|| bytes(&j) > 3);
         j.set_paused(true);
-        std::thread::sleep(Duration::from_millis(20));
-        let n = j.progress().bytes_done;
-        std::thread::sleep(Duration::from_millis(30));
-        assert_eq!(j.progress().bytes_done, n);
-        j.cancel();
-        assert_eq!(j.wait(), JobState::Cancelled);
+        let (n, seen) = (bytes(&j), bytes(&other));
+        // A sign that the computer had time for them.
+        until(|| bytes(&other) > seen + 300);
+        // One byte may have been counted right before it looked.
+        assert!(bytes(&j) <= n + 1);
+        j.set_paused(false);
+        until(|| bytes(&j) > n + 1);
+        for j in [j, other] {
+            j.cancel();
+            assert_eq!(j.wait(), JobState::Cancelled);
+        }
         let asking = m.submit("a", "q", Start::Now, |c| {
             c.ask(Question::Error { error: VfsError::io("x") });
             c.check()
@@ -637,13 +645,14 @@ mod tests {
 
     #[test]
     fn speed_limit() {
+        let t = Instant::now();
         let c = JobCtx::detached(|_| Answer::Cancel);
         c.job.set_speed_limit(1_000_000);
-        let t = Instant::now();
         for _ in 0..30 {
             c.advance(10_000).unwrap();
         }
         let e = t.elapsed().as_secs_f64();
-        assert!((0.28..0.6).contains(&e), "{e}");
+        // How long it takes at most depends on what else the computer does.
+        assert!(e >= 0.3, "{e}");
     }
 }

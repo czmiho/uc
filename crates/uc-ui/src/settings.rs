@@ -49,6 +49,9 @@ pub struct SettingsView {
     app: Entity<Commander>,
     /// What the user has chosen so far.
     draft: Config,
+    /// What the window started from. Only what differs from it was changed here;
+    /// the rest may have been changed elsewhere since.
+    base: Config,
     page: usize,
     fields: Fields,
     fonts: Entity<Fonts>,
@@ -145,6 +148,7 @@ impl SettingsView {
         let colors = draft.view.colors.clone();
         let mut this = Self {
             app,
+            base: draft.clone(),
             draft,
             page: 0,
             fields,
@@ -217,7 +221,7 @@ impl SettingsView {
 
     fn apply(&mut self, close: bool, window: &mut Window, cx: &mut Context<Self>) {
         cx.notify();
-        let mut new = match self.collect(cx) {
+        let new = match self.collect(cx) {
             Ok(c) => c,
             Err((page, e)) => {
                 (self.page, self.error) = (page, Some(e));
@@ -225,11 +229,10 @@ impl SettingsView {
             }
         };
         self.error = None;
+        let base = std::mem::replace(&mut self.base, new.clone());
         in_main(&self.app, cx, move |a, window, cx| {
-            // These are changed elsewhere.
-            new.keys.overrides = std::mem::take(&mut a.config.keys.overrides);
-            new.hotlist = std::mem::take(&mut a.config.hotlist);
-            a.config = new;
+            // Something else may have been changed elsewhere since.
+            a.config = uc_core::config::merged(&base, &new, &a.config).unwrap_or(new);
             a.apply_config(window, cx);
             a.save_settings(window, cx);
         });

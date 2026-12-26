@@ -103,6 +103,18 @@ pub struct Jump {
     pub key_file: String,
 }
 
+impl Jump {
+    /// `user@host:port` as `ssh -J` takes it.
+    pub fn address(&self) -> String {
+        let user = if self.user.is_empty() { String::new() } else { format!("{}@", self.user) };
+        let port = if self.port == 0 { String::new() } else { format!(":{}", self.port) };
+        // The port has to be told from the last part of an IPv6 address.
+        let host =
+            if self.host.contains(':') { format!("[{}]", self.host) } else { self.host.clone() };
+        format!("{user}{host}{port}")
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Connection {

@@ -93,7 +93,9 @@ pub fn conformance(v: &dyn Vfs, home: &VfsPath) {
     // Never replaces without permission.
     assert_eq!(kind(write(v, &small, new, b"x")), K::AlreadyExists);
     assert_eq!(read(v, &small, 0).unwrap(), b"hello world");
+    let before = SystemTime::now();
     write(v, &small, over, b"short").unwrap();
+    let mut after = SystemTime::now();
     assert_eq!(read(v, &small, 0).unwrap(), b"short");
     assert_eq!(read(v, &dir.join("missing"), 0).unwrap_err().kind, K::NotFound);
     if caps.read_from {
@@ -103,6 +105,7 @@ pub fn conformance(v: &dyn Vfs, home: &VfsPath) {
     if caps.append {
         let app = CreateOptions { append_at: Some(5), ..new };
         write(v, &small, app, b"-tail").unwrap();
+        after = SystemTime::now();
         assert_eq!(read(v, &small, 0).unwrap(), b"short-tail");
     }
     if caps.atomic_create {
@@ -143,9 +146,10 @@ pub fn conformance(v: &dyn Vfs, home: &VfsPath) {
         let e = v.read_dir(&dir).unwrap().into_iter().find(|e| e.path == b).unwrap();
         assert_eq!(e.meta.modified, Some(t));
     }
-    let now = v.symlink_metadata(&small).unwrap().modified.unwrap();
-    let age = SystemTime::now().duration_since(now).unwrap_or_default();
-    assert!(age < Duration::from_secs(120), "{age:?}");
+    // Some protocols tell only the minute, and clocks differ.
+    let near = Duration::from_secs(120);
+    let written = v.symlink_metadata(&small).unwrap().modified.unwrap();
+    assert!((before - near..after + near).contains(&written), "{before:?} {written:?} {after:?}");
 
     if caps.symlink {
         v.symlink(&"small".into(), &dir.join("link")).unwrap();

@@ -783,10 +783,7 @@ pub fn ssh_command(c: &Connection, dir: &str) -> Vec<String> {
         v.extend(["-i".into(), expand_home(&c.key_file).to_string_lossy().into_owned()]);
     }
     if let Some(j) = c.jump.as_ref().filter(|j| !j.host.is_empty()) {
-        let user = if j.user.is_empty() { String::new() } else { format!("{}@", j.user) };
-        let port = if j.port == 0 { String::new() } else { format!(":{}", j.port) };
-        let host = if j.host.contains(':') { format!("[{}]", j.host) } else { j.host.clone() };
-        v.extend(["-J".into(), format!("{user}{host}{port}")]);
+        v.extend(["-J".into(), j.address()]);
     }
     if !c.user.is_empty() {
         v.extend(["-l".into(), c.user.clone()]);

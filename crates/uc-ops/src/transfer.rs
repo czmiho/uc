@@ -6,10 +6,11 @@ use crate::{
     job::{FileInfo, Place},
     walk::{Visited, walk, walk_following},
 };
+use parking_lot::Mutex;
 use std::{
-    collections::{HashMap, HashSet},
-    ffi::OsStr,
+    collections::{BTreeSet, HashMap, HashSet},
     io::{Read, Write},
+    path::PathBuf,
     sync::{
         Arc,
         atomic::{AtomicU64, Ordering::Relaxed},
@@ -46,11 +47,14 @@ pub struct TransferOptions {
     pub retries: u32,
     pub retry_delay: Duration,
     /// What the user saw at the target when they agreed to replace it. Files
-    /// that have appeared or changed since are left alone.
+    /// that have appeared or changed since are left alone, and so are files to
+    /// copy that are not what the user saw any more.
     pub expected: Option<Arc<HashMap<VfsPath, FileMetadata>>>,
     /// The version of the target that a single file was made from. Replacing
     /// another one is asked about, whatever `conflict` says.
     pub based_on: Option<FileMetadata>,
+    /// Gets the path under which the last file was really stored.
+    pub stored: Option<Arc<Mutex<Option<VfsPath>>>>,
 }
 
 impl Default for TransferOptions {
@@ -65,6 +69,7 @@ impl Default for TransferOptions {
             retry_delay: Duration::from_secs(1),
             expected: None,
             based_on: None,
+            stored: None,
         }
     }
 }
@@ -97,12 +102,48 @@ enum Decision {
 /// So much of a partial file is compared before it is continued.
 const TAIL: u64 = 64 << 10;
 
+/// Smaller files start again after an interruption.
+const RESUME: u64 = 1 << 20;
+
+/// A partial file that one job writes. A second transfer of the same file to the
+/// same place must not touch it, also while the first one is paused.
+struct Part(String, VfsPath);
+
+static PARTS: Mutex<BTreeSet<(String, VfsPath)>> = Mutex::new(BTreeSet::new());
+
+impl Part {
+    fn claim(dst: &VfsRef, dir: &VfsPath, name: &str, ext: &str) -> Self {
+        let mut taken = PARTS.lock();
+        let id = dst.id();
+        for i in 0u32.. {
+            let more = if i == 0 { String::new() } else { format!("-{i}") };
+            let part = dir.join(format!("{name}{more}{ext}"));
+            if taken.insert((id.clone(), part.clone())) {
+                return Self(id, part);
+            }
+        }
+        unreachable!()
+    }
+}
+impl Drop for Part {
+    fn drop(&mut self) {
+        PARTS.lock().remove(&(std::mem::take(&mut self.0), self.1.clone()));
+    }
+}
+
 struct Twin {
     /// What was copied.
     source: FileMetadata,
     copy: VfsPath,
-    /// A later file of the same name may have replaced it.
-    id: Option<FileId>,
+    /// A later file of the same name may have replaced it, and somebody may
+    /// have changed it.
+    made: FileMetadata,
+}
+
+/// Jobs on the same server wait for each other, and so do those on the disks of
+/// this computer.
+pub fn queue_name(places: &[&VfsRef]) -> String {
+    places.iter().find(|v| v.capabilities().remote).map_or("local".into(), |v| v.id())
 }
 
 struct Run<'a> {
@@ -126,12 +167,7 @@ struct Run<'a> {
 
 impl Transfer {
     pub fn queue_name(&self) -> String {
-        for v in [&self.src, &self.dst] {
-            if v.capabilities().remote {
-                return v.id();
-            }
-        }
-        "local".into()
+        queue_name(&[&self.src, &self.dst])
     }
 
     pub fn run(&self, ctx: &JobCtx) -> VfsResult<()> {
@@ -196,7 +232,7 @@ struct Exactly {
 impl Read for Exactly {
     fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
         if self.left == 0 {
-            self.more = self.more || read_some(&mut *self.from, &mut [0])? > 0;
+            self.more = self.more || self.from.read(&mut [0])? > 0;
             return Ok(0);
         }
         let n = buf.len().min(usize::try_from(self.left).unwrap_or(usize::MAX));
@@ -269,12 +305,7 @@ impl Run<'_> {
             Some(m) if !m.matches(&n.src.name.to_string_lossy()) => return Ok(()),
             _ => true,
         };
-        if whole
-            && self.t.remove_source
-            && self.same_fs
-            && self.t.src.capabilities().rename
-            && self.quick_move(&n)?
-        {
+        if whole && self.t.remove_source && self.renames() && self.quick_move(&n)? {
             return Ok(());
         }
         let mut nodes = Vec::new();
@@ -327,40 +358,32 @@ impl Run<'_> {
             self.make_parents(&dst)?;
         }
 
-        // Where a directory really went, when a conflict renamed or skipped it.
-        let mut moved: Vec<(VfsPath, Option<VfsPath>)> = Vec::new();
+        // Where a directory really went, when a conflict renamed or skipped it
+        // or one above it.
+        let mut moved: HashMap<VfsPath, Option<VfsPath>> = HashMap::new();
         let mut dirs = Vec::new();
         for mut n in nodes {
             ctx.check()?;
             ctx.set_current(n.src.path.to_string());
             let size = if n.src.meta.kind == FileKind::File { n.src.meta.size } else { 0 };
-            // One after the other: a directory inside a renamed one may have
-            // been renamed as well, and is recorded under its new parent.
-            let mut skipped = false;
-            for (from, to) in &moved {
-                if n.dst == *from || !n.dst.starts_with(from) {
-                    continue;
-                }
-                match to {
-                    Some(to) => n.dst = to.join_all(n.dst.relative_to(from).unwrap_or_default()),
-                    None => skipped = true,
-                }
+            let planned = n.src.meta.is_dir().then(|| n.dst.clone());
+            let above = n.dst.parent().and_then(|d| moved.get(&d));
+            if let Some(Some(d)) = above {
+                n.dst = d.join(n.dst.file_name().unwrap_or_default());
             }
-            if skipped {
+            if above == Some(&None) || !self.name_fits(&n)? {
+                if let Some(d) = planned {
+                    moved.insert(d, None);
+                }
                 ctx.credit(size);
                 ctx.file_done();
                 continue;
             }
-            if !self.name_fits(&n)? {
-                moved.push((n.dst.clone(), None));
-                ctx.credit(size);
-                ctx.file_done();
-                continue;
-            }
-            if n.src.meta.is_dir() {
+            if let Some(planned) = planned {
                 let made = self.directory(&n)?;
-                if made.as_ref().map(|d| &d.0) != Some(&n.dst) {
-                    moved.push((n.dst.clone(), made.as_ref().map(|d| d.0.clone())));
+                let to = made.as_ref().map(|d| d.0.clone());
+                if to.as_ref() != Some(&planned) {
+                    moved.insert(planned, to);
                 }
                 if let Some((to, created)) = made {
                     dirs.push((n.src, to, created));
@@ -405,6 +428,14 @@ impl Run<'_> {
         let error = VfsError::new(VfsErrorKind::InvalidName, why).at(&n.dst);
         let r = guarded(self.ctx, &mut self.skip_errors, || Err::<(), _>(error.clone()))?;
         Ok(r.is_some())
+    }
+
+    /// Moving is only a new name. Where the server copies the data instead,
+    /// nobody would check the copy before the original goes.
+    fn renames(&self) -> bool {
+        let caps = self.t.src.capabilities();
+        let copied = caps.rename_copies && self.t.options.io.verify_after_copy;
+        self.same_fs && caps.rename && !copied
     }
 
     /// True when nothing is left to do for this item.
@@ -546,11 +577,15 @@ impl Run<'_> {
         loop {
             let before = self.ctx.job.progress().bytes_done;
             let ready = self.visited.check(&*self.t.src, &n.src.path);
+            let ready = ready.and_then(|()| self.source_as_seen(&n.src));
             let once = ready.and_then(|()| match append {
                 true => self.append(&n.src, &to).map(|keep| self.t.remove_source && !keep),
                 false => self.leaf_once(&n.src, &to, overwrite),
             });
             if once.is_ok() && !append {
+                if let Some(s) = &self.t.options.stored {
+                    *s.lock() = Some(to.clone());
+                }
                 self.note_made(&to);
             }
             let e = match once {
@@ -582,6 +617,14 @@ impl Run<'_> {
             };
             let now = self.ctx.job.progress().bytes_done;
             self.ctx.retract(now.saturating_sub(before));
+            if self.t.options.expected.is_some()
+                && let Ok(m) = self.t.src.symlink_metadata(&n.src.path)
+                && !m.is_same_version(&n.src.meta)
+            {
+                self.ctx.warn(t!("warn-changed", path = n.src.path.to_string()));
+                self.ctx.credit(size);
+                return Ok(());
+            }
             if e.kind == VfsErrorKind::AlreadyExists
                 && (!overwrite || self.still_agreed(&to).is_err())
             {
@@ -608,21 +651,40 @@ impl Run<'_> {
         }
     }
 
+    /// The user has agreed to a list that was made some time ago: no other
+    /// version of the source than the one in it may get to the target.
+    fn source_as_seen(&self, e: &FileEntry) -> VfsResult<()> {
+        if self.t.options.expected.is_none()
+            || self.t.src.symlink_metadata(&e.path)?.is_same_version(&e.meta)
+        {
+            return Ok(());
+        }
+        Err(VfsError::io("the source has changed").at(&e.path))
+    }
+
     /// Copying may take hours. The target is only replaced when it is still
     /// what the user, or the chosen rule, has decided about.
     fn still_agreed(&self, to: &VfsPath) -> VfsResult<()> {
-        match (&self.agreed, self.t.dst.symlink_metadata(to)) {
-            (Some(a), Ok(now)) if !now.is_same_version(a) => {
+        let Some(agreed) = &self.agreed else { return Ok(()) };
+        match self.t.dst.symlink_metadata(to) {
+            Ok(now) if !now.is_same_version(agreed) => {
                 Err(VfsError::new(VfsErrorKind::AlreadyExists, "the target has changed").at(to))
             }
+            // Not known is not the same as unchanged.
+            Err(e) if e.kind != VfsErrorKind::NotFound => Err(e),
             _ => Ok(()),
         }
     }
 
     fn decide(&mut self, src: &FileEntry, to: &VfsPath) -> VfsResult<Decision> {
-        let target = self.t.dst.symlink_metadata(to);
-        let gone = target.as_ref().is_err_and(|e| e.kind == VfsErrorKind::NotFound);
-        let target = target.ok();
+        let target =
+            guarded(self.ctx, &mut self.skip_errors, || match self.t.dst.symlink_metadata(to) {
+                Err(e) if e.kind == VfsErrorKind::NotFound => Ok(None),
+                r => r.map(Some),
+            })?;
+        // Without knowing what is there nothing can be decided about it.
+        let Some(target) = target else { return Ok(Decision::Skip) };
+        let gone = target.is_none();
         self.agreed = target.clone();
         if let Some(seen) = &self.t.options.expected {
             let same = seen.get(to).zip(target.as_ref()).is_some_and(|(a, b)| a.is_same_version(b));
@@ -853,7 +915,7 @@ impl Run<'_> {
         if overwrite {
             self.refuse_same(e, to)?;
         }
-        if self.t.remove_source && self.same_fs && src.capabilities().rename {
+        if self.t.remove_source && self.renames() {
             // Replacing a directory by a file is never meant by "overwrite".
             if overwrite {
                 if dst.symlink_metadata(to).is_ok_and(|m| m.is_dir()) {
@@ -961,7 +1023,7 @@ impl Run<'_> {
             if let Some(twin) = meta.id.and_then(|id| self.links.get(&id))
                 && !overwrite
                 && twin.source.is_same_version(&meta)
-                && dst.symlink_metadata(&twin.copy).is_ok_and(|m| m.id == twin.id)
+                && dst.symlink_metadata(&twin.copy).is_ok_and(|m| m.is_same_version(&twin.made))
                 && let Some(first) = dst.local_path(&twin.copy)
             {
                 match uc_io::local::hard_link(&first, &b) {
@@ -982,6 +1044,7 @@ impl Run<'_> {
                 io: self.t.options.io.clone(),
                 security: self.t.options.io.copy_security,
                 agreed: self.agreed.clone().filter(|_| overwrite),
+                only_version: self.t.options.expected.as_ref().map(|_| e.meta.clone()),
                 settle: self.t.remove_source,
             };
             let mut attempt = 0;
@@ -1003,13 +1066,17 @@ impl Run<'_> {
             for w in r.warnings {
                 self.ctx.warn(format!("{}: {w}", e.path));
             }
-            if let Some(id) = meta.id.filter(|_| meta.nlink > 1 && !r.keep_source) {
-                let copy = dst.symlink_metadata(to).ok().and_then(|m| m.id);
-                self.links.insert(id, Twin { source: meta, copy: to.clone(), id: copy });
+            if let Some(id) = meta.id.filter(|_| meta.nlink > 1 && !r.keep_source)
+                && let Ok(made) = dst.symlink_metadata(to)
+            {
+                self.links.insert(id, Twin { source: meta, copy: to.clone(), made });
             }
             return Ok(r.keep_source);
         }
-        if self.same_fs {
+        let converts = src.converts(&e.path) || dst.converts(to);
+        // Nobody would read what a server has copied by itself.
+        let verify = self.t.options.io.verify_after_copy && !converts;
+        if self.same_fs && !verify {
             match dst.copy_file(&e.path, to, overwrite) {
                 Ok(()) => {
                     self.ctx.credit(e.meta.size);
@@ -1043,55 +1110,91 @@ impl Run<'_> {
             // A failure could not be taken back.
             return Err(VfsError::unsupported("writing").at(to));
         }
-        // The name depends on the source and its version, so an interrupted
-        // transfer is only ever continued with the same content.
-        let part = if !caps.atomic_create {
-            let key = format!(
-                "{}\0{}\0{}\0{:?}\0{to}",
-                self.t.src.id(),
-                e.path,
-                e.meta.size,
-                e.meta.modified
-            );
-            let h = blake3::hash(key.as_bytes()).to_hex();
-            let mut name = format!("{TEMP_PREFIX}{}", &h[..20]);
-            if dst.converts(to) {
-                // The backend decides by the extension.
-                let to = to.file_name().unwrap_or_default();
-                name = format!("{name}.{}", uc_core::vfs::split_extension(&to.to_string_lossy()).1);
-            }
-            to.parent().unwrap_or_else(|| dst.root()).join(name)
-        } else {
-            to.clone()
-        };
         let converts = self.t.src.converts(&e.path) || dst.converts(to);
         let can_resume = !converts
             && caps.append
             && !caps.atomic_create
             && self.t.src.capabilities().read_from
             && !self.t.options.io.verify_after_copy
+            && e.meta.size >= RESUME
             && e.meta.modified.is_some();
+        // The name depends on the source and its version, so an interrupted
+        // transfer is only ever continued with the same content. Others get a
+        // name of their own: another running copy of the program must never
+        // meet a file that this one starts again.
+        let claim = if !caps.atomic_create {
+            let own = if can_resume { PathBuf::new() } else { uc_io::copy::temp_name("".as_ref()) };
+            let key = format!(
+                "{}\0{}\0{}\0{:?}\0{:?}\0{}\0{}",
+                self.t.src.id(),
+                // Exact: two names that only look the same are two files.
+                e.path.encode(),
+                e.meta.size,
+                e.meta.modified,
+                e.meta.id,
+                to.encode(),
+                own.display(),
+            );
+            let h = blake3::hash(key.as_bytes()).to_hex();
+            let mut ext = String::new();
+            if dst.converts(to) {
+                // The backend decides by the extension.
+                let to = to.file_name().unwrap_or_default();
+                ext = format!(".{}", uc_core::vfs::split_extension(&to.to_string_lossy()).1);
+            }
+            let dir = to.parent().unwrap_or_else(|| dst.root());
+            Some(Part::claim(dst, &dir, &format!("{TEMP_PREFIX}{}", &h[..20]), &ext))
+        } else {
+            None
+        };
+        let own_name = claim.is_some();
+        let part = claim.as_ref().map_or(to, |c| &c.1);
         let mut attempt = 0;
-        loop {
-            let r = self.stream_once(e, &part, overwrite, can_resume, converts);
-            let Err(err) = r else { break };
+        // Somebody may have put another file there.
+        let drop_part = |made: Option<FileId>| {
+            if made.is_none() || dst.symlink_metadata(part).is_ok_and(|m| m.id == made) {
+                let _ = dst.remove_file(part);
+            }
+        };
+        // What has been written, also by an earlier attempt.
+        let mut ours = None;
+        let size = loop {
+            let r = self.stream_once(e, part, own_name, overwrite, can_resume, converts, &mut ours);
+            let err = match r {
+                Ok(size) => break size,
+                Err(e) => e,
+            };
             let keep = can_resume && err.kind == VfsErrorKind::Connection;
             let Err(err) = self.again(err, &mut attempt) else { continue };
             // Under the real name there may be the file that was to be replaced.
-            if !keep && part != *to {
-                let _ = dst.remove_file(&part);
+            if let Some(made) = ours.filter(|_| !keep && own_name) {
+                drop_part(made);
             }
             return Err(err);
+        };
+        let made = ours.flatten();
+        // Another instance of the program may continue the same file. Asked
+        // before the times are set: macOS changes the time of creation with them.
+        if made.is_some() || can_resume {
+            let now = dst.symlink_metadata(part)?;
+            if made.is_some() && now.id != made || can_resume && now.size != size {
+                return Err(exchanged(to));
+            }
         }
         if self.t.options.preserve {
-            self.generic_attributes(e, &part);
+            self.generic_attributes(e, part);
         }
-        if part == *to {
+        if !own_name {
             return Ok(());
         }
         let ready = if overwrite { self.still_agreed(to) } else { Ok(()) };
-        if let Err(x) = ready.and_then(|()| dst.rename(&part, to, overwrite)) {
-            let _ = dst.remove_file(&part);
+        if let Err(x) = ready.and_then(|()| dst.rename(part, to, overwrite)) {
+            // With the time of creation it has got now.
+            let now = made.and_then(|_| dst.symlink_metadata(part).ok()?.id);
+            let same = |a: &FileId| made.is_some_and(|b| (a.dev, a.ino) == (b.dev, b.ino));
+            if made.is_none() || now.as_ref().is_some_and(same) {
+                drop_part(now);
+            }
             return Err(x);
         }
         Ok(())
@@ -1127,16 +1230,27 @@ impl Run<'_> {
         self.ctx.check()
     }
 
+    /// Returns the size of the file. `ours` is set as soon as it is there, with
+    /// its identity where files have one.
+    #[allow(clippy::too_many_arguments)]
     fn stream_once(
         &self,
         e: &FileEntry,
         part: &VfsPath,
+        own_name: bool,
         overwrite: bool,
         can_resume: bool,
         converts: bool,
-    ) -> VfsResult<()> {
+        ours: &mut Option<Option<FileId>>,
+    ) -> VfsResult<u64> {
         let (src, dst) = (&self.t.src, &self.t.dst);
-        let own_name = part.file_name().is_some_and(|n| starts_with(&n, TEMP_PREFIX));
+        if let Some(Some(made)) = *ours {
+            match dst.symlink_metadata(part) {
+                Ok(now) if now.id != Some(made) => return Err(exchanged(part)),
+                Err(e) if e.kind == VfsErrorKind::NotFound => *ours = None,
+                _ => {}
+            }
+        }
         let mut offset = 0;
         if can_resume
             && dst.exists(part)?
@@ -1168,6 +1282,10 @@ impl Run<'_> {
                 }
                 w => w?,
             };
+            *ours = Some(None);
+            if own_name && dst.local_path(part).is_some() {
+                *ours = Some(dst.symlink_metadata(part)?.id);
+            }
             self.ctx.credit(offset);
             moved = offset;
             let verify = self.t.options.io.verify_after_copy && !converts;
@@ -1175,7 +1293,7 @@ impl Run<'_> {
             // Small enough to react to pause, cancel and the speed limit.
             let mut buf = vec![0; 256 * 1024];
             loop {
-                let n = read_some(&mut *r, &mut buf)?;
+                let n = read_some(self.ctx, &mut *r, &mut buf)?;
                 if n == 0 {
                     break;
                 }
@@ -1194,6 +1312,7 @@ impl Run<'_> {
                 ))
                 .at(&e.path));
             }
+            self.source_as_seen(e)?;
             if overwrite && !own_name {
                 self.still_agreed(part)?;
             }
@@ -1202,7 +1321,7 @@ impl Run<'_> {
                 let mut back = dst.open_read(part, 0)?;
                 let mut check = blake3::Hasher::new();
                 loop {
-                    let n = read_some(&mut *back, &mut buf)?;
+                    let n = read_some(self.ctx, &mut *back, &mut buf)?;
                     if n == 0 {
                         break;
                     }
@@ -1216,7 +1335,7 @@ impl Run<'_> {
                     .at(&e.path));
                 }
             }
-            Ok(())
+            Ok(moved)
         })();
         if r.is_err() {
             self.ctx.retract(moved);
@@ -1255,15 +1374,16 @@ fn is_dir(p: &VfsPath) -> VfsError {
     VfsError::new(VfsErrorKind::IsADirectory, "a directory with this name is in the way").at(p)
 }
 
-fn starts_with(n: &OsStr, p: &str) -> bool {
-    n.to_string_lossy().starts_with(p)
-}
-
-fn read_some(r: &mut dyn Read, buf: &mut [u8]) -> VfsResult<usize> {
+fn read_some(ctx: &JobCtx, r: &mut dyn Read, buf: &mut [u8]) -> VfsResult<usize> {
     loop {
         match r.read(buf) {
-            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {}
+            // Also what waits for the unpacking of other files.
+            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => ctx.check()?,
             r => return Ok(r?),
         }
     }
+}
+
+fn exchanged(p: &VfsPath) -> VfsError {
+    VfsError::io("another program has replaced the unfinished copy").at(p)
 }

@@ -14,6 +14,7 @@ use std::{
         atomic::{AtomicBool, Ordering::Relaxed},
         mpsc::{Receiver, SyncSender, sync_channel},
     },
+    time::Duration,
 };
 use uc_core::{VfsError, VfsResult};
 
@@ -21,6 +22,8 @@ use uc_core::{VfsError, VfsResult};
 struct State {
     ready: HashMap<usize, (u64, u64)>,
     end: Option<VfsResult<()>>,
+    /// Without readers the decoder waits: the rest may never be needed.
+    readers: usize,
 }
 
 pub struct Inner {
@@ -36,6 +39,8 @@ pub struct Spool(Arc<Inner>);
 impl Drop for Spool {
     fn drop(&mut self) {
         self.0.stop.store(true, Relaxed);
+        let _s = self.0.state.lock();
+        self.0.changed.notify_all();
     }
 }
 
@@ -44,6 +49,10 @@ pub struct SpoolWriter(Arc<Inner>);
 
 impl SpoolWriter {
     pub fn check(&self) -> VfsResult<()> {
+        let mut s = self.0.state.lock();
+        while s.readers == 0 && !self.0.stop.load(Relaxed) {
+            self.0.changed.wait(&mut s);
+        }
         if self.0.stop.load(Relaxed) { Err(VfsError::cancelled()) } else { Ok(()) }
     }
 
@@ -101,38 +110,62 @@ impl Spool {
         Ok(Self(inner))
     }
 
-    /// Waits until the file is decoded.
-    pub fn read(&self, index: usize) -> VfsResult<SpoolReader> {
-        let mut s = self.0.state.lock();
-        loop {
-            if let Some(&(start, len)) = s.ready.get(&index) {
-                return Ok(SpoolReader { inner: self.0.clone(), pos: start, end: start + len });
-            }
-            match &s.end {
-                Some(Err(e)) => return Err(e.clone()),
-                Some(Ok(())) => return Err(VfsError::io("the archive has no data for this file")),
-                None => self.0.changed.wait(&mut s),
-            }
-        }
+    pub fn read(&self, index: usize) -> SpoolReader {
+        self.0.state.lock().readers += 1;
+        self.0.changed.notify_all();
+        SpoolReader { inner: self.0.clone(), index, at: None }
     }
 }
 
+/// Decoding everything before the file may take minutes. Until it is there,
+/// reading is "interrupted" again and again, so that the caller can give up.
 pub struct SpoolReader {
     inner: Arc<Inner>,
-    pos: u64,
-    end: u64,
+    index: usize,
+    /// Position and end, once they are known.
+    at: Option<(u64, u64)>,
+}
+
+impl SpoolReader {
+    fn find(&self) -> io::Result<(u64, u64)> {
+        let mut s = self.inner.state.lock();
+        for last in [false, true] {
+            if let Some(&(start, len)) = s.ready.get(&self.index) {
+                return Ok((start, start + len));
+            }
+            match &s.end {
+                Some(Err(e)) => return Err(e.clone().into()),
+                Some(Ok(())) => {
+                    return Err(io::Error::other("the archive has no data for this file"));
+                }
+                None if last => {}
+                None => drop(self.inner.changed.wait_for(&mut s, Duration::from_millis(100))),
+            }
+        }
+        Err(io::ErrorKind::Interrupted.into())
+    }
+}
+
+impl Drop for SpoolReader {
+    fn drop(&mut self) {
+        self.inner.state.lock().readers -= 1;
+    }
 }
 
 impl Read for SpoolReader {
     fn read(&mut self, b: &mut [u8]) -> io::Result<usize> {
-        let n = (self.end - self.pos).min(b.len() as u64) as usize;
+        let (pos, end) = match self.at {
+            Some(at) => at,
+            None => *self.at.insert(self.find()?),
+        };
+        let n = (end - pos).min(b.len() as u64) as usize;
         if n == 0 {
             return Ok(0);
         }
         let mut f = self.inner.file.lock();
-        f.seek(SeekFrom::Start(self.pos))?;
+        f.seek(SeekFrom::Start(pos))?;
         let n = f.read(&mut b[..n])?;
-        self.pos += n as u64;
+        self.at = Some((pos + n as u64, end));
         Ok(n)
     }
 }
@@ -196,5 +229,39 @@ impl Read for Pump {
         b[..n].copy_from_slice(&self.buf[self.at..self.at + n]);
         self.at += n;
         Ok(n)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::mpsc::channel;
+
+    /// Whoever reads must be able to give up while other files are unpacked.
+    #[test]
+    fn waiting_for_a_file_is_interrupted() {
+        let (go, wait) = channel::<()>();
+        let (started, runs) = channel();
+        let d = tempfile::tempdir().unwrap();
+        let spool = Spool::start(d.path(), move |w| {
+            started.send(()).unwrap();
+            // Also goes on when the test has failed.
+            let _ = wait.recv();
+            w.entry(1, &mut &b"text"[..])
+        })
+        .unwrap();
+        runs.recv().unwrap();
+        let (tx, rx) = channel();
+        let mut r = spool.read(1);
+        std::thread::spawn(move || {
+            let first = r.read(&mut [0; 10]).map_err(|e| e.kind());
+            let _ = tx.send((first, r));
+        });
+        let (first, mut r) = rx.recv_timeout(Duration::from_secs(20)).expect("waits for ever");
+        assert_eq!(first, Err(io::ErrorKind::Interrupted));
+        go.send(()).unwrap();
+        let mut text = String::new();
+        r.read_to_string(&mut text).unwrap();
+        assert_eq!(text, "text");
     }
 }

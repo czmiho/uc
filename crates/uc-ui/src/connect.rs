@@ -5,15 +5,20 @@ use crate::{
     form::{self, Form, Values},
     prelude::*,
 };
+use parking_lot::Mutex;
 use std::{
     cell::RefCell,
     collections::HashMap,
     path::{Path, PathBuf},
     rc::Rc,
-    sync::{Arc, Weak, mpsc},
+    sync::{
+        Arc, LazyLock, Weak,
+        atomic::{AtomicUsize, Ordering::SeqCst},
+        mpsc,
+    },
     time::Duration,
 };
-use uc_core::{VfsPath, VfsRef, config::Config, config::write_atomic};
+use uc_core::{VfsError, VfsPath, VfsRef, config::Config, config::write_new};
 use uc_import::OnDuplicate;
 use uc_net::{Ask, AskKind, HostCheck, HostKind, NetOptions, Prompter};
 use uc_search::ListVfs;
@@ -24,6 +29,11 @@ pub struct Connections {
     /// Logged-in servers with their starting directories, by file system id.
     pub open: HashMap<String, (VfsRef, VfsPath)>,
     pub connected: HashMap<String, Connection>,
+    /// The same for those the user has left. Something may still go back to
+    /// them, as they stay logged in until nothing uses them.
+    left: HashMap<String, (VfsPath, Connection)>,
+    /// Locked by the user: only the password opens the vault again.
+    locked: bool,
     /// Search results shown in panels.
     pub lists: Vec<Weak<ListVfs>>,
     pub kdf: KdfParams,
@@ -38,9 +48,35 @@ impl Connections {
             vault,
             open: HashMap::new(),
             connected: HashMap::new(),
+            left: HashMap::new(),
+            locked: false,
             lists: Vec::new(),
             kdf: KdfParams::default(),
             options: NetOptions::default(),
+        }
+    }
+}
+
+/// Every file system on the way out of this one.
+fn way_out(v: &VfsRef) -> Vec<VfsRef> {
+    let mut all = vec![v.clone()];
+    while let Some(up) = all.last().and_then(|v| v.underlying().or_else(|| Some(v.leave()?.0))) {
+        all.push(up);
+    }
+    all
+}
+
+impl Connections {
+    /// A panel shows this again, or a file from it is being changed.
+    pub fn is_open_again(&mut self, vfs: &VfsRef) {
+        if self.left.is_empty() {
+            return;
+        }
+        for v in way_out(vfs) {
+            if let Some((home, c)) = self.left.remove(&v.id()) {
+                self.connected.insert(v.id(), c);
+                self.open.insert(v.id(), (v, home));
+            }
         }
     }
 }
@@ -153,8 +189,10 @@ impl Commander {
                 let here = a.arrived(side, request);
                 match r {
                     Ok((vfs, home)) => {
+                        a.net.left.remove(&vfs.id());
                         a.net.open.insert(vfs.id(), (vfs.clone(), home.clone()));
-                        a.net.connected.insert(vfs.id(), c.clone());
+                        // Nobody needs the passwords any more.
+                        a.net.connected.insert(vfs.id(), c.without_secrets());
                         if !here {
                             // The panel shows something else by now. The
                             // server is in the list of drives.
@@ -177,24 +215,21 @@ impl Commander {
 
     pub fn disconnect(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let id = self.place(self.active).0.id();
-        if self.net.open.remove(&id).is_none() {
+        let Some((_, at)) = self.net.open.remove(&id) else {
             return info(t!("not-connected"), window, cx);
+        };
+        if let Some(c) = self.net.connected.remove(&id) {
+            self.net.left.insert(id.clone(), (at, c));
         }
-        self.net.connected.remove(&id);
         let home = std::env::home_dir().unwrap_or_else(|| PathBuf::from("/"));
+        // Places on this server, also inside archives on it.
+        let on_it = |v: &VfsRef| way_out(v).iter().any(|v| v.id() == id);
+        // Going back there would log in again.
+        self.recent.retain(|(v, _)| !on_it(v));
         for side in 0..2 {
-            // Tabs on this server, also inside archives on it.
-            let on_it = |mut v: VfsRef| loop {
-                if v.id() == id || v.underlying().is_some_and(|u| u.id() == id) {
-                    return true;
-                }
-                match v.leave() {
-                    Some((up, ..)) => v = up,
-                    None => return false,
-                }
-            };
             for p in &mut self.sides[side].tabs.items {
-                if on_it(p.vfs.clone()) {
+                p.forget_places(&on_it);
+                if on_it(&p.vfs) {
                     let mut n = uc_core::panel::Panel::new(
                         Arc::new(uc_io::LocalVfs),
                         VfsPath::local(&home),
@@ -222,13 +257,34 @@ pub fn with_vault(
         return then(a, window, cx);
     }
     let new = !a.net.vault.exists();
-    if !new
-        && let Ok(k) = keychain::load()
-        && a.net.vault.unlock_with_key(&k).is_ok()
-    {
-        start_lock_timer(window, cx);
-        return then(a, window, cx);
+    if new || a.net.locked {
+        return ask_password(new, window, cx, then);
     }
+    // The system may show a question of its own.
+    let key = with_keychain(keychain::load);
+    cx.spawn_in(window, async move |this, cx| {
+        let key = key.await;
+        let _ = this.update_here(cx, |a, window, cx| {
+            if !a.net.vault.is_locked() {
+                return then(a, window, cx);
+            }
+            // The user may have locked it while the system was asking.
+            if !a.net.locked && key.is_ok_and(|k| a.net.vault.unlock_with_key(&k).is_ok()) {
+                start_lock_timer(window, cx);
+                return then(a, window, cx);
+            }
+            ask_password(false, window, cx, then)
+        });
+    })
+    .detach();
+}
+
+fn ask_password(
+    new: bool,
+    window: &mut Window,
+    cx: &mut Context<Commander>,
+    then: impl FnOnce(&mut Commander, &mut Window, &mut Context<Commander>) + 'static,
+) {
     let this = cx.entity();
     let then = Rc::new(RefCell::new(Some(then)));
     let mut f = Form::new(if new { t!("vault-create") } else { t!("vault-unlock") });
@@ -252,11 +308,10 @@ pub fn with_vault(
                 let vault = &mut a.net.vault;
                 if new { vault.create(&p, kdf) } else { vault.unlock(&p) }.map_err(vault_text)?;
                 if v.flag("keychain") {
-                    let r = vault.key_for_keychain().and_then(|k| keychain::store(&k));
-                    if let Err(e) = r {
-                        notify_error(vault_text(e), window, cx);
-                    }
+                    let key = vault.key_for_keychain().map_err(vault_text)?;
+                    in_keychain(window, cx, move || keychain::store(&key));
                 }
+                a.net.locked = false;
                 start_lock_timer(window, cx);
                 if let Some(f) = then.borrow_mut().take() {
                     cx.later(window, f);
@@ -265,6 +320,56 @@ pub fn with_vault(
             })
         },
     );
+}
+
+/// Not finished yet.
+static IN_KEYCHAIN: AtomicUsize = AtomicUsize::new(0);
+
+/// One after another: a key that is still being stored must not appear again
+/// after it was removed.
+fn with_keychain<T: Send + 'static>(
+    f: impl FnOnce() -> Result<T, VaultError> + Send + 'static,
+) -> impl Future<Output = uc_core::VfsResult<T>> {
+    type Work = Box<dyn FnOnce() + Send>;
+    static QUEUE: LazyLock<Mutex<mpsc::Sender<Work>>> = LazyLock::new(|| {
+        let (tx, rx) = mpsc::channel::<Work>();
+        std::thread::spawn(move || rx.into_iter().for_each(|work| work()));
+        Mutex::new(tx)
+    });
+    let (tx, rx) = async_channel::bounded(1);
+    IN_KEYCHAIN.fetch_add(1, SeqCst);
+    let work = move || {
+        let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(f));
+        IN_KEYCHAIN.fetch_sub(1, SeqCst);
+        if let Ok(r) = r {
+            let _ = tx.send_blocking(r.map_err(|e| VfsError::io(vault_text(e))));
+        }
+    };
+    let _ = QUEUE.lock().send(Box::new(work));
+    async move { rx.recv().await.unwrap_or_else(|_| Err(VfsError::io("internal error"))) }
+}
+
+/// A key that was to be removed must not stay because the program has ended.
+pub fn finish_keychain() {
+    let start = std::time::Instant::now();
+    while IN_KEYCHAIN.load(SeqCst) > 0 && start.elapsed() < Duration::from_secs(3) {
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
+/// The system may ask the user, which must not stop the windows meanwhile.
+fn in_keychain(
+    window: &mut Window,
+    cx: &mut Context<Commander>,
+    f: impl FnOnce() -> Result<(), VaultError> + Send + 'static,
+) {
+    let work = with_keychain(f);
+    cx.spawn_in(window, async move |this, cx| {
+        if let Err(e) = work.await {
+            let _ = this.update_here(cx, |_, window, cx| notify_error(e, window, cx));
+        }
+    })
+    .detach();
 }
 
 fn start_lock_timer(window: &mut Window, cx: &mut Context<Commander>) {
@@ -382,7 +487,7 @@ impl Manager {
         cx: &mut Context<Self>,
     ) {
         let app = self.app.clone();
-        let replaces = old.as_ref().filter(|_| !copy).map(|c| c.key());
+        let replaces = old.clone().filter(|_| !copy);
         let folder = self.current(cx).map(|c| c.folder).unwrap_or_default();
         let passive = app.read(cx).config.net.passive;
         let mut c = old.unwrap_or_else(|| Connection { folder, passive, ..Default::default() });
@@ -395,11 +500,16 @@ impl Manager {
             let key = n.key();
             app.update(cx, |a, cx| {
                 a.net.vault.update(|l| {
-                    if l.iter().any(|o| o.key() == key && Some(&key) != replaces.as_ref()) {
+                    let own = replaces.as_ref().is_some_and(|r| r.key() == key);
+                    if !own && l.iter().any(|o| o.key() == key) {
                         return Err(t!("connection-exists"));
                     }
-                    match replaces.as_ref().and_then(|k| l.iter_mut().find(|o| o.key() == *k)) {
-                        Some(o) => *o = n,
+                    match &replaces {
+                        // An import or another form may have been faster.
+                        Some(r) => match l.iter_mut().find(|o| *o == r) {
+                            Some(o) => *o = n,
+                            None => return Err(t!("connection-changed")),
+                        },
                         None => l.push(n),
                     }
                     cx.notify();
@@ -424,7 +534,16 @@ impl Manager {
             .open(window, cx, move |_, _, _, cx| {
                 app.update(cx, |a, cx| {
                     cx.notify();
-                    a.net.vault.update(|l| l.retain(|o| o.key() != c.key())).map_err(vault_text)
+                    a.net
+                        .vault
+                        .update(|l| match l.iter().position(|o| *o == c) {
+                            Some(i) => {
+                                l.remove(i);
+                                Ok(())
+                            }
+                            None => Err(t!("connection-changed")),
+                        })
+                        .map_err(vault_text)?
                 })
             });
     }
@@ -473,11 +592,10 @@ impl Manager {
                 } else {
                     uc_vault::export_plain(&list)
                 };
-                let file = expand_home(&v.text("file"));
-                if file.exists() {
-                    return Err(t!("file-exists"));
-                }
-                write_atomic(&file, &data, true).map_err(|e| e.to_string())?;
+                write_new(&expand_home(&v.text("file")), &data).map_err(|e| match e.kind() {
+                    std::io::ErrorKind::AlreadyExists => t!("file-exists"),
+                    _ => e.to_string(),
+                })?;
                 info(t!("exported", count = list.len() as i64), window, cx);
                 Ok(())
             });
@@ -496,15 +614,18 @@ impl Manager {
                 }
                 app.update(cx, |a, _| a.net.vault.change_password(&p)).map_err(vault_text)?;
                 // The stored key opens nothing any more.
-                let _ = keychain::forget();
+                in_main(&app, cx, |_, window, cx| in_keychain(window, cx, keychain::forget));
                 Ok(())
             });
     }
 
     fn lock(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        // Without this the next use would unlock it again without a question.
-        let _ = keychain::forget();
-        self.app.update(cx, |a, _| a.net.vault.lock());
+        // Without this the next start would unlock it again without a question.
+        in_main(&self.app, cx, |_, window, cx| in_keychain(window, cx, keychain::forget));
+        self.app.update(cx, |a, _| {
+            a.net.locked = true;
+            a.net.vault.lock()
+        });
         window.remove_window();
     }
 }
@@ -568,15 +689,7 @@ fn connection_form(c: &Connection) -> Form {
             // Other protocols refuse to go around it, so it must not be hidden.
             move |v| protocol_of(v).is_ssh() || !v.text("jump").is_empty(),
             [
-                form::text(
-                    "jump",
-                    t!("jump-host"),
-                    match &c.jump {
-                        None => String::new(),
-                        Some(j) if j.port == 0 => format!("{}@{}", j.user, j.host),
-                        Some(j) => format!("{}@{}:{}", j.user, j.host, j.port),
-                    },
-                ),
+                form::text("jump", t!("jump-host"), jump.address()),
                 form::file("jump-key", t!("jump-key"), jump.key_file),
             ],
         )
@@ -855,11 +968,23 @@ fn import_form(app: Entity<Commander>, window: &mut Window, cx: &mut App) {
         .button("next", t!("next"))
         .open(window, cx, move |_, v, window, cx| {
             let file = expand_home(v.text("file").trim());
-            let data = std::fs::read(&file).map_err(|e| format!("{}: {e}", file.display()))?;
             let password = Some(v.text("password")).filter(|p| !p.is_empty());
-            let found = read_import(&file, &data, password.as_deref())?;
+            // The disk may be one of a server that does not answer.
+            let work = blocking(move || {
+                let data = std::fs::read(&file)
+                    .map_err(|e| VfsError::io(format!("{}: {e}", file.display())))?;
+                Ok(read_import(&file, &data, password.as_deref()))
+            });
             let app = app.clone();
-            window.defer(cx, move |window, cx| import_preview(app, found, window, cx));
+            window
+                .spawn(cx, async move |cx| {
+                    let r = work.await.map_err(|e| e.to_string()).flatten();
+                    let _ = cx.update(|window, cx| match r {
+                        Ok(found) => import_preview(app, found, window, cx),
+                        Err(e) => form::message(t!("cmd-import"), e, window, cx),
+                    });
+                })
+                .detach();
             Ok(())
         });
 }
@@ -931,18 +1056,24 @@ fn import_preview(app: Entity<Commander>, found: Found, window: &mut Window, cx:
         let new = found.connections.clone();
         let dirs = found.hotlist.clone();
         let (added, skipped) = app.update(cx, |a, cx| {
+            cx.notify();
+            let r = if new.is_empty() {
+                (0, 0)
+            } else {
+                a.net
+                    .vault
+                    .update(|l| Ok::<_, String>(uc_import::merge(l, new, mode)))
+                    .map_err(vault_text)??
+            };
             let before = a.config.hotlist.len();
             for d in dirs {
                 if !a.config.hotlist.contains(&d) {
                     a.config.hotlist.push(d);
                 }
             }
+            // Only what is stored counts.
             let hot = a.config.hotlist.len() - before;
-            if hot > 0 {
-                a.save_config(window, cx);
-            }
-            cx.notify();
-            let r = a.net.vault.update(|l| uc_import::merge(l, new, mode)).map_err(vault_text)?;
+            let hot = if hot > 0 && a.save_config(window, cx) { hot } else { 0 };
             Ok::<_, String>((r.0 + hot, r.1))
         })?;
         form::message(
@@ -1006,5 +1137,21 @@ mod tests {
         let e = read_import(Path::new("WinSCP.ini"), ws.as_bytes(), Some("no")).err();
         assert_eq!(e, Some(t!("import-wrong-master")));
         assert!(read_import(Path::new("WinSCP.ini"), ws.as_bytes(), None).is_ok());
+    }
+
+    /// Whatever was asked for last decides, and the program waits for it.
+    #[test]
+    fn work_with_the_keychain_keeps_its_order() {
+        let done = Arc::new(Mutex::new(Vec::new()));
+        for i in 0..5 {
+            let done = done.clone();
+            drop(with_keychain(move || {
+                std::thread::sleep(Duration::from_millis(20 - 4 * i));
+                done.lock().push(i);
+                Ok(())
+            }));
+        }
+        finish_keychain();
+        assert_eq!(*done.lock(), [0, 1, 2, 3, 4]);
     }
 }

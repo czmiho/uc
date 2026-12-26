@@ -251,6 +251,7 @@ impl Commander {
                 (name, ext) =
                     if p.brief { (e.display_name(), String::new()) } else { e.split_name() };
                 size = match p.size_of(e) {
+                    Some(n) if p.is_partial(e) => format!("≥ {}", format::file_size(n)),
                     Some(n) => format::file_size(n),
                     None if e.meta.kind.is_dir_like() => t!("dir-mark"),
                     None => String::new(),
@@ -585,11 +586,15 @@ impl Commander {
         let s = &self.sides[side];
         let p = s.tabs.current();
         let (all, sel) = (p.totals(false), p.totals(true));
+        let size = |t: &uc_core::panel::Totals| {
+            let more = if t.partial { "≥ " } else { "" };
+            format!("{more}{}", format::human_size(t.bytes))
+        };
         let text = if s.quick.is_empty() {
             t!(
                 "status-line",
-                bytes = format::human_size(sel.bytes),
-                all = format::human_size(all.bytes),
+                bytes = size(&sel),
+                all = size(&all),
                 files = sel.files as i64,
                 allfiles = all.files as i64,
                 dirs = sel.dirs as i64,

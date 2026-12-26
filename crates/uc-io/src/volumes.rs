@@ -85,7 +85,10 @@ fn answered(p: &Path) {
 /// All volumes. A dead server or a sleeping disk only lacks its details, it
 /// does not hold up the others.
 pub fn volumes() -> Vec<Volume> {
-    let mut all = platform::list_volumes();
+    detailed(platform::list_volumes(), platform::describe, PATIENCE)
+}
+
+fn detailed(mut all: Vec<Volume>, describe: fn(&mut Volume), patience: Duration) -> Vec<Volume> {
     let (tx, rx) = mpsc::channel();
     let mut waiting = HashSet::new();
     for (i, v) in all.iter().enumerate() {
@@ -94,7 +97,7 @@ pub fn volumes() -> Vec<Volume> {
         }
         let (mut v, path, tx) = (v.clone(), v.path.clone(), tx.clone());
         let started = std::thread::Builder::new().name("uc-volume".into()).spawn(move || {
-            platform::describe(&mut v);
+            describe(&mut v);
             answered(&v.path);
             let _ = tx.send((i, v));
         });
@@ -103,7 +106,7 @@ pub fn volumes() -> Vec<Volume> {
             Err(_) => answered(&path),
         }
     }
-    let end = Instant::now() + PATIENCE;
+    let end = Instant::now() + patience;
     while !waiting.is_empty() {
         let Ok((i, v)) = rx.recv_timeout(end.saturating_duration_since(Instant::now())) else {
             break;
@@ -174,6 +177,7 @@ pub(crate) fn run(program: &str, args: &[&std::ffi::OsStr]) -> io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::sync::atomic::{AtomicBool, AtomicU32, Ordering::Relaxed};
 
     #[test]
     fn deepest_volume_wins() {
@@ -186,12 +190,41 @@ mod tests {
     #[test]
     fn volumes_have_details() {
         let all = volumes();
-        let known = |all: &[Volume]| all.iter().filter(|v| v.space.is_some()).count();
-        assert!(known(&all) > 0, "{all:?}");
-        // Several windows and events ask at the same time.
-        let many: Vec<_> = (0..8).map(|_| std::thread::spawn(volumes)).collect();
+        assert!(all.iter().any(|v| v.space.is_some()), "{all:?}");
+    }
+
+    /// Several windows and events ask at the same time, and one server is dead.
+    #[test]
+    fn a_silent_disk_does_not_hold_up_the_others() {
+        static ANSWERS: AtomicBool = AtomicBool::new(false);
+        static ASKED: AtomicU32 = AtomicU32::new(0);
+        fn describe(v: &mut Volume) {
+            if v.path.ends_with("dead") {
+                ASKED.fetch_add(1, Relaxed);
+                while !ANSWERS.load(Relaxed) {
+                    std::thread::sleep(Duration::from_millis(1));
+                }
+            }
+            v.label = "known".into();
+        }
+        let ask = |patience| {
+            let list = ["/test/a", "/test/dead", "/test/b"].map(|p| Volume::new("?", p));
+            detailed(list.to_vec(), describe, patience)
+        };
+        let labels = |l: Vec<Volume>| l.into_iter().map(|v| v.label).collect::<Vec<_>>();
+        let some = Duration::from_millis(500);
+        let many: Vec<_> = (0..8).map(|_| std::thread::spawn(move || ask(some))).collect();
         for t in many {
-            assert_eq!(known(&t.join().unwrap()), known(&all));
+            assert_eq!(labels(t.join().unwrap()), ["known", "?", "known"]);
+        }
+        // Nobody waits for it again until it answers.
+        let (before, start) = (ASKED.load(Relaxed), Instant::now());
+        assert_eq!(labels(ask(Duration::from_secs(60))), ["known", "?", "known"]);
+        assert!(ASKED.load(Relaxed) == before && start.elapsed() < Duration::from_secs(30));
+        ANSWERS.store(true, Relaxed);
+        let end = Instant::now() + Duration::from_secs(30);
+        while labels(ask(Duration::from_secs(5))) != ["known"; 3] {
+            assert!(Instant::now() < end);
         }
     }
 }

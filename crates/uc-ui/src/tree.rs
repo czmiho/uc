@@ -37,6 +37,8 @@ pub struct Tree {
     hits: Vec<Dir>,
     work: Work,
     searching: bool,
+    /// Number of the search: the same text may be typed twice.
+    search: u64,
     /// Directories are being read, how many times over.
     loading: u32,
     error: Option<String>,
@@ -106,6 +108,7 @@ pub fn open(
         hits: Vec::new(),
         work: Work::default(),
         searching: false,
+        search: 0,
         loading: 0,
         error: None,
         scroll: UniformListScrollHandle::new(),
@@ -218,6 +221,7 @@ impl Tree {
 
     fn set_filter(&mut self, text: String, cx: &mut Context<Self>) {
         self.filter = text;
+        self.search += 1;
         self.hits.clear();
         self.work = Work::default();
         self.searching = !self.filter.is_empty();
@@ -249,7 +253,10 @@ impl Tree {
                 if !near && d == start {
                     continue;
                 }
-                for c in read(&vfs, &d, hidden, &[]).unwrap_or_default() {
+                let list = read(&vfs, &d, hidden, &[]).unwrap_or_default();
+                // It may have taken long.
+                ctx.check()?;
+                for c in list {
                     if fold(&c.name).contains(&text) {
                         let _ = tx.send_blocking(c.clone());
                         n += 1;
@@ -263,7 +270,7 @@ impl Tree {
                 }
             }
         });
-        let wanted = self.filter.clone();
+        let search = self.search;
         cx.spawn(async move |this, cx| {
             while let Ok(first) = rx.recv().await {
                 let mut new = vec![first];
@@ -271,7 +278,7 @@ impl Tree {
                     new.push(d);
                 }
                 let go_on = this.update(cx, |t, cx| {
-                    if t.filter != wanted {
+                    if t.search != search {
                         return false;
                     }
                     t.hits.append(&mut new);
@@ -285,7 +292,7 @@ impl Tree {
             }
             let _ = work.await;
             let _ = this.update(cx, |t, cx| {
-                if t.filter == wanted {
+                if t.search == search {
                     t.searching = false;
                     cx.notify();
                 }

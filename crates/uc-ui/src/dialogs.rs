@@ -10,7 +10,8 @@ use crate::{
 };
 use std::{collections::HashSet, path::PathBuf, sync::Arc};
 use uc_archive::{
-    ArchiveKind, ArchiveOptions, ArchiveVfs, Codec, PackOptions, pack as pack_files, update_zip,
+    ArchiveKind, ArchiveOptions, ArchiveVfs, Codec, Originals, PackOptions, pack as pack_files,
+    update_zip,
 };
 use uc_core::{
     FileEntry, FileKind, Vfs, VfsError, VfsErrorKind, VfsPath, VfsRef, VfsResult,
@@ -186,7 +187,7 @@ pub fn delete(
     if items.is_empty() {
         return;
     }
-    let archive = a.archives.get(&vfs.id()).cloned();
+    let archive = a.archive(&vfs);
     let no_trash = !permanent && !uc_ops::delete::has_trash(&*vfs, &items);
     // Nobody expects the file to be lost for good without a question.
     let sudden = no_trash && vfs.capabilities().trash;
@@ -199,9 +200,9 @@ pub fn delete(
             let (items, vfs) = (items.clone(), vfs.clone());
             if let Some(ar) = archive.clone() {
                 let paths: Vec<_> = items.iter().map(|e| e.path.clone()).collect();
-                return change_zip(a, title, ar, paths, None, false, side, window, cx);
+                return change_zip(a, title, ar, paths, None, false, side, Start::Now, window, cx);
             }
-            let queue = if vfs.capabilities().remote { vfs.id() } else { "local".into() };
+            let queue = uc_ops::queue_name(&[&vfs]);
             a.panel_mut(side).clear_selection();
             a.start_job(
                 title,
@@ -249,6 +250,7 @@ fn change_zip(
     add: Option<(VfsRef, Vec<FileEntry>, VfsPath)>,
     move_files: bool,
     side: usize,
+    start: Start,
     window: &mut Window,
     cx: &mut Context<Commander>,
 ) {
@@ -264,18 +266,26 @@ fn change_zip(
     };
     let ArchiveOptions { oem, .. } = a.archive_options(None);
     let id = archive.id();
+    // Data travels where the files come from, or where the archive is.
+    let mut places = vec![&archive.file().0];
+    places.extend(add.iter().map(|a| &a.0));
+    places.reverse();
+    let queue = uc_ops::queue_name(&places);
     a.panel_mut(side).clear_selection();
     a.start_job(
         title,
-        "local".into(),
-        Start::Now,
-        Show::Dialog,
+        queue,
+        start,
+        show(start),
         window,
         cx,
         move |ctx| {
             let (vfs, path) = archive.file();
-            let add = add.as_ref().map(|(v, items, dir)| (v, items.clone(), dir));
-            update_zip(ctx, vfs, path, &remove, add, oem, &options)
+            // The panel may show a linked directory.
+            let add = add.as_ref().map(|(v, items, dir)| (v, items, archive.stored_dir(dir)));
+            let add = add.as_ref().map(|(v, items, dir)| (*v, (*items).clone(), dir));
+            let remove = (!remove.is_empty()).then_some((&*archive, &remove[..]));
+            update_zip(ctx, vfs, path, remove, add, oem, &options)
         },
         move |a, _, w, cx| {
             a.reopen_archive(id, w, cx);
@@ -358,7 +368,7 @@ pub fn access_label() -> String {
 
 /// Files dropped from another program.
 pub fn drop_files(
-    a: &mut Commander,
+    _: &mut Commander,
     side: usize,
     to: (VfsRef, VfsPath),
     paths: Vec<PathBuf>,
@@ -366,16 +376,38 @@ pub fn drop_files(
     cx: &mut Context<Commander>,
 ) {
     use uc_core::Vfs as _;
-    let items: Vec<_> = paths
-        .into_iter()
-        .filter_map(|p| {
-            let p = VfsPath::local(p);
-            let meta = LocalVfs.symlink_metadata(&p).ok()?;
-            Some(FileEntry::new(p, meta))
-        })
-        .collect();
-    let Some(base) = items.first().and_then(|e| e.path.parent()) else { return };
-    transfer_items(a, Arc::new(LocalVfs), base, items, false, to, false, 1 - side, window, cx);
+    // They may come from a slow or a dead network disk.
+    let work = blocking(move || {
+        let (mut items, mut errors) = (Vec::new(), Vec::new());
+        for p in paths.into_iter().map(VfsPath::local) {
+            match LocalVfs.symlink_metadata(&p) {
+                Ok(m) => items.push(FileEntry::new(p, m)),
+                Err(e) => errors.push(e.to_string()),
+            }
+        }
+        Ok((items, errors))
+    });
+    cx.spawn_in(window, async move |this, cx| {
+        let r = work.await;
+        let _ = this.update_here(cx, |a, window, cx| {
+            let (items, errors) = match r {
+                Ok(r) => r,
+                Err(e) => return notify_error(e, window, cx),
+            };
+            if !errors.is_empty() {
+                let more = errors.len().saturating_sub(5);
+                let mut text = errors[..errors.len() - more].join("\n");
+                if more > 0 {
+                    text += &format!("\n{}", t!("and-more", count = more as i64));
+                }
+                notify_error(text, window, cx);
+            }
+            let Some(base) = items.first().and_then(|e| e.path.parent()) else { return };
+            let (from, other) = (Arc::new(LocalVfs), 1 - side);
+            transfer_items(a, from, base, items, false, to, false, other, window, cx);
+        });
+    })
+    .detach();
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -479,7 +511,7 @@ fn transfer_items(
                 if dst.local_path(&target).is_some() {
                     a.keep_value("copy-to", text.trim());
                 }
-                if let Some(ar) = a.archives.get(&dst.id()).cloned() {
+                if let Some(ar) = a.archive(&dst) {
                     if options.only.is_some() {
                         return form::message(verb, t!("only-files-not-here"), window, cx);
                     }
@@ -491,6 +523,7 @@ fn transfer_items(
                         Some((src, items, target)),
                         moving,
                         side,
+                        start,
                         window,
                         cx,
                     );
@@ -616,9 +649,10 @@ pub fn pack(a: &mut Commander, window: &mut Window, cx: &mut Context<Commander>)
             let start = if id == "queue" { Start::Queue } else { Start::Now };
             this.update(cx, |a, cx| {
                 a.panel_mut(side).clear_selection();
+                let queue = uc_ops::queue_name(&[&src, &dst]);
                 a.start_job(
                     title,
-                    "local".into(),
+                    queue,
                     start,
                     show(start),
                     window,
@@ -629,11 +663,16 @@ pub fn pack(a: &mut Commander, window: &mut Window, cx: &mut Context<Commander>)
                         };
                         // Files of several directories may have the same name.
                         let mut used = HashSet::new();
+                        let originals = Originals::new(ctx, &src, &items)?;
                         for e in items {
+                            ctx.check()?;
                             let name = e.name.to_string_lossy();
                             let mut to = format!("{name}.{ext}");
                             let mut i = 2;
-                            while !used.insert(fold(&to)) {
+                            // Nor may an archive replace something that is still
+                            // to be packed, such as `a` next to `a.zip`.
+                            while !used.insert(fold(&to)) || originals.contain(&dst, &dir.join(&to))
+                            {
                                 to = format!("{name} ({i}).{ext}");
                                 i += 1;
                             }
@@ -687,9 +726,10 @@ pub fn unpack(a: &mut Commander, window: &mut Window, cx: &mut Context<Commander
                 let transfer = a.transfer_options();
                 let title = t!("job-unpack", what = what(&items));
                 a.panel_mut(side).clear_selection();
+                let queue = uc_ops::queue_name(&[&src, &dst]);
                 a.start_job(
                     title,
-                    "local".into(),
+                    queue,
                     start,
                     show(start),
                     window,
@@ -699,7 +739,7 @@ pub fn unpack(a: &mut Commander, window: &mut Window, cx: &mut Context<Commander
                             ctx.set_current(e.display_name());
                             let ar =
                                 ArchiveVfs::open(&src, &e.path, options.clone(), &|| ctx.check())?;
-                            ar.check_password()?;
+                            ar.check_password(&|| ctx.check())?;
                             ar.warnings().iter().for_each(|w| ctx.warn(w.clone()));
                             let ar: VfsRef = Arc::new(ar);
                             ensure_dir(&dst, &to)?;
@@ -767,9 +807,10 @@ pub fn checksum(a: &mut Commander, window: &mut Window, cx: &mut Context<Command
             let (src, base, items, dst) = (src.clone(), base.clone(), items.clone(), dst.clone());
             let title = t!("job-checksum", what = what(&items));
             this.update(cx, |a, cx| {
+                let queue = uc_ops::queue_name(&[&src, &dst]);
                 a.start_job(
                     title,
-                    "local".into(),
+                    queue,
                     Start::Now,
                     Show::Dialog,
                     window,
@@ -836,9 +877,10 @@ fn ask_and_test(
     let result = Arc::new(parking_lot::Mutex::new(test.clone()));
     let out = result.clone();
     let first = test.next;
+    let queue = uc_ops::queue_name(&[&test.src]);
     a.start_job(
         t!("job-test", what = what(&test.items)),
-        "local".into(),
+        queue,
         Start::Now,
         Show::Dialog,
         window,
@@ -849,7 +891,7 @@ fn ask_and_test(
                 let r = (|| {
                     let ar =
                         ArchiveVfs::open(&test.src, &e.path, options.clone(), &|| ctx.check())?;
-                    ar.check_password()?;
+                    ar.check_password(&|| ctx.check())?;
                     uc_archive::test(ctx, &ar)
                 })();
                 let name = e.display_name();

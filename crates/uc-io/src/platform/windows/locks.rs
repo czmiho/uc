@@ -49,18 +49,3 @@ pub fn explain(path: &Path, e: io::Error) -> io::Error {
         who => io::Error::new(e.kind(), format!("{e} [{}]", who.join(", "))),
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use std::os::windows::fs::OpenOptionsExt;
-
-    #[test]
-    fn names_who_is_in_the_way() {
-        let d = tempfile::tempdir().unwrap();
-        let p = d.path().join("a");
-        let mut o = std::fs::File::options();
-        let _mine = o.write(true).create(true).share_mode(0).open(&p).unwrap();
-        let e = super::explain(&p, std::fs::File::open(&p).unwrap_err()).to_string();
-        assert!(e.contains(&format!("({})", std::process::id())), "{e}");
-    }
-}

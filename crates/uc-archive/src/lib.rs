@@ -14,7 +14,7 @@ mod vfs;
 
 pub use codec::Codec;
 pub use names::OemCodepage;
-pub use pack::{PackOptions, pack, update_zip};
+pub use pack::{Originals, PackOptions, pack, update_zip};
 pub use vfs::{ArchiveOptions, ArchiveVfs, test};
 
 /// Kind of container, or a single compressed file.

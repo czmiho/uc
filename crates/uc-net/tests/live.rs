@@ -5,10 +5,14 @@ mod common;
 
 use common::*;
 use std::{
+    collections::HashSet,
     io::{BufRead, BufReader, Write},
     net::TcpStream,
     path::PathBuf,
-    sync::{Arc, Mutex},
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicBool, Ordering::SeqCst},
+    },
     time::{Duration, Instant},
 };
 use uc_core::{VfsErrorKind as K, *};
@@ -32,11 +36,14 @@ impl Fault {
         Self(what.into(), server)
     }
     fn say(server: &str, what: &str) {
+        assert_eq!(Self::ask(server, what), "ok", "{server} {what}");
+    }
+    fn ask(server: &str, what: &str) -> String {
         let mut s = TcpStream::connect((host().unwrap(), 2900)).expect("control.py is not running");
         writeln!(s, "{server} {what}").unwrap();
         let mut answer = String::new();
         BufReader::new(s).read_line(&mut answer).unwrap();
-        assert_eq!(answer.trim(), "ok", "{server} {what}");
+        answer.trim().to_string()
     }
 }
 impl Drop for Fault {
@@ -234,8 +241,8 @@ fn data(n: usize) -> Vec<u8> {
     (0..n as u32).map(|i| (i.wrapping_mul(2_654_435_761) >> 13) as u8).collect()
 }
 
-/// Copies with patience and says how long it took and how many bytes moved.
-fn patient_copy(src: VfsRef, file: VfsPath, dst: VfsRef, dir: VfsPath) -> VfsResult<u64> {
+/// A copy with patience, and who watches it.
+fn patient(src: VfsRef, file: VfsPath, dst: VfsRef, dir: VfsPath) -> VfsResult<(Transfer, JobCtx)> {
     let meta = src.symlink_metadata(&file)?;
     let t = Transfer {
         items: vec![FileEntry::new(file, meta)],
@@ -255,8 +262,54 @@ fn patient_copy(src: VfsRef, file: VfsPath, dst: VfsRef, dir: VfsPath) -> VfsRes
         eprintln!("asked: {q:?}");
         Answer::Cancel
     });
-    t.run(&c)?;
-    Ok(0)
+    Ok((t, c))
+}
+
+/// `fault` breaks something as soon as `after` bytes are over, and that has to
+/// happen before the end.
+fn broken_copy(
+    (t, c): (Transfer, JobCtx),
+    after: u64,
+    fault: impl FnOnce() + Send,
+    repair: impl FnOnce() + Send,
+) -> VfsResult<()> {
+    let over = AtomicBool::new(false);
+    std::thread::scope(|s| {
+        let breaker = s.spawn(|| {
+            // SeaweedFS reads a whole part before it sends anything.
+            let end = Instant::now() + Duration::from_secs(90);
+            while c.job.progress().bytes_done < after && !over.load(SeqCst) {
+                assert!(Instant::now() < end, "nothing is moving");
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            fault();
+            let early = over.load(SeqCst);
+            repair();
+            assert!(!early, "over before anything broke");
+        });
+        let r = t.run(&c);
+        over.store(true, SeqCst);
+        eprintln!("{r:?} {:?}", c.job.log());
+        breaker.join().unwrap();
+        r
+    })
+}
+
+/// Transfers that Nextcloud keeps in parts at the moment. Only one run of these
+/// tests at a time may use the servers.
+fn parts() -> HashSet<String> {
+    let answer = Fault::ask("nextcloud", "parts");
+    let list = answer.strip_prefix("parts:").unwrap_or_else(|| panic!("{answer}"));
+    list.split_whitespace().map(String::from).collect()
+}
+
+/// Nothing of these stays, at most a moment later.
+fn vanish(what: &str, left: impl Fn() -> bool) {
+    let start = Instant::now();
+    while left() {
+        assert!(start.elapsed() < Duration::from_secs(40), "{what}: parts are left");
+        std::thread::sleep(Duration::from_millis(200));
+    }
 }
 
 /// Something breaks in the middle of a transfer, comes back, and the file is
@@ -267,16 +320,27 @@ fn survives(server: &'static str, port: u16, protocol: Protocol, what: &'static 
     let (v, d) = l.place(&format!("vypadek-{what}-{protocol:?}"));
     let local: VfsRef = Arc::new(uc_io::LocalVfs);
     let here = tempfile::tempdir().unwrap();
-    let bytes = data(7_000_000);
+    // These collect a whole part before they send anything.
+    let part = match port {
+        SEAWEEDFS | GARAGE => 8 << 20,
+        NEXTCLOUD => 16 << 20,
+        _ => 0,
+    };
+    let bytes = data(part * 2 + 7_000_000);
     std::fs::write(here.path().join("up.bin"), &bytes).unwrap();
+    let before = if port == NEXTCLOUD { parts() } else { HashSet::new() };
     std::fs::create_dir(here.path().join("down")).unwrap();
     for up in [true, false] {
+        if !up && part > 0 {
+            // No need to wait for all of it again.
+            let over = CreateOptions { overwrite: true, ..Default::default() };
+            write(&*v, &d.join("up.bin"), over, &bytes[..7_000_000]).unwrap();
+        }
         // About a megabyte per second.
         Fault::say(server, "slow");
         let _whole = Fault("slow".into(), server);
-        let breaker = std::thread::spawn(move || {
-            std::thread::sleep(Duration::from_millis(2500));
-            Fault::say(server, what);
+        let fault = || Fault::say(server, what);
+        let repair = || {
             std::thread::sleep(Duration::from_millis(5000));
             match what {
                 "stop" => Fault::say(server, "start"),
@@ -284,36 +348,31 @@ fn survives(server: &'static str, port: u16, protocol: Protocol, what: &'static 
                 _ => {}
             }
             Fault::say(server, "ok");
-        });
-        let start = Instant::now();
-        let r = if up {
-            patient_copy(
-                local.clone(),
-                VfsPath::local(here.path().join("up.bin")),
-                v.clone(),
-                d.clone(),
-            )
-        } else {
-            patient_copy(
-                v.clone(),
-                d.join("up.bin"),
-                local.clone(),
-                VfsPath::local(here.path().join("down")),
-            )
         };
+        let start = Instant::now();
+        let down = VfsPath::local(here.path().join("down"));
+        let copy = if up {
+            let from = VfsPath::local(here.path().join("up.bin"));
+            patient(local.clone(), from, v.clone(), d.clone())
+        } else {
+            patient(v.clone(), d.join("up.bin"), local.clone(), down)
+        };
+        let after = if up { part as u64 + 1_000_000 } else { 1_000_000 };
+        let r = broken_copy(copy.unwrap(), after, fault, repair);
         let took = start.elapsed();
-        breaker.join().unwrap();
-        assert!(took > Duration::from_millis(2500), "over before anything broke: {took:?}");
         r.unwrap_or_else(|e| panic!("{what} {}: {e}", if up { "up" } else { "down" }));
         eprintln!("{server} {what} up={up}: {took:?}");
         if up {
             assert!(read(&*v, &d.join("up.bin"), 0).unwrap() == bytes, "{what} up");
         } else {
-            assert!(std::fs::read(here.path().join("down/up.bin")).unwrap() == bytes);
+            assert!(std::fs::read(here.path().join("down/up.bin")).unwrap() == bytes[..7_000_000]);
         }
     }
     let left: Vec<_> = v.read_dir(&d).unwrap().iter().map(|e| e.display_name()).collect();
     assert_eq!(left, ["up.bin"]);
+    if port == NEXTCLOUD {
+        vanish("nextcloud", || parts().difference(&before).next().is_some());
+    }
     v.remove_file(&d.join("up.bin")).unwrap();
     v.remove_dir(&d).unwrap();
 }
@@ -447,7 +506,10 @@ fn no_room(server: &'static str, port: u16, protocol: Protocol) {
     let local: VfsRef = Arc::new(uc_io::LocalVfs);
     let file = VfsPath::local(here.path().join("velky"));
     let full = home.join("full");
-    let e = quickly(20, || patient_copy(local.clone(), file.clone(), v.clone(), full.clone()));
+    let e = quickly(20, || {
+        let (t, c) = patient(local.clone(), file.clone(), v.clone(), full.clone())?;
+        t.run(&c)
+    });
     assert!(e.is_cancelled(), "{server}: {e}");
     let e = quickly(20, || write(&*v, &full.join("x"), Default::default(), &data(3_000_000)));
     assert!(matches!(e.kind, K::NoSpace | K::Io), "{server}: {:?} {e}", e.kind);
@@ -619,20 +681,20 @@ fn copies_from_a_share_survive_its_server() {
         Fault::say("samba", make);
         let name = make;
         Fault::say("samba", "slow");
-        let breaker = std::thread::spawn(move || {
-            std::thread::sleep(Duration::from_millis(2500));
-            Fault::say("samba", what);
+        let fault = || Fault::say("samba", what);
+        let repair = || {
             std::thread::sleep(Duration::from_millis(4000));
             if what == "pause" {
                 Fault::say("samba", "unpause");
             }
             Fault::say("samba", "ok");
-        });
+        };
         let start = Instant::now();
         let from = VfsPath::local(share.join(name));
-        let r = patient_copy(local.clone(), from, local.clone(), VfsPath::local(here.path()));
+        let to = VfsPath::local(here.path());
+        let copy = patient(local.clone(), from, local.clone(), to).unwrap();
+        let r = broken_copy(copy, 1_000_000, fault, repair);
         eprintln!("{what}: {:?} {r:?}", start.elapsed());
-        breaker.join().unwrap();
         r.unwrap();
         assert!(std::fs::read(here.path().join(name)).unwrap() == bytes, "{what}");
         assert_eq!(std::fs::read_dir(here.path()).unwrap().count(), 1, "nothing is left behind");
@@ -666,10 +728,12 @@ fn s3_only(server: &'static str, port: u16, protocol: Protocol) {
     };
     let (new, over) =
         (CreateOptions::default(), CreateOptions { overwrite: true, ..Default::default() });
+    // With a known size the parts are the smallest ones.
+    let known = |o: CreateOptions, n: usize| CreateOptions { size_hint: Some(n as u64), ..o };
     // In parts, with a last one that is not full, and exactly full ones.
-    for size in [30_000_001, 16 << 20, 8 << 20] {
+    for size in [30_000_001, (16 << 20) + 1, 16 << 20, 8 << 20] {
         let bytes = data(size);
-        write(&*v, &d.join("parts"), over, &bytes).unwrap();
+        write(&*v, &d.join("parts"), known(over, size), &bytes).unwrap();
         assert!(read(&*v, &d.join("parts"), 0).unwrap() == bytes, "{server} {size}");
         let end = read(&*v, &d.join("parts"), size as u64 - 7).unwrap();
         assert_eq!(end, bytes[size - 7..]);
@@ -681,21 +745,30 @@ fn s3_only(server: &'static str, port: u16, protocol: Protocol) {
     let e = v.copy_file(&d.join("parts"), &d.join("kopie č. 1 + #"), false).unwrap_err();
     assert_eq!(e.kind, K::AlreadyExists);
     // Parts of a file that nobody wants do not stay.
-    let mut w = v.create(&d.join("dropped"), new).unwrap();
+    let mut w = v.create(&d.join("dropped"), known(new, 20 << 20)).unwrap();
     w.write_all(&data(20 << 20)).unwrap();
+    let pending = |name: &str| -> HashSet<String> {
+        let all = raw("GET", "?uploads=", &[]);
+        assert!(all.contains("ListMultipartUploadsResult"), "{all}");
+        let within = |u: &str, tag: &str| {
+            u.split(&format!("<{tag}>")).nth(1).unwrap().split('<').next().unwrap().to_string()
+        };
+        let key = d.join(name).as_posix().unwrap().trim_start_matches('/').to_string();
+        let all = all.split("<Upload>").skip(1).map(|u| (within(u, "Key"), within(u, "UploadId")));
+        all.filter(|(k, _)| *k == key).map(|(_, id)| id).collect()
+    };
+    let started = pending("dropped");
+    assert_eq!(started.len(), 1, "{server}: nothing was sent in parts");
     drop(w);
-    let start = Instant::now();
-    while raw("GET", "?uploads=", &[]).contains("<Upload>") {
-        assert!(start.elapsed() < Duration::from_secs(20), "{server}: parts are left");
-        std::thread::sleep(Duration::from_millis(100));
-    }
+    vanish(server, || pending("dropped").intersection(&started).next().is_some());
     // Somebody creates the file while we are writing it.
     for size in [10, 20 << 20] {
-        let mut w = v.create(&d.join("race"), new).unwrap();
+        let mut w = v.create(&d.join("race"), known(new, size)).unwrap();
         w.write_all(&data(size)).unwrap();
         write(&*v, &d.join("race"), new, b"first").unwrap();
         assert_eq!(w.finish().unwrap_err().kind, K::AlreadyExists, "{server} {size}");
         assert_eq!(read(&*v, &d.join("race"), 0).unwrap(), b"first");
+        vanish(server, || !pending("race").is_empty());
         v.remove_file(&d.join("race")).unwrap();
     }
     // A directory lives on when its last file goes away.
@@ -731,6 +804,18 @@ fn s3_only(server: &'static str, port: u16, protocol: Protocol) {
     assert!(names.iter().map(|(n, d)| (n.as_str(), *d)).eq(want.iter().copied()), "{names:?}");
     if weird {
         assert_eq!(v.remove_dir(&d.join("odd")).unwrap_err().kind, K::DirectoryNotEmpty);
+        // Nobody knows which of the two is meant.
+        let both = d.join("odd").join("both");
+        for r in [
+            v.remove_file(&both),
+            v.remove_dir(&both),
+            v.rename(&both, &d.join("c"), true),
+            v.symlink_metadata(&both).map(drop),
+            write(&*v, &both, over, b"y"),
+        ] {
+            assert_eq!(r.unwrap_err().kind, K::Unsupported);
+        }
+        assert_eq!(read(&*v, &both.join("in"), 0).unwrap(), b"x");
     }
     for k in odd {
         raw("DELETE", k, &[]);
@@ -893,9 +978,17 @@ fn special_nextcloud() {
 
     // Given up in the middle; the old file must survive.
     let bytes = data(20_000_000);
+    let before = parts();
+    let ours = || -> HashSet<_> { parts().difference(&before).cloned().collect() };
+    let gone = |what: &str, started: &HashSet<String>| {
+        vanish(what, || parts().intersection(started).next().is_some());
+    };
     let mut w = v.create(&file, hint(20_000_000)).unwrap();
     w.write_all(&bytes).unwrap();
+    let started = ours();
+    assert_eq!(started.len(), 1, "nothing was sent in parts");
     drop(w);
+    gone("given up", &started);
     assert_eq!(read(&*v, &file, 0).unwrap(), b"old");
     // Replacing keeps what belongs to the file.
     let second = d.join("druhý");
@@ -909,14 +1002,18 @@ fn special_nextcloud() {
     // Nor is anything else left behind.
     let mut w = v.create(&file, over).unwrap();
     w.write_all(&data(40_000_000)).unwrap();
+    let started = ours();
+    assert_eq!(started.len(), 1, "nothing was sent in parts");
     drop(w);
-    std::thread::sleep(Duration::from_secs(3));
-    Fault::say("nextcloud", "no-parts");
+    gone("of unknown size", &started);
     // Somebody was faster.
     let mut w = v.create(&d.join("race"), CreateOptions::default()).unwrap();
-    w.write_all(b"second").unwrap();
+    w.write_all(&bytes).unwrap();
+    let started = ours();
+    assert_eq!(started.len(), 1, "nothing was sent in parts");
     write(&*v, &d.join("race"), over, b"first").unwrap();
     assert_eq!(w.finish().unwrap_err().kind, K::AlreadyExists);
+    gone("race", &started);
     assert_eq!(read(&*v, &d.join("race"), 0).unwrap(), b"first");
     // The address that older instructions give.
     let c = Connection { location: "remote.php/webdav".into(), ..l.c.clone() };

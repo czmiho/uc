@@ -607,7 +607,7 @@ impl Commander {
     }
 
     pub fn hotlist_menu(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.update_config();
+        self.update_config(window, cx);
         let side = self.active;
         fn insert(level: &mut Vec<Entry>, name: &str, e: Entry) {
             match name.split_once('/') {
@@ -626,17 +626,20 @@ impl Commander {
         }
         let mut entries = Vec::new();
         for h in &self.config.hotlist {
-            let path = h.path.clone();
+            let (path, exact) = (h.path.clone(), h.exact());
             let last = h.name.rsplit('/').next().unwrap_or(&h.name).to_string();
-            let e =
-                item(last, h.path.clone(), false, move |a, w, cx| a.go_local(side, &path, w, cx));
+            let shown = exact.as_ref().map_or_else(|| h.path.clone(), |p| p.to_string());
+            let e = item(last, shown, false, move |a, w, cx| match exact.clone() {
+                Some(p) => a.go_to_local(side, p, w, cx),
+                None => a.go_local(side, &path, w, cx),
+            });
             insert(&mut entries, &h.name, e);
         }
         if !entries.is_empty() {
             entries.push(Entry::Separator);
         }
         if let Some(d) = self.local_dir(side) {
-            let text = d.to_string_lossy().into_owned();
+            let text = HotDir::text(&d);
             if self.config.hotlist.iter().any(|h| h.path == text) {
                 entries.push(item(t!("hotlist-remove"), "", false, move |a, w, cx| {
                     a.config.hotlist.retain(|h| h.path != text);
@@ -694,10 +697,7 @@ fn add_hot(dir: PathBuf, window: &mut Window, cx: &mut Context<Commander>) {
         .button("ok", t!("ok"))
         .open(window, cx, move |_, v, window, cx| {
             this.update(cx, |a, cx| {
-                a.config.hotlist.push(HotDir {
-                    name: v.text("name"),
-                    path: dir.to_string_lossy().into_owned(),
-                });
+                a.config.hotlist.push(HotDir { name: v.text("name"), path: HotDir::text(&dir) });
                 a.save_config(window, cx);
             });
             Ok(())

@@ -8,7 +8,7 @@ use crate::{
 };
 use component::menu::DropdownMenu as _;
 use std::{
-    cell::Cell,
+    cell::{Cell, RefCell},
     collections::HashMap,
     io::Read,
     ops::Range,
@@ -19,7 +19,7 @@ use syntect::{
     easy::HighlightLines, highlighting::ThemeSet, parsing::SyntaxSet, util::LinesWithEndings,
 };
 use uc_core::{
-    FileEntry, FileKind, ReadSeek, Vfs, VfsError, VfsPath, VfsRef, VfsResult, format,
+    FileEntry, FileKind, FileMetadata, ReadSeek, Vfs, VfsError, VfsPath, VfsRef, VfsResult, format,
     text::TextEncoding,
     viewer::{HEX_WIDTH, ViewLine, ViewMode, Viewer, parse_hex},
 };
@@ -45,7 +45,8 @@ type LocalCopy = Option<Arc<TempPath>>;
 enum Content {
     Nothing,
     Loading,
-    File(Box<Viewer>, Paint, LocalCopy),
+    /// With the file as it was when it was opened.
+    File(Box<Viewer>, Paint, LocalCopy, FileMetadata),
     Image(Arc<Image>),
     Message(String),
 }
@@ -66,16 +67,33 @@ pub struct Lister {
     focus: FocusHandle,
     area: Rc<Cell<Bounds<Pixels>>>,
     lines: Vec<ViewLine>,
-    needle: Vec<u8>,
-    ignore_case: bool,
+    /// Where they were drawn the last time.
+    drawn: Rc<RefCell<Vec<Bounds<Pixels>>>>,
+    asked: Option<Asked>,
     found: Option<Range<u64>>,
     /// First and last selected line, as byte ranges.
     selection: Option<(Range<u64>, Range<u64>)>,
 }
 
+/// What to find, as the user has typed it.
+#[derive(Clone)]
+struct Asked {
+    text: String,
+    hex: bool,
+    case: bool,
+}
+
 enum Place {
     Part(f64),
     Byte(u64),
+}
+
+impl Asked {
+    /// `None` when there is nothing to look for in this encoding.
+    fn bytes(&self, e: TextEncoding) -> Option<Vec<u8>> {
+        let b = if self.hex { parse_hex(&self.text) } else { e.encode(&self.text) };
+        b.filter(|b| !b.is_empty())
+    }
 }
 
 /// `50 %`, `1234` or `0x4d2`.
@@ -149,8 +167,11 @@ fn load(ctx: &JobCtx, vfs: &VfsRef, e: &FileEntry, how: How) -> VfsResult<Conten
         return Ok(Content::Message(t!("quick-view-large")));
     }
     let mut copy: LocalCopy = None;
-    if remote {
-        match fetch(ctx, vfs, &e.path, if how.quick { MAX_QUICK } else { u64::MAX })? {
+    // From an archive, too: unpacking has to end when the user goes on, and
+    // searching must not unpack it again.
+    if remote || !vfs.capabilities().random_access {
+        let max = if remote && how.quick { MAX_QUICK } else { u64::MAX };
+        match fetch(ctx, vfs, &e.path, max)? {
             Some(c) => copy = Some(Arc::new(c)),
             None => return Ok(Content::Message(t!("quick-view-large"))),
         }
@@ -174,7 +195,7 @@ fn load(ctx: &JobCtx, vfs: &VfsRef, e: &FileEntry, how: How) -> VfsResult<Conten
     } else {
         Paint::new()
     };
-    Ok(Content::File(Box::new(v), paint, copy))
+    Ok(Content::File(Box::new(v), paint, copy, meta))
 }
 
 fn source(vfs: &VfsRef, e: &FileEntry, copy: &LocalCopy) -> VfsResult<Box<dyn ReadSeek>> {
@@ -235,8 +256,8 @@ impl Lister {
             focus: cx.focus_handle(),
             area: Rc::default(),
             lines: Vec::new(),
-            needle: Vec::new(),
-            ignore_case: true,
+            drawn: Rc::default(),
+            asked: None,
             found: None,
             selection: None,
         }
@@ -321,6 +342,10 @@ impl Lister {
             .and_then(|i| self.siblings.get(i))
             .cloned();
         if let (Some(n), Some(v)) = (next, self.vfs.clone()) {
+            // The user may have left the server while this window was open.
+            if let Some(app) = &self.app {
+                app.update(cx, |a, _| a.net.is_open_again(&v));
+            }
             window.set_window_title(&format!("{}{}", v.label(), n.path));
             self.show(Some((v, n)), window, cx);
         }
@@ -504,18 +529,19 @@ impl Lister {
     fn find_dialog(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Content::File(v, ..) = &self.content else { return };
         let (encoding, this) = (v.encoding, cx.entity());
+        let old =
+            self.asked.clone().unwrap_or(Asked { text: String::new(), hex: false, case: false });
         Form::new(t!("find"))
-            .field(form::text("text", t!("find-text"), String::from_utf8_lossy(&self.needle)))
-            .field(form::check("hex", t!("find-hex"), false))
-            .field(form::check("case", t!("case-sensitive"), !self.ignore_case))
+            .field(form::text("text", t!("find-text"), old.text))
+            .field(form::check("hex", t!("find-hex"), old.hex))
+            .field(form::check("case", t!("case-sensitive"), old.case))
             .button("ok", t!("find"))
             .open(window, cx, move |_, v, window, cx| {
-                let s = v.text("text");
-                let hex = v.flag("hex");
-                let needle = if hex { parse_hex(&s) } else { encoding.encode(&s) };
-                let needle = needle.filter(|n| !n.is_empty()).ok_or_else(|| t!("invalid-value"))?;
+                let (hex, case) = (v.flag("hex"), v.flag("case"));
+                let asked = Asked { text: v.text("text"), hex, case };
+                asked.bytes(encoding).ok_or_else(|| t!("invalid-value"))?;
                 this.update(cx, |l, cx| {
-                    (l.needle, l.ignore_case, l.found) = (needle, !hex && !v.flag("case"), None);
+                    (l.asked, l.found) = (Some(asked), None);
                     l.find_next(window, cx);
                 });
                 Ok(())
@@ -523,14 +549,15 @@ impl Lister {
     }
 
     fn find_next(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.needle.is_empty() {
+        // The encoding may be another one by now.
+        let bytes = |a: &Asked| Some((a.bytes(self.encoding()?)?, !a.hex && !a.case));
+        let Some((needle, ignore_case)) = self.asked.as_ref().and_then(bytes) else {
             return self.find_dialog(window, cx);
-        }
+        };
         let (Some(vfs), Some(e)) = (self.vfs.clone(), self.entry.clone()) else { return };
-        let Content::File(v, _, copy) = &self.content else { return };
-        let copy = copy.clone();
+        let Content::File(v, _, copy, seen) = &self.content else { return };
+        let (copy, seen) = (copy.clone(), seen.clone());
         let from = self.found.as_ref().map_or(v.offset, |f| f.start + 1);
-        let (needle, ignore_case) = (self.needle.clone(), self.ignore_case);
         let len = needle.len() as u64;
         self.request += 1;
         let request = self.request;
@@ -539,7 +566,20 @@ impl Lister {
         let ctx = self.work.ctx();
         let work = blocking(move || {
             let mut v = Viewer::new(source(&vfs, &e, &copy)?)?;
-            v.find(&needle, from, ignore_case, &|| ctx.is_cancelled())
+            // Places in another file would mean nothing in the one on the screen.
+            // A log may grow, but another file is another one, even of the same
+            // size and time.
+            if copy.is_none() {
+                let now = vfs.metadata(&e.path)?;
+                let same = match (now.id, seen.id) {
+                    (Some(a), Some(b)) => a == b,
+                    _ => now.is_same_file(&seen),
+                };
+                if !same {
+                    return Ok(Err(()));
+                }
+            }
+            Ok(Ok(v.find(&needle, from, ignore_case, &|| ctx.is_cancelled())?))
         });
         cx.spawn_in(window, async move |this, cx| {
             let r = work.await;
@@ -548,14 +588,19 @@ impl Lister {
                     return;
                 }
                 match r {
-                    Ok(Some(at)) => {
+                    Ok(Err(())) => {
+                        (l.found, l.selection) = (None, None);
+                        l.reload(true, None, window, cx);
+                        info(t!("error-replaced"), window, cx);
+                    }
+                    Ok(Ok(Some(at))) => {
                         l.found = Some(at..at + len);
                         l.viewer(cx, |v, page| {
                             v.seek_line_containing(at)?;
                             v.scroll(-(page as i64 / 3))
                         });
                     }
-                    Ok(None) => info(t!("not-found"), window, cx),
+                    Ok(Ok(None)) => info(t!("not-found"), window, cx),
                     Err(e) => notify_error(e, window, cx),
                 }
             });
@@ -590,7 +635,9 @@ impl Lister {
 
     /// Bytes of the line at this height.
     fn line_at(&self, y: Pixels) -> Option<Range<u64>> {
-        let i = ((y - self.area.get().origin.y) / LINE).max(0.) as usize;
+        // A wrapped line takes several rows.
+        let drawn = self.drawn.borrow();
+        let i = drawn.iter().take_while(|b| b.bottom() <= y).count();
         let i = i.min(self.lines.len().checked_sub(1)?);
         let Content::File(v, ..) = &self.content else { return None };
         Some(self.lines[i].offset..self.lines.get(i + 1).map_or(v.size, |n| n.offset))
@@ -632,9 +679,11 @@ impl Lister {
         cx.notify();
     }
 
-    fn line(&self, l: &ViewLine, hex: bool, paint: &Paint, c: &Colors) -> Div {
+    fn line(&self, l: &ViewLine, text: Option<TextEncoding>, paint: &Paint, c: &Colors) -> Div {
+        let hex = text.is_none();
         // Several spans may start where another one ends, never overlapping.
         let clip = |r: &Range<usize>| {
+            let r = l.text_range(text?, r.clone());
             let end = r.end.min(l.text.len());
             (r.start < end && l.text.is_char_boundary(r.start) && l.text.is_char_boundary(end))
                 .then_some(r.start..end)
@@ -652,7 +701,7 @@ impl Lister {
             .selection
             .as_ref()
             .is_some_and(|(a, b)| l.offset >= a.start.min(b.start) && l.offset < a.end.max(b.end));
-        let len = if hex { HEX_WIDTH } else { l.text.len().max(1) as u64 };
+        let len = l.bytes.len().max(1) as u64;
         let hit = self.found.as_ref().filter(|f| f.start < l.offset + len && f.end > l.offset);
         if let Some(f) = hit.filter(|_| !hex) {
             let r = f.start.saturating_sub(l.offset) as usize..(f.end - l.offset) as usize;
@@ -716,15 +765,18 @@ impl Render for Lister {
                     let kind = if hex { "Hex" } else { v.encoding.name() };
                     status +=
                         &format!("   {} B   {kind}   {:.0} %", format::grouped(v.size), at * 100.);
-                    let Content::File(_, paint, _) = &self.content else { unreachable!() };
+                    let text = (!hex).then_some(v.encoding);
+                    let Content::File(_, paint, ..) = &self.content else { unreachable!() };
                     let lines: Vec<_> =
-                        self.lines.iter().map(|l| self.line(l, hex, paint, &c)).collect();
+                        self.lines.iter().map(|l| self.line(l, text, paint, &c)).collect();
+                    let drawn = self.drawn.clone();
                     div()
                         .font_family(cx.theme().mono_font_family.clone())
                         .text_size(px(13.))
                         .line_height(LINE)
                         .pl_1()
                         .ml(px(-self.shift))
+                        .on_children_prepainted(move |b, _, _| *drawn.borrow_mut() = b)
                         .children(lines)
                 }
                 Err(e) => div().p_4().text_color(c.error).child(e.to_string()),

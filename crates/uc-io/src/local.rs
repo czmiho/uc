@@ -37,6 +37,7 @@ impl Vfs for LocalVfs {
         VfsCapabilities {
             write: true,
             rename: true,
+            rename_copies: false,
             symlink: true,
             chmod: cfg!(unix),
             chown: cfg!(unix),
@@ -74,7 +75,7 @@ impl Vfs for LocalVfs {
                 // Deleted since it was listed.
                 Err(e) if e.kind() == io::ErrorKind::NotFound => continue,
                 // Still show what cannot be examined.
-                Err(_) => FileMetadata::new(FileKind::Other, 0),
+                Err(_) => FileMetadata { unknown: true, ..FileMetadata::new(FileKind::Other, 0) },
             };
             out.push(FileEntry::new(VfsPath::Local(p), meta));
         }
@@ -333,7 +334,10 @@ pub fn append(
             let n = match from.read(&mut buf) {
                 Ok(0) => return Ok(f.sync_all()?),
                 Ok(n) => n,
-                Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
+                Err(e) if e.kind() == io::ErrorKind::Interrupted => {
+                    step(0)?;
+                    continue;
+                }
                 Err(e) => return Err(e.into()),
             };
             // Counted first: a part of it may be there when this fails.

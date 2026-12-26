@@ -228,6 +228,7 @@ connection-edit = Modifier…
 connection-copy = Dupliquer…
 connection-delete = Supprimer la connexion { $name } ?
 connection-exists = Une connexion de ce nom existe déjà dans le dossier.
+connection-changed = La connexion a été modifiée ou supprimée entre-temps, rien n’a donc été enregistré.
 connection-name = Nom :
 connection-folder = Dossier (Travail/Serveurs) :
 no-connections = Aucune connexion.
@@ -371,6 +372,7 @@ same-content = Même contenu
 search-start = Lancer la recherche
 search-status = Trouvés : { $found }   fichiers : { $files }   répertoires : { $dirs }   illisibles : { $errors }
 search-finished = La recherche est terminée, trouvés : { $count }. Cliquez pour afficher les résultats.
+search-stopped = La recherche n’est pas allée jusqu’au bout, trouvés jusqu’ici : { $count }. Cliquez pour afficher les résultats.
 go-to-file = Aller au fichier
 feed-to-listbox = Vers le panneau
 

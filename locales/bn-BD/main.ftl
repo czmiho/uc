@@ -228,6 +228,7 @@ connection-edit = সম্পাদনা…
 connection-copy = অনুলিপি…
 connection-delete = সংযোগ { $name } মুছবেন?
 connection-exists = এই নামের একটি সংযোগ ফোল্ডারে আগে থেকেই আছে।
+connection-changed = এই সংযোগটি ইতিমধ্যে বদলানো বা মুছে ফেলা হয়েছে, তাই কিছু সংরক্ষণ করা হয়নি।
 connection-name = নাম:
 connection-folder = ফোল্ডার (কাজ/সার্ভার):
 no-connections = কোনো সংযোগ নেই।
@@ -371,6 +372,7 @@ same-content = একই বিষয়বস্তু
 search-start = অনুসন্ধান শুরু
 search-status = পাওয়া গেছে: { $found }   ফাইল: { $files }   ডিরেক্টরি: { $dirs }   পড়া যায়নি: { $errors }
 search-finished = অনুসন্ধান শেষ, পাওয়া গেছে: { $count }। ফলাফল দেখতে ক্লিক করুন।
+search-stopped = অনুসন্ধান শেষ হয়নি, এ পর্যন্ত পাওয়া গেছে: { $count }। ফলাফল দেখতে ক্লিক করুন।
 go-to-file = ফাইলে যান
 feed-to-listbox = প্যানেলে দেখান
 

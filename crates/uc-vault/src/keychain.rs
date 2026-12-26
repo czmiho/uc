@@ -20,6 +20,10 @@ pub fn load() -> Result<Zeroizing<String>, VaultError> {
     entry()?.get_password().map(Zeroizing::new).map_err(err)
 }
 
+/// It is fine when there was none.
 pub fn forget() -> Result<(), VaultError> {
-    entry()?.delete_credential().map_err(err)
+    match entry()?.delete_credential() {
+        Err(keyring::Error::NoEntry) => Ok(()),
+        r => r.map_err(err),
+    }
 }

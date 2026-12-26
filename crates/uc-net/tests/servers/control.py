@@ -46,15 +46,18 @@ WORDS = {
     # Of Nextcloud. Its example files take most of it.
     'quota': 'cd /var/www/html && su -s /bin/sh www-data -c "php occ user:setting joe files quota 80MB"',
     'no-quota': 'cd /var/www/html && su -s /bin/sh www-data -c "php occ user:setting joe files quota none"',
-    # Are all the parts of files gone that Nextcloud keeps aside?
-    'no-parts': 'test -z "$(ls /var/www/html/data/joe/uploads)"',
+    # Directories where Nextcloud keeps the parts of files.
+    'parts': 'cd /var/www/html/data/joe && mkdir -p uploads && ls uploads',
     'fill': 'head -c 4900000 /dev/zero > /home/joe/full/filler; true',
 }
 
 class Handler(socketserver.StreamRequestHandler):
     def handle(self):
         m = re.fullmatch(r'([a-z]+) ([a-z-]+)', self.rfile.readline(100).decode('ascii', 'replace').strip())
-        if m and m[2] in WORDS:
+        if m and m[2] == 'parts':
+            r = subprocess.run(['docker', 'exec', f'uc-{m[1]}', 'sh', '-c', WORDS['parts']], capture_output=True, text=True)
+            answer = ' '.join(['parts:', *r.stdout.split()]) if r.returncode == 0 else 'failed: ' + r.stderr.strip().replace('\n', ' ')
+        elif m and m[2] in WORDS:
             answer = sh(m[1], WORDS[m[2]])
         elif m and m[2] in ('stop', 'start', 'pause', 'unpause', 'restart'):
             r = subprocess.run(['docker', m[2], *(['-t', '1'] if m[2] in ('stop', 'restart') else []), f'uc-{m[1]}'], capture_output=True)

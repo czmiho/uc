@@ -111,6 +111,12 @@ pub fn connect(
             d => format!("{}/{}", home.trim_end_matches('/'), d.trim_start_matches("~/")),
         })
     };
+    if c.jump.is_some() && !c.protocol.is_ssh() {
+        // Connecting directly could reveal the password to a network the user
+        // wanted to avoid.
+        let what = format!("{} through an SSH jump host", c.protocol.name());
+        return Err(VfsError::unsupported(&what).at(&c.host));
+    }
     Ok(match c.protocol {
         Protocol::Sftp => {
             let (v, home) = sftp::SftpVfs::connect(c, options, prompter)?;

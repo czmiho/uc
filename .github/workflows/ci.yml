@@ -32,7 +32,7 @@ jobs:
           sudo apt-get install -y --no-install-recommends \
             clang lld cmake pkg-config libasound2-dev libfontconfig-dev \
             libwayland-dev libx11-xcb-dev libxkbcommon-x11-dev libzstd-dev \
-            libvulkan1 libssl-dev openssh-sftp-server p7zip-full zip
+            libvulkan1 libssl-dev openssh-server openssh-sftp-server p7zip-full zip
       - uses: Swatinem/rust-cache@v2
       - run: cargo build --workspace --locked
       - name: Tests

@@ -543,11 +543,6 @@ impl FtpVfs {
         o: &NetOptions,
         prompter: Arc<dyn Prompter>,
     ) -> VfsResult<(Self, String)> {
-        if c.jump.is_some() {
-            // Connecting directly could reveal the password to a network the
-            // user wanted to avoid.
-            return Err(VfsError::unsupported("FTP through an SSH jump host").at(&c.host));
-        }
         let tls = match c.protocol {
             Protocol::Ftp => None,
             _ => Some(tls::config(&c.host, c.port(), o, prompter.clone())?),

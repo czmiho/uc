@@ -232,6 +232,7 @@ connection-edit = Upravit…
 connection-copy = Duplikovat…
 connection-delete = Smazat připojení { $name }?
 connection-exists = Připojení s tímto názvem už ve složce je.
+connection-changed = Připojení mezitím někdo změnil nebo smazal, proto se nic neuložilo.
 connection-name = Název:
 connection-folder = Složka (Práce/Servery):
 no-connections = Žádná připojení.
@@ -377,6 +378,7 @@ same-content = Stejný obsah
 search-start = Spustit hledání
 search-status = Nalezeno: { $found }   souborů: { $files }   adresářů: { $dirs }   nečitelných: { $errors }
 search-finished = Hledání skončilo, nalezeno: { $count }. Klepnutím zobrazíte výsledky.
+search-stopped = Hledání neskončilo, zatím nalezeno: { $count }. Klepnutím zobrazíte výsledky.
 go-to-file = Přejít na soubor
 feed-to-listbox = Do panelu
 

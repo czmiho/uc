@@ -9,8 +9,22 @@ use std::{
     cmp::Reverse,
     collections::{HashMap, HashSet},
     ffi::OsString,
+    sync::Arc,
+    sync::atomic::{AtomicU64, Ordering},
     time::Duration,
 };
+
+/// Measured size of a directory.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct DirSize {
+    pub bytes: u64,
+    pub partial: bool,
+}
+
+fn unique() -> u64 {
+    static NEXT: AtomicU64 = AtomicU64::new(1);
+    NEXT.fetch_add(1, Ordering::Relaxed)
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -43,6 +57,8 @@ pub struct Totals {
     pub files: usize,
     pub dirs: usize,
     pub bytes: u64,
+    /// Something in a measured directory could not be read.
+    pub partial: bool,
 }
 
 pub struct Panel {
@@ -68,7 +84,13 @@ pub struct Panel {
     remembered: HashSet<OsString>,
     /// Nothing but these files is shown.
     only: Option<HashSet<VfsPath>>,
-    dir_sizes: HashMap<VfsPath, u64>,
+    dir_sizes: HashMap<VfsPath, DirSize>,
+    /// Changes whenever the sizes above are forgotten. What was being measured
+    /// before that is not true any more.
+    pub measure: u64,
+    /// A newer view of the same file system. The entries are from the old one, so
+    /// it comes only with the next list.
+    newer: Option<VfsRef>,
     /// Results of [`Panel::totals`], asked for with every frame. Whoever
     /// changes the view, the selection or a size clears them.
     totals: Cell<[Option<Totals>; 2]>,
@@ -97,6 +119,8 @@ impl Panel {
             remembered: HashSet::new(),
             only: None,
             dir_sizes: HashMap::new(),
+            measure: unique(),
+            newer: None,
             totals: Cell::default(),
             back: Vec::new(),
             forward: Vec::new(),
@@ -143,12 +167,13 @@ impl Panel {
         entries: Vec<FileEntry>,
         focus: Option<OsString>,
     ) {
+        self.newer = self.newer.take().filter(|n| n.id() == vfs.id() && !Arc::ptr_eq(n, &vfs));
         self.vfs = vfs;
         self.path = path;
         self.filter.clear();
         self.only = None;
         self.clear_selection();
-        self.dir_sizes.clear();
+        self.forget_dir_sizes();
         self.branch = false;
         self.cursor = 0;
         self.set_entries(entries, focus);
@@ -161,6 +186,37 @@ impl Panel {
     /// The place of the next step cannot be entered any more.
     pub fn forget_target(&mut self, forward: bool) {
         if forward { &mut self.forward } else { &mut self.back }.pop();
+    }
+
+    /// A newer view of the same file system takes its place, here and in the
+    /// history.
+    pub fn renew(&mut self, new: &VfsRef) {
+        let id = new.id();
+        let places = self.back.iter_mut().chain(&mut self.forward).map(|(v, _)| v);
+        places.filter(|v| v.id() == id).for_each(|v| *v = new.clone());
+        if self.vfs.id() == id && !Arc::ptr_eq(&self.vfs, new) {
+            self.newer = Some(new.clone());
+        }
+    }
+
+    /// Where the next list of this directory should come from.
+    pub fn newest(&self) -> &VfsRef {
+        self.newer.as_ref().unwrap_or(&self.vfs)
+    }
+
+    /// The same directory again, as `vfs` sees it.
+    pub fn refreshed(&mut self, vfs: VfsRef, entries: Vec<FileEntry>, focus: Option<OsString>) {
+        self.newer = self.newer.take().filter(|n| !Arc::ptr_eq(n, &vfs));
+        if vfs.id() == self.vfs.id() {
+            self.vfs = vfs;
+        }
+        self.set_entries(entries, focus);
+    }
+
+    /// The history without some of the file systems.
+    pub fn forget_places(&mut self, gone: &dyn Fn(&VfsRef) -> bool) {
+        self.back.retain(|(v, _)| !gone(v));
+        self.forward.retain(|(v, _)| !gone(v));
     }
 
     /// Complete a history step after its directory was read.
@@ -200,7 +256,7 @@ impl Panel {
         let entries = &self.entries;
         let mut view: Vec<usize> = (0..entries.len()).collect();
         let sizes = &self.dir_sizes;
-        let size = |e: &FileEntry| sizes.get(&e.path).copied().unwrap_or(e.meta.size);
+        let size = |e: &FileEntry| sizes.get(&e.path).map_or(e.meta.size, |s| s.bytes);
         let name = |i: &usize| {
             let e = &entries[*i];
             (!e.meta.kind.is_dir_like(), NaturalKey::new(&e.display_name()))
@@ -531,9 +587,21 @@ impl Panel {
 
     // --- sizes --------------------------------------------------------------
 
-    pub fn set_dir_size(&mut self, path: VfsPath, bytes: u64) {
-        self.dir_sizes.insert(path, bytes);
+    pub fn set_dir_sizes(&mut self, sizes: impl IntoIterator<Item = (VfsPath, DirSize)>) {
+        self.dir_sizes.extend(sizes);
         self.totals.take();
+    }
+
+    /// Something was changed, so they have to be measured again.
+    pub fn forget_dir_sizes(&mut self) {
+        self.dir_sizes.clear();
+        self.measure = unique();
+        self.totals.take();
+    }
+
+    /// Something in the directory could not be read, so it has more in it.
+    pub fn is_partial(&self, e: &FileEntry) -> bool {
+        self.dir_sizes.get(&e.path).is_some_and(|s| s.partial)
     }
 
     pub fn resort(&mut self) {
@@ -543,7 +611,7 @@ impl Panel {
     /// Size to display; `None` for a directory that was not measured.
     pub fn size_of(&self, e: &FileEntry) -> Option<u64> {
         match e.meta.kind {
-            k if k.is_dir_like() => self.dir_sizes.get(&e.path).copied(),
+            k if k.is_dir_like() => self.dir_sizes.get(&e.path).map(|s| s.bytes),
             FileKind::File | FileKind::Symlink { .. } => Some(e.meta.size),
             _ => None,
         }
@@ -567,6 +635,7 @@ impl Panel {
                 t.files += 1;
             }
             t.bytes += self.size_of(e).unwrap_or(0);
+            t.partial |= self.is_partial(e);
         }
         known[only_selected as usize] = Some(t);
         self.totals.set(known);
@@ -824,7 +893,7 @@ mod tests {
         assert_eq!(p.current().unwrap().name, "b9.txt");
         assert!(!p.quick_search("nope"));
         p.select_same_extension();
-        assert_eq!(p.totals(true), Totals { files: 2, dirs: 0, bytes: 6 });
+        assert_eq!(p.totals(true), Totals { files: 2, dirs: 0, bytes: 6, partial: false });
     }
 
     #[test]
@@ -841,7 +910,7 @@ mod tests {
             |p| p.select_range(1, 4, true),
             |p| {
                 let dir = p.visible().find(|e| e.meta.is_dir()).unwrap().path.clone();
-                p.set_dir_size(dir, 12_345)
+                p.set_dir_sizes([(dir, DirSize { bytes: 12_345, partial: false })])
             },
             |p| p.select_range(2, 3, false),
             |p| {
@@ -859,6 +928,22 @@ mod tests {
         }
     }
 
+    /// Sizes that were asked for before do not belong to what is there now.
+    #[test]
+    fn measured_sizes_and_their_time() {
+        let mut p = panel();
+        let dir = p.visible().find(|e| e.meta.is_dir()).unwrap().clone();
+        let (first, size) = (p.measure, |partial| DirSize { bytes: 5, partial });
+        p.set_dir_sizes([(dir.path.clone(), size(true))]);
+        assert!(p.size_of(&dir) == Some(5) && p.is_partial(&dir));
+        p.set_dir_sizes([(dir.path.clone(), size(false))]);
+        assert!(!p.is_partial(&dir));
+        assert_eq!(p.measure, first);
+        p.forget_dir_sizes();
+        assert_eq!(p.size_of(&dir), None);
+        assert!(p.measure != first && panel().measure != p.measure);
+    }
+
     #[test]
     fn tabs_close() {
         let mut t = Tabs::new(panel());
@@ -871,5 +956,36 @@ mod tests {
         assert!(!t.close(1));
         assert!(t.close(0));
         assert_eq!(t.active, 0);
+    }
+
+    /// The entries and the archive that they are from belong together.
+    #[test]
+    fn a_newer_archive_comes_with_its_list() {
+        let new: VfsRef = Arc::new(Fake);
+        let mut p = panel();
+        p.navigate(p.vfs.clone(), VfsPath::posix("/e"), listing());
+        let old = p.vfs.clone();
+        p.renew(&new);
+        assert!(Arc::ptr_eq(&p.vfs, &old) && Arc::ptr_eq(p.newest(), &new));
+        // Nothing goes back to the old one.
+        assert!(Arc::ptr_eq(&p.history_target(false).unwrap().0, &new));
+        p.refreshed(new.clone(), listing(), None);
+        assert!(Arc::ptr_eq(&p.vfs, &new) && Arc::ptr_eq(p.newest(), &new));
+        // Another one was opened while this list was on the way.
+        let newer: VfsRef = Arc::new(Fake);
+        p.renew(&newer);
+        p.refreshed(new.clone(), listing(), None);
+        assert!(Arc::ptr_eq(&p.vfs, &new) && Arc::ptr_eq(p.newest(), &newer));
+    }
+
+    #[test]
+    fn a_partial_size_makes_the_sum_partial() {
+        let mut p = panel();
+        let dir = p.visible().find(|e| e.meta.is_dir()).unwrap().path.clone();
+        assert!(!p.totals(false).partial);
+        p.set_dir_sizes([(dir, DirSize { bytes: 5, partial: true })]);
+        assert!(p.totals(false).partial && !p.totals(true).partial);
+        p.select_range(0, 1, true);
+        assert!(p.totals(true).partial);
     }
 }

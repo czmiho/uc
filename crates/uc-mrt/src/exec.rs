@@ -6,10 +6,11 @@
 //! single step refuses to replace an existing file.
 
 use crate::check::{Preview, Status};
+use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
 use std::{
     collections::{BTreeMap, HashMap, HashSet},
-    path::PathBuf,
+    path::{Path, PathBuf},
     time::{SystemTime, UNIX_EPOCH},
 };
 use uc_core::{
@@ -110,21 +111,49 @@ pub fn execute(
 
 /// Reverse steps that were all carried out. Returns what could not be undone.
 pub fn undo(vfs: &dyn Vfs, steps: &[Step]) -> Vec<(Step, VfsError)> {
-    steps
-        .iter()
-        .rev()
-        .filter_map(|s| Some((s.clone(), vfs.rename(&s.to, &s.from, false).err()?)))
-        .collect()
+    let mut stuck = Stuck::default();
+    for s in steps.iter().rev() {
+        if let Err(e) = stuck.way(s).and_then(|()| vfs.rename(&s.to, &s.from, false)) {
+            stuck.add(s, e);
+        }
+    }
+    stuck.failed
+}
+
+/// Steps that could not be taken back. When a directory keeps its new name,
+/// another one may be in its old place, and what is in there is not ours.
+#[derive(Default)]
+struct Stuck {
+    failed: Vec<(Step, VfsError)>,
+    /// Paths that do not lead to our files.
+    missing: HashSet<VfsPath>,
+}
+
+impl Stuck {
+    fn add(&mut self, s: &Step, e: VfsError) {
+        self.missing.insert(s.from.clone());
+        self.failed.push((s.clone(), e));
+    }
+    fn way(&self, s: &Step) -> VfsResult<()> {
+        if self.missing.is_empty()
+            || !std::iter::successors(Some(s.to.clone()), VfsPath::parent)
+                .any(|p| self.missing.contains(&p))
+        {
+            return Ok(());
+        }
+        Err(VfsError::new(VfsErrorKind::NotFound, "the directory still has its new name").at(&s.to))
+    }
 }
 
 /// Reverse a batch that was interrupted at an unknown point. In a cycle the
 /// names look the same before and after, so files are recognised by identity.
 fn recover(vfs: &dyn Vfs, steps: &[Step], ids: &[Option<(u64, u64)>]) -> Undone {
     let id = |p: &VfsPath| vfs.symlink_metadata(p).ok().and_then(|m| m.id).map(|i| (i.dev, i.ino));
-    let (mut failed, mut done) = (Vec::new(), Vec::new());
+    let (mut stuck, mut done) = (Stuck::default(), Vec::new());
     let back = |s: &Step| vfs.rename(&s.to, &s.from, false).map(|()| true);
     for (s, want) in steps.iter().zip(ids).rev() {
         let r = match want {
+            _ if let Err(e) = stuck.way(s) => Err(e),
             Some(w) if id(&s.to) == Some(*w) => back(s),
             // Never carried out: the file still waits where this step, or an
             // earlier one of its detour, would have picked it up.
@@ -147,10 +176,10 @@ fn recover(vfs: &dyn Vfs, steps: &[Step], ids: &[Option<(u64, u64)>]) -> Undone 
         match r {
             Ok(true) => done.push(s),
             Ok(false) => {}
-            Err(e) => failed.push((s.clone(), e)),
+            Err(e) => stuck.add(s, e),
         }
     }
-    Undone { failed, moved: moved_back(done) }
+    Undone { failed: stuck.failed, moved: moved_back(done) }
 }
 
 /// Where files went that these steps, in this order, brought back.
@@ -191,6 +220,9 @@ pub struct Undone {
 /// One executed batch.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Record {
+    /// Several windows work with one history.
+    #[serde(default)]
+    id: u64,
     pub time: u64,
     /// [`Vfs::id`] of the file system.
     pub vfs: String,
@@ -215,7 +247,9 @@ impl Record {
             at.insert(&s.to, id);
             ids.push(id);
         }
+        let id = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_nanos() as u64);
         Self {
+            id,
             ids,
             time: SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs()),
             vfs: vfs.id(),
@@ -241,20 +275,58 @@ pub struct History {
 
 const KEEP: usize = 50;
 
+/// Batches that are being carried out or taken back by this program.
+static RUNNING: Mutex<Vec<u64>> = Mutex::new(Vec::new());
+
+/// One change of the file at a time.
+static FILE: Mutex<()> = Mutex::new(());
+
+struct Running(u64);
+
+impl Running {
+    fn start(id: u64) -> VfsResult<Self> {
+        let mut r = RUNNING.lock();
+        if r.contains(&id) {
+            return Err(VfsError::io("the renaming is still running"));
+        }
+        r.push(id);
+        Ok(Self(id))
+    }
+}
+impl Drop for Running {
+    fn drop(&mut self) {
+        RUNNING.lock().retain(|r| *r != self.0);
+    }
+}
+
 impl History {
     pub fn open(file: PathBuf) -> VfsResult<Self> {
-        let records = match std::fs::read(&file) {
-            Ok(b) => serde_json::from_slice(&b)
-                .map_err(|e| VfsError::io(e.to_string()).at(file.display()))?,
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Vec::new(),
-            Err(e) => return Err(VfsError::from(e).at(file.display())),
-        };
+        let records = Self::read(&file)?;
         Ok(Self { file, records })
     }
 
-    fn save(&self) -> VfsResult<()> {
-        let b = serde_json::to_vec(&self.records).map_err(|e| VfsError::io(e.to_string()))?;
-        write_atomic(&self.file, &b, true).map_err(|e| VfsError::from(e).at(self.file.display()))
+    fn read(file: &Path) -> VfsResult<Vec<Record>> {
+        match std::fs::read(file) {
+            Ok(b) => serde_json::from_slice(&b)
+                .map_err(|e| VfsError::io(e.to_string()).at(file.display())),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Vec::new()),
+            Err(e) => Err(VfsError::from(e).at(file.display())),
+        }
+    }
+
+    /// Change the records as they are in the file now: another window may have
+    /// added some.
+    fn change(&mut self, f: impl FnOnce(&mut Vec<Record>)) -> VfsResult<()> {
+        let _one = FILE.lock();
+        // Also of other running copies; not every file system can do it.
+        let _others = uc_core::config::lock(&self.file);
+        let mut now = Self::read(&self.file)?;
+        f(&mut now);
+        let b = serde_json::to_vec(&now).map_err(|e| VfsError::io(e.to_string()))?;
+        write_atomic(&self.file, &b, true)
+            .map_err(|e| VfsError::from(e).at(self.file.display()))?;
+        self.records = now;
+        Ok(())
     }
 
     pub fn run(
@@ -263,51 +335,68 @@ impl History {
         steps: &[Step],
         check: &dyn Fn() -> VfsResult<()>,
     ) -> Result<(), Failure> {
-        self.records.push(Record::new(vfs, steps));
-        if self.records.len() > KEEP {
-            self.records.remove(0);
-        }
+        let record = Record::new(vfs, steps);
+        let id = record.id;
         let fail = |error| Failure { error, stuck: Vec::new() };
-        if let Err(e) = self.save() {
-            self.records.pop();
-            return Err(fail(e));
-        }
-        let r = execute(vfs, steps, check);
-        match &r {
-            Ok(()) => self.records.last_mut().expect("just added").complete = true,
-            Err(f) if f.stuck.is_empty() => {
-                self.records.pop();
+        let _running = Running::start(id).map_err(fail)?;
+        self.change(|r| {
+            r.push(record);
+            if r.len() > KEEP {
+                r.remove(0);
             }
-            Err(_) => {}
-        }
+        })
+        .map_err(fail)?;
+        let r = execute(vfs, steps, check);
         // The renames are done; an unwritten "complete" flag is harmless.
-        let _ = self.save();
+        let _ = match &r {
+            Ok(()) => self.change(|l| {
+                l.iter_mut().filter(|r| r.id == id).for_each(|r| r.complete = true);
+            }),
+            Err(f) if f.stuck.is_empty() => self.change(|l| l.retain(|r| r.id != id)),
+            Err(_) => Ok(()),
+        };
         r
     }
 
-    /// Undo the newest batch of this file system.
+    /// Undo the newest batch of this file system. What cannot be taken back
+    /// stays in the history, and only that is tried the next time.
     pub fn undo_last(&mut self, vfs: &dyn Vfs) -> VfsResult<Undone> {
+        self.records = Self::read(&self.file)?;
         let id = vfs.id();
-        let i = self
+        let r = self
             .records
             .iter()
-            .rposition(|r| r.vfs == id)
+            .rfind(|r| r.vfs == id)
+            .cloned()
             .ok_or_else(|| VfsError::new(VfsErrorKind::NotFound, "nothing to undo"))?;
-        let r = &self.records[i];
+        let _running = Running::start(r.id)?;
+        let same = |x: &Record| (x.id, x.time, &x.steps) == (r.id, r.time, &r.steps);
         let steps = r.steps().ok_or_else(|| VfsError::io("the undo history cannot be read"))?;
-        let out = if r.complete {
-            let failed = undo(vfs, &steps);
-            let bad: HashSet<_> = failed.iter().map(|(s, _)| (&s.from, &s.to)).collect();
-            let done = steps.iter().rev().filter(|s| !bad.contains(&(&s.from, &s.to)));
-            let moved = moved_back(done);
-            Undone { moved, failed }
-        } else {
-            recover(vfs, &steps, &r.ids)
-        };
-        if out.failed.is_empty() {
-            self.records.remove(i);
-            self.save()?;
+        if !r.complete {
+            let out = recover(vfs, &steps, &r.ids);
+            if out.failed.is_empty() {
+                self.change(|l| l.retain(|x| !same(x)))?;
+            }
+            return Ok(out);
         }
-        Ok(out)
+        // Should the program end in the middle, the identities tell what is
+        // left to do.
+        self.change(|l| l.iter_mut().filter(|x| same(x)).for_each(|x| x.complete = false))?;
+        let failed = undo(vfs, &steps);
+        let bad: HashSet<_> = failed.iter().map(|(s, _)| (&s.from, &s.to)).collect();
+        let is_bad = |s: &Step| bad.contains(&(&s.from, &s.to));
+        let moved = moved_back(steps.iter().rev().filter(|s| !is_bad(s)));
+        self.change(|l| {
+            if bad.is_empty() {
+                return l.retain(|x| !same(x));
+            }
+            let mut left = r.clone();
+            let mut keep = steps.iter().map(is_bad);
+            left.steps.retain(|_| keep.next() == Some(true));
+            let mut keep = steps.iter().map(is_bad);
+            left.ids.retain(|_| keep.next() == Some(true));
+            l.iter_mut().filter(|x| same(x)).for_each(|x| *x = left.clone());
+        })?;
+        Ok(Undone { moved, failed })
     }
 }

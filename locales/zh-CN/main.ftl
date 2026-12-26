@@ -216,6 +216,7 @@ connection-edit = 编辑…
 connection-copy = 创建副本…
 connection-delete = 删除连接 { $name }？
 connection-exists = 该文件夹中已有同名连接。
+connection-changed = 该连接在此期间已被更改或删除，因此未保存任何内容。
 connection-name = 名称：
 connection-folder = 文件夹（工作/服务器）：
 no-connections = 没有连接。
@@ -353,6 +354,7 @@ same-content = 内容相同
 search-start = 开始搜索
 search-status = 找到：{ $found }   文件：{ $files }   目录：{ $dirs }   无法读取：{ $errors }
 search-finished = 搜索已完成，找到：{ $count }。点击以显示结果。
+search-stopped = 搜索未完成，目前找到：{ $count }。点击以显示结果。
 go-to-file = 转到文件
 feed-to-listbox = 在面板中显示
 

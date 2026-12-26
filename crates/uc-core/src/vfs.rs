@@ -68,6 +68,8 @@ pub struct FileMetadata {
     pub hidden: bool,
     pub id: Option<FileId>,
     pub nlink: u64,
+    /// Only the name is known, the system refused to tell anything else.
+    pub unknown: bool,
 }
 
 impl FileMetadata {
@@ -85,6 +87,7 @@ impl FileMetadata {
             hidden: false,
             id: None,
             nlink: 1,
+            unknown: false,
         }
     }
     pub fn is_dir(&self) -> bool {
@@ -151,6 +154,8 @@ pub fn split_extension(name: &str) -> (String, String) {
 pub struct VfsCapabilities {
     pub write: bool,
     pub rename: bool,
+    /// `rename` copies the data on the server and deletes the original.
+    pub rename_copies: bool,
     pub symlink: bool,
     pub chmod: bool,
     /// `set_owner` works, given the rights.
@@ -175,6 +180,7 @@ impl VfsCapabilities {
     pub const READ_ONLY: Self = Self {
         write: false,
         rename: false,
+        rename_copies: false,
         symlink: false,
         chmod: false,
         chown: false,
@@ -343,6 +349,23 @@ pub trait Vfs: Send + Sync {
     }
 }
 
+/// Marks our temporary files so that leftovers of a crash are recognisable.
+pub const TEMP_PREFIX: &str = ".uc-part-";
+
+pub fn temp_name(dir: &std::path::Path) -> PathBuf {
+    static N: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let t = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_nanos() as u64);
+    // Short on purpose: the target name may already be at the length limit.
+    dir.join(format!(
+        "{TEMP_PREFIX}{:x}-{:x}-{:x}",
+        std::process::id(),
+        t,
+        N.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+    ))
+}
+
 /// Write a file with `f`. After a failure nothing of it is left behind, and no
 /// file that was there before is lost.
 pub fn write_file<T>(
@@ -351,7 +374,35 @@ pub fn write_file<T>(
     options: CreateOptions,
     f: impl FnOnce(&mut dyn VfsWrite) -> VfsResult<T>,
 ) -> VfsResult<T> {
+    let caps = vfs.capabilities();
+    // Servers do not identify files. Under a name that nobody else knows it is
+    // certain whose file goes away after a failure.
+    if !caps.atomic_create && caps.rename && vfs.local_path(to).is_none() {
+        if !options.overwrite && vfs.exists(to)? {
+            return Err(VfsError::new(crate::VfsErrorKind::AlreadyExists, "file exists").at(to));
+        }
+        let mut name = temp_name("".as_ref()).into_os_string();
+        if vfs.converts(to) {
+            // The backend decides by the extension.
+            let to = to.file_name().unwrap_or_default();
+            name.push(format!(".{}", split_extension(&to.to_string_lossy()).1));
+        }
+        let part = to.parent().unwrap_or_else(|| vfs.root()).join(name);
+        let mut w = vfs.create(&part, CreateOptions { overwrite: false, ..options })?;
+        let r = match f(&mut *w) {
+            Ok(x) => w.finish().map(|()| x),
+            Err(e) => {
+                drop(w);
+                Err(e)
+            }
+        };
+        let r = r.and_then(|x| vfs.rename(&part, to, options.overwrite).map(|()| x));
+        return r.inspect_err(|_| drop(vfs.remove_file(&part)));
+    }
     let mut w = vfs.create(to, options)?;
+    // Somebody may put another file there meanwhile.
+    let id = || vfs.local_path(to).and_then(|_| vfs.symlink_metadata(to).ok()?.id);
+    let made = id();
     let r = f(&mut *w);
     let r = match r {
         Ok(x) => w.finish().map(|()| x),
@@ -360,7 +411,7 @@ pub fn write_file<T>(
             Err(e)
         }
     };
-    if r.is_err() && !vfs.capabilities().atomic_create {
+    if r.is_err() && !caps.atomic_create && id() == made {
         let _ = vfs.remove_file(to);
     }
     r

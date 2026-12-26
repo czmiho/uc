@@ -250,15 +250,25 @@ fn agent() {
     use std::process::{Command, Stdio};
     let d = tempfile::tempdir().unwrap();
     let sock = d.path().join("agent");
-    let Ok(mut a) =
-        Command::new("ssh-agent").args(["-D", "-a"]).arg(&sock).stdout(Stdio::null()).spawn()
-    else {
-        return;
-    };
-    for _ in 0..200 {
-        if sock.exists() {
-            break;
+    struct Agent(std::process::Child);
+    impl Drop for Agent {
+        fn drop(&mut self) {
+            let _ = self.0.kill();
+            let _ = self.0.wait();
         }
+    }
+    let mut a = Command::new("ssh-agent");
+    let mut a = match a.args(["-D", "-a"]).arg(&sock).stdout(Stdio::null()).spawn() {
+        Ok(a) => Agent(a),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            return eprintln!("skipped: no ssh-agent");
+        }
+        Err(e) => panic!("ssh-agent: {e}"),
+    };
+    let end = std::time::Instant::now() + std::time::Duration::from_secs(20);
+    while std::os::unix::net::UnixStream::connect(&sock).is_err() {
+        assert_eq!(a.0.try_wait().unwrap(), None, "ssh-agent has ended");
+        assert!(std::time::Instant::now() < end, "ssh-agent does not answer");
         std::thread::sleep(std::time::Duration::from_millis(10));
     }
     let key = new_key();
@@ -278,11 +288,8 @@ fn agent() {
         .unwrap();
     let c =
         Connection { password: Secret::default(), use_agent: true, ..conn(s.port, Protocol::Sftp) };
-    let r = connect(&c, &o, Script::new(true, &[]));
-    let _ = a.kill();
-    let _ = a.wait();
     assert!(ok);
-    r.unwrap();
+    connect(&c, &o, Script::new(true, &[])).unwrap();
 }
 
 #[test]

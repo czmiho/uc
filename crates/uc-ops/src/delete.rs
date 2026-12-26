@@ -168,7 +168,7 @@ pub fn delete(
 }
 
 /// Someone else deleted it first: the goal is reached.
-fn gone_is_fine(r: VfsResult<()>) -> VfsResult<()> {
+pub fn gone_is_fine(r: VfsResult<()>) -> VfsResult<()> {
     match r {
         Err(e) if e.kind == VfsErrorKind::NotFound => Ok(()),
         r => r,

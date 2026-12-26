@@ -127,7 +127,7 @@ fn duplicates() {
         let mut h = hits(d.path(), &q);
         h.sort_by(|a, b| a.entry.path.cmp(&b.entry.path));
         let mut g: Vec<Vec<String>> = Vec::new();
-        for h in find_duplicates(h, dup, &|| Ok(())).unwrap() {
+        for h in find_duplicates(h, dup, &SearchStats::default(), &|| Ok(())).unwrap() {
             let i = h.group.unwrap() as usize;
             g.resize(g.len().max(i), vec![]);
             g[i - 1].push(
@@ -149,6 +149,100 @@ fn duplicates() {
     );
     assert_eq!(run(true, false, false), vec![vec!["1/big", "2/BIG", "3/big"]]);
     assert_eq!(run(true, false, true), vec![vec!["1/big", "2/BIG"]]);
+}
+
+/// Searched directories may lie in each other. Nobody may delete the only copy
+/// of a file as its own twin.
+#[test]
+fn a_file_is_no_twin_of_itself() {
+    let d = tempfile::tempdir().unwrap();
+    put(d.path(), &[("x/once", b"only one"), ("x/two", b"twins"), ("three", b"twins")]);
+    let dup = Duplicates { same_name: false, same_size: false, same_content: true };
+    let q = Query { duplicates: Some(dup), ..Default::default() };
+    let mut found = hits(d.path(), &q);
+    found.extend(hits(&d.path().join("x"), &q));
+    let stats = SearchStats::default();
+    let twins = find_duplicates(found.clone(), dup, &stats, &|| Ok(())).unwrap();
+    let mut names: Vec<_> = twins.iter().map(|h| h.entry.name.to_str().unwrap()).collect();
+    names.sort();
+    assert_eq!(names, ["three", "two"]);
+    assert_eq!(stats.errors.load(std::sync::atomic::Ordering::Relaxed), 0);
+    // A file that cannot be compared is told about.
+    fs::remove_file(d.path().join("three")).unwrap();
+    assert!(find_duplicates(found, dup, &stats, &|| Ok(())).unwrap().is_empty());
+    assert_eq!(stats.errors.load(std::sync::atomic::Ordering::Relaxed), 1);
+}
+
+/// One directory under two names, by way of a link.
+#[cfg(unix)]
+#[test]
+fn a_file_seen_through_a_link_is_no_twin_of_itself() {
+    let d = tempfile::tempdir().unwrap();
+    put(d.path(), &[("x/once", b"only one"), ("x/two", b"twins"), ("x/three", b"twins")]);
+    std::os::unix::fs::symlink("x", d.path().join("y")).unwrap();
+    let dup = Duplicates { same_name: false, same_size: false, same_content: true };
+    let q = Query { duplicates: Some(dup), ..Default::default() };
+    let mut found = hits(&d.path().join("x"), &q);
+    found.extend(hits(&d.path().join("y"), &q));
+    let twins = find_duplicates(found, dup, &SearchStats::default(), &|| Ok(())).unwrap();
+    let mut names: Vec<_> = twins.iter().map(|h| h.entry.name.to_str().unwrap()).collect();
+    names.sort();
+    assert_eq!(names, ["three", "two"]);
+}
+
+/// Sizes in some archives are only a guess. Reading is slow, too, before
+/// everything in front of the file is unpacked.
+#[test]
+fn twins_of_unknown_size_are_found() {
+    struct Guess(VfsPath);
+    impl Vfs for Guess {
+        fn id(&self) -> String {
+            "guess".into()
+        }
+        fn capabilities(&self) -> VfsCapabilities {
+            VfsCapabilities::READ_ONLY
+        }
+        fn root(&self) -> VfsPath {
+            self.0.clone()
+        }
+        fn read_dir(&self, p: &VfsPath) -> VfsResult<Vec<FileEntry>> {
+            let mut l = LocalVfs.read_dir(p)?;
+            l.iter_mut().for_each(|e| e.meta.size = 0);
+            Ok(l)
+        }
+        fn symlink_metadata(&self, p: &VfsPath) -> VfsResult<FileMetadata> {
+            LocalVfs.symlink_metadata(p)
+        }
+        fn converts(&self, _: &VfsPath) -> bool {
+            true
+        }
+        fn open_read(&self, p: &VfsPath, at: u64) -> VfsResult<Box<dyn std::io::Read + Send>> {
+            struct Late(bool, Box<dyn std::io::Read + Send>);
+            impl std::io::Read for Late {
+                fn read(&mut self, b: &mut [u8]) -> std::io::Result<usize> {
+                    if std::mem::take(&mut self.0) {
+                        return Err(std::io::ErrorKind::Interrupted.into());
+                    }
+                    self.1.read(b)
+                }
+            }
+            Ok(Box::new(Late(true, LocalVfs.open_read(p, at)?)))
+        }
+    }
+    let d = tempfile::tempdir().unwrap();
+    put(d.path(), &[("in/a", b"twins"), ("in/b", b"other text"), ("c", b"twins")]);
+    let dup = Duplicates { same_name: false, same_size: false, same_content: true };
+    let guess: VfsRef = Arc::new(Guess(VfsPath::local(d.path().join("in"))));
+    let q = Query { duplicates: Some(dup), depth: Some(0), ..Default::default() };
+    let mut found = hits(d.path(), &q);
+    let like = found[0].clone();
+    for entry in guess.read_dir(&guess.root()).unwrap() {
+        found.push(Hit { vfs: guess.clone(), entry, ..like.clone() });
+    }
+    let twins = find_duplicates(found, dup, &SearchStats::default(), &|| Ok(())).unwrap();
+    let mut names: Vec<_> = twins.iter().map(|h| h.entry.name.to_str().unwrap()).collect();
+    names.sort();
+    assert_eq!(names, ["a", "c"]);
 }
 
 #[test]
@@ -255,12 +349,21 @@ fn exchanged_names_in_a_result_list() {
     put(d.path(), &[("a", b"1"), ("b", b"22")]);
     let vfs: VfsRef = std::sync::Arc::new(LocalVfs);
     let root = VfsPath::local(d.path());
-    let l = ListVfs::from_hits(vfs, "x".into(), root.clone(), hits(d.path(), &Query::default()));
+    let l = ListVfs::new(vfs, "x".into(), root.clone(), LocalVfs.read_dir(&root).unwrap());
+    let got = || -> Vec<(String, u64)> {
+        let l = l.read_dir(&l.root()).unwrap();
+        l.iter().map(|e| (e.display_name(), e.meta.size)).collect()
+    };
+    let before = got();
+    for (from, to) in [("a", "c"), ("b", "a"), ("c", "b")] {
+        fs::rename(d.path().join(from), d.path().join(to)).unwrap();
+    }
     let (a, b) = (root.join("a"), root.join("b"));
     l.renamed(&std::collections::HashMap::from([(a.clone(), b.clone()), (b, a)]));
-    let mut got: Vec<_> = l.read_dir(&l.root()).unwrap().iter().map(|e| e.display_name()).collect();
-    got.sort();
-    assert_eq!(got, ["a", "b"]);
+    // Each file stays at its place in the list.
+    let other = |n: &str| if n == "a" { "b".to_string() } else { "a".into() };
+    let want: Vec<_> = before.iter().map(|(n, size)| (other(n), *size)).collect();
+    assert_eq!(got(), want);
 }
 
 /// An archive in which every directory leads to itself twice.
@@ -304,7 +407,7 @@ fn links_in_an_archive_do_not_multiply() {
     let stats = SearchStats::default();
     let q = Query { follow_links: true, ..Default::default() };
     let open = |_: &VfsRef, _: &FileEntry, _: &(dyn Fn() -> VfsResult<()> + Sync)| {
-        Some(Arc::new(Loops) as VfsRef)
+        Some((Arc::new(Loops) as VfsRef, true))
     };
     let scope = Scope {
         vfs: Arc::new(LocalVfs),
@@ -332,13 +435,18 @@ fn searches_among_earlier_results() {
     // A directory stands for the content of the archive.
     let dir = d.path().join("in");
     let open = |_: &VfsRef, _: &FileEntry, _: &(dyn Fn() -> VfsResult<()> + Sync)| {
-        Some(Arc::new(LocalVfs) as VfsRef)
+        // Its list ends too early.
+        Some((Arc::new(LocalVfs) as VfsRef, false))
     };
     let tar = VfsPath::local(d.path().join("in.tar"));
     let tar = Box::new(FileEntry::new(tar.clone(), LocalVfs.metadata(&tar).unwrap()));
     for e in LocalVfs.read_dir(&VfsPath::local(&dir)).unwrap() {
         among.push((e, Some(tar.clone())));
     }
+    // The archive may have changed as well.
+    let mut old = among.last().unwrap().0.clone();
+    old = FileEntry::new(old.path.parent().unwrap().join("was here"), old.meta);
+    among.push((old, Some(tar.clone())));
     let text = TextQuery { pattern: "one".into(), ..Default::default() };
     let q = Query { text: Some(text), ..Default::default() };
     let out = Mutex::new(Vec::new());
@@ -359,5 +467,70 @@ fn searches_among_earlier_results() {
     let mut found = out.into_inner().unwrap();
     found.sort();
     assert_eq!(found, [("a.txt".to_string(), false), ("x.txt".to_string(), true)]);
-    assert_eq!(stats.errors.load(std::sync::atomic::Ordering::Relaxed), 1);
+    assert_eq!(stats.errors.load(std::sync::atomic::Ordering::Relaxed), 3);
+}
+
+/// A directory found first at the end of a long way, and again through a
+/// shorter one, from where the search gets deeper.
+#[cfg(unix)]
+#[test]
+fn depth_counts_from_the_shortest_way() {
+    let d = tempfile::tempdir().unwrap();
+    put(d.path(), &[("a/b/deep/x/y/file", b""), ("other/z", b"")]);
+    for link in ["a/link", "zz", "0"] {
+        std::os::unix::fs::symlink(d.path().join("a/b/deep"), d.path().join(link)).unwrap();
+    }
+    let mut q = Query { name: "file".into(), follow_links: true, ..Default::default() };
+    for (depth, n) in [(1, 0), (2, 0), (3, 1), (4, 1), (5, 1)] {
+        q.depth = Some(depth);
+        // Threads take the directories in any order.
+        for _ in 0..20 {
+            assert_eq!(hits(d.path(), &q).len(), n, "{depth}");
+        }
+    }
+}
+
+/// Texts from a server have other sizes than the server says, and places in
+/// them are others.
+#[test]
+fn twins_on_a_server_that_converts_texts() {
+    struct Text;
+    impl Vfs for Text {
+        fn id(&self) -> String {
+            "text".into()
+        }
+        fn capabilities(&self) -> VfsCapabilities {
+            VfsCapabilities { remote: true, read_from: true, ..VfsCapabilities::READ_ONLY }
+        }
+        fn root(&self) -> VfsPath {
+            LocalVfs.root()
+        }
+        fn read_dir(&self, p: &VfsPath) -> VfsResult<Vec<FileEntry>> {
+            LocalVfs.read_dir(p)
+        }
+        fn symlink_metadata(&self, p: &VfsPath) -> VfsResult<FileMetadata> {
+            LocalVfs.symlink_metadata(p)
+        }
+        fn converts(&self, _: &VfsPath) -> bool {
+            true
+        }
+        fn open_read(&self, p: &VfsPath, at: u64) -> VfsResult<Box<dyn std::io::Read + Send>> {
+            let mut b = fs::read(p.as_local().unwrap())?.split_off(at as usize);
+            b.retain(|b| *b != b'\r');
+            Ok(Box::new(std::io::Cursor::new(b)))
+        }
+    }
+    let d = tempfile::tempdir().unwrap();
+    let text: String = (0..20_000).map(|i| format!("line {i}\n")).collect();
+    let other = text.replacen("line", "LINE", 1);
+    let dos = |s: &str| s.replace('\n', "\r\n").into_bytes();
+    put(d.path(), &[("unix", text.as_bytes()), ("dos", &dos(&text)), ("other", &dos(&other))]);
+    let dup = Duplicates { same_name: false, same_size: false, same_content: true };
+    let q = Query { duplicates: Some(dup), ..Default::default() };
+    let v: VfsRef = Arc::new(Text);
+    let found = hits(d.path(), &q).into_iter().map(|h| Hit { vfs: v.clone(), ..h }).collect();
+    let twins = find_duplicates(found, dup, &SearchStats::default(), &|| Ok(())).unwrap();
+    let mut names: Vec<_> = twins.iter().map(|h| h.entry.name.to_str().unwrap()).collect();
+    names.sort();
+    assert_eq!(names, ["dos", "unix"]);
 }

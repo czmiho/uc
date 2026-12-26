@@ -80,6 +80,21 @@ pub fn open(a: &mut Commander, window: &mut Window, cx: &mut Context<Commander>)
     });
 }
 
+/// Panels and lists of search results follow the files.
+fn in_panels(app: &Entity<Commander>, cx: &mut App, id: String, names: HashMap<VfsPath, VfsPath>) {
+    in_main(app, cx, move |a, window, cx| {
+        a.files_renamed(&id, &names);
+        for p in a.sides.iter_mut().flat_map(|s| &mut s.tabs.items) {
+            let vfs = p.vfs.underlying().unwrap_or_else(|| p.vfs.clone());
+            let ours = |e: &FileEntry| p.is_selected(e) && names.contains_key(&e.path);
+            if vfs.id() == id && p.visible().any(ours) {
+                p.clear_selection();
+            }
+        }
+        a.refresh_all(window, cx);
+    });
+}
+
 impl Renamer {
     fn new(
         app: Entity<Commander>,
@@ -233,19 +248,13 @@ impl Renamer {
         self.checked == self.request && self.error.is_none() && !self.busy
     }
 
-    /// Follow the files here and in lists of search results.
-    fn moved(&mut self, names: HashMap<VfsPath, VfsPath>, cx: &mut Context<Self>) {
+    /// Follow the files here.
+    fn moved(&mut self, names: &HashMap<VfsPath, VfsPath>) {
         for e in &mut self.entries {
-            if let Some(to) = e.path.renamed(&names) {
+            if let Some(to) = e.path.renamed(names) {
                 *e = FileEntry::new(to, e.meta.clone());
             }
         }
-        let id = self.vfs.id();
-        in_main(&self.app, cx, move |a, window, cx| {
-            a.files_renamed(&id, &names);
-            a.here_mut().clear_selection();
-            a.refresh_all(window, cx);
-        });
     }
 
     fn move_row(&mut self, from: usize, to: usize, window: &mut Window, cx: &mut Context<Self>) {
@@ -292,8 +301,14 @@ impl Renamer {
             .filter_map(|p| Some((p.path.clone(), p.path.parent()?.join(&p.new))))
             .collect();
         let renamed = uc_mrt::final_names(&renamed);
+        let (app, id) = (self.app.clone(), self.vfs.id());
         cx.spawn_in(window, async move |this, cx| {
             let r = work.await;
+            // Also when this window has been closed meanwhile.
+            if let Ok(Ok(Ok(()))) = &r {
+                let names = renamed.clone();
+                AsyncApp::update(cx, |cx| in_panels(&app, cx, id, names));
+            }
             let _ = this.update_here(cx, |r_, window, cx| {
                 r_.busy = false;
                 match r {
@@ -311,7 +326,7 @@ impl Renamer {
                     Ok(Ok(Ok(()))) => {
                         r_.manual = None;
                         info(t!("renamed-all"), window, cx);
-                        r_.moved(renamed, cx);
+                        r_.moved(&renamed);
                     }
                     Ok(Ok(Err(f))) => {
                         let mut text = f.error.to_string();
@@ -341,13 +356,18 @@ impl Renamer {
         let file = self.app.read(cx).dir.join("rename-history.json");
         let vfs = self.vfs.clone();
         let work = blocking(move || History::open(file)?.undo_last(&*vfs));
+        let (app, id) = (self.app.clone(), self.vfs.id());
         cx.spawn_in(window, async move |this, cx| {
             let r = work.await;
+            if let Ok(done) = &r {
+                let names = done.moved.clone();
+                AsyncApp::update(cx, |cx| in_panels(&app, cx, id, names));
+            }
             let _ = this.update_here(cx, |r_, window, cx| {
                 r_.busy = false;
                 match r {
                     Ok(uc_mrt::Undone { failed, moved }) => {
-                        r_.moved(moved, cx);
+                        r_.moved(&moved);
                         if failed.is_empty() {
                             info(t!("rename-undone"), window, cx);
                         } else {

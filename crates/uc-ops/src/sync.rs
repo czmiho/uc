@@ -3,7 +3,8 @@
 use crate::{
     ConflictPolicy, JobCtx, Transfer, TransferOptions,
     compare::same_content,
-    delete::{delete, guarded, has_trash},
+    delete::{gone_is_fine, guarded, has_trash},
+    walk::Visited,
 };
 use std::{
     collections::{BTreeMap, HashMap, HashSet, hash_map::Entry},
@@ -24,8 +25,9 @@ pub struct SyncOptions {
     /// right gets deleted.
     pub asymmetric: bool,
     pub mask: Option<Mask>,
-    /// Only these names in the two directories themselves, and what is below.
-    pub only: Option<Vec<OsString>>,
+    /// Only these paths below the left directory, or those below the right one,
+    /// and what is inside of them.
+    pub only: Option<[Vec<Vec<OsString>>; 2]>,
     pub hidden: bool,
     /// Names differ only in case: the same file. Needed as soon as one of the
     /// sides cannot tell them apart.
@@ -146,12 +148,19 @@ pub fn compare(
         let s = n.to_string_lossy();
         if o.ignore_case { text::fold(&s) } else { text::nfc(&s).into_owned() }
     };
-    let only: Option<HashSet<_>> = o.only.as_ref().map(|l| l.iter().map(key_of).collect());
-    // Names on the left, names on the right, and where the directory exists.
-    let mut todo = vec![(Vec::new(), Vec::new(), true, true)];
-    while let Some((rel, right_rel, on_left, on_right)) = todo.pop() {
+    // What was chosen, and the directories on the way there.
+    let only = o.only.as_ref().map(|l| {
+        l.each_ref().map(|l| {
+            let way = l.iter().flat_map(|p| (1..p.len()).map(|n| &p[..n]));
+            (l.iter().map(|p| &p[..]).collect::<HashSet<_>>(), way.collect::<HashSet<_>>())
+        })
+    });
+    // Names on the left, names on the right, where the directory exists, and
+    // whether everything in it was chosen.
+    let mut todo = vec![(Vec::new(), Vec::new(), true, true, only.is_none())];
+    while let Some((rel, right_rel, on_left, on_right, all)) = todo.pop() {
         ctx.check()?;
-        let mut names: BTreeMap<String, (Option<FileEntry>, Option<FileEntry>)> = BTreeMap::new();
+        let mut names: BTreeMap<String, [Vec<FileEntry>; 2]> = BTreeMap::new();
         let mut unreadable = false;
         for (side, present, is_left) in [(left, on_left, true), (right, on_right, false)] {
             if !present {
@@ -172,33 +181,49 @@ pub fn compare(
                 {
                     continue;
                 }
-                let s = e.name.to_string_lossy();
-                let key = key_of(&e.name);
-                if rel.is_empty() && only.as_ref().is_some_and(|l| !l.contains(&key)) {
-                    continue;
-                }
-                let mut slot = names.entry(key.clone()).or_default();
-                // Two names on one side that count as equal: keep both, the
-                // second one under its own exact name.
-                let taken = if is_left { slot.0.is_some() } else { slot.1.is_some() };
-                if taken {
-                    slot = names.entry(format!("{key}\0{s}")).or_default();
-                }
-                if is_left { slot.0 = Some(e) } else { slot.1 = Some(e) }
+                names.entry(key_of(&e.name)).or_default()[usize::from(!is_left)].push(e);
             }
         }
         if unreadable {
             continue;
         }
         let mut below = Vec::new();
-        for (l, r) in names.into_values() {
+        for (l, r, alone) in names.into_values().flat_map(pairs) {
+            let below_dir = |dir: &[OsString], e: &Option<FileEntry>| {
+                e.as_ref().map(|e| [dir, std::slice::from_ref(&e.name)].concat())
+            };
+            let (mut chosen, mut way) = (all, false);
+            for (i, p) in [below_dir(&rel, &l), below_dir(&right_rel, &r)].iter().enumerate() {
+                if let (Some(p), Some(only), false) = (p, &only, all) {
+                    chosen |= only[i].0.contains(&p[..]);
+                    way |= only[i].1.contains(&p[..]);
+                }
+            }
+            if !chosen && !way {
+                continue;
+            }
             let any = l.as_ref().or(r.as_ref()).expect("one side has it");
             let mut path = rel.clone();
             path.push(any.name.clone());
             let mut right_path: Vec<OsString> = right_rel.clone();
             right_path.push(r.as_ref().unwrap_or(any).name.clone());
+            if alone && !chosen {
+                continue;
+            }
+            if alone {
+                out.push(SyncItem {
+                    rel: path,
+                    right_dir: right_rel.clone(),
+                    left: l,
+                    right: r,
+                    action: Action::Undecided,
+                    suggested: Action::Undecided,
+                });
+                continue;
+            }
             let is_dir = |e: &Option<FileEntry>| e.as_ref().map(|e| e.meta.is_dir());
-            if o.subdirs && same_fs {
+            let enter = o.subdirs || !chosen;
+            if enter && same_fs {
                 let id = |e: &Option<FileEntry>| {
                     e.as_ref().filter(|e| e.meta.is_dir()).and_then(|e| e.meta.id)
                 };
@@ -216,21 +241,22 @@ pub fn compare(
             }
             match (is_dir(&l), is_dir(&r)) {
                 (Some(true), Some(true)) => {
-                    if o.subdirs {
-                        below.push((path, right_path, true, true));
+                    if enter {
+                        below.push((path, right_path, true, true, chosen));
                     }
                     continue;
                 }
                 (Some(true), None) | (None, Some(true)) => {
-                    if !o.subdirs {
+                    if !enter {
                         continue;
                     }
-                    below.push((path.clone(), right_path, l.is_some(), r.is_some()));
-                    if o.mask.is_some() {
+                    below.push((path.clone(), right_path, l.is_some(), r.is_some(), chosen));
+                    if o.mask.is_some() || !chosen {
                         // Only needed when a matching file is inside.
                         continue;
                     }
                 }
+                _ if !chosen => continue,
                 _ => {
                     let special = |e: &Option<FileEntry>| {
                         e.as_ref().is_some_and(|e| e.meta.kind.is_special())
@@ -257,6 +283,31 @@ pub fn compare(
         todo.extend(below.into_iter().rev());
     }
     Ok(out)
+}
+
+/// The names of a directory that count as equal, as pairs. Several on one side:
+/// those spelled the same belong together, and then the last two. For the rest
+/// nothing says what it belongs to (`true`), and the other side may not even be
+/// able to hold both.
+fn pairs(
+    [mut left, mut right]: [Vec<FileEntry>; 2],
+) -> Vec<(Option<FileEntry>, Option<FileEntry>, bool)> {
+    if left.len() > 1 || right.len() > 1 {
+        let mut out = Vec::new();
+        for l in std::mem::take(&mut left) {
+            match right.iter().position(|r| r.name == l.name) {
+                Some(i) => out.push((Some(l), Some(right.remove(i)), false)),
+                None => left.push(l),
+            }
+        }
+        if left.len() == 1 && right.len() == 1 {
+            out.push((left.pop(), right.pop(), false));
+        }
+        out.extend(left.into_iter().map(|l| (Some(l), None, true)));
+        out.extend(right.into_iter().map(|r| (None, Some(r), true)));
+        return out;
+    }
+    vec![(left.pop(), right.pop(), false)]
 }
 
 fn decide(
@@ -291,8 +342,10 @@ fn decide(
         },
         _ => None,
     };
+    // The size may be an estimate, or that of another form of the text.
+    let guessed = left.vfs.converts(&l.path) || right.vfs.converts(&r.path);
     let equal = if o.by_content {
-        same_size && {
+        (same_size || guessed) && {
             ctx.set_current(l.path.to_string());
             same_content(ctx, (&*left.vfs, &l.path), (&*right.vfs, &r.path))?
         }
@@ -378,6 +431,31 @@ fn unchanged<'a>(
     Ok(out)
 }
 
+/// Delete files in exactly the version that the user has agreed to. A question
+/// about one of them may stay open for long, so each is looked at right before
+/// it goes.
+fn remove_seen(ctx: &JobCtx, vfs: &dyn Vfs, files: &[FileEntry], trash: bool) -> VfsResult<()> {
+    let mut visited = Visited::default();
+    files.iter().for_each(|e| visited.note_parent(vfs, &e.path));
+    ctx.add_total(files.len() as u64, 0);
+    let mut skip = false;
+    for e in files {
+        ctx.check()?;
+        ctx.set_current(e.path.to_string());
+        let r = || {
+            visited.check(vfs, &e.path)?;
+            if !vfs.symlink_metadata(&e.path)?.is_same_version(&e.meta) {
+                left_alone(ctx, &e.path);
+                return Ok(());
+            }
+            if trash { vfs.trash(&e.path) } else { vfs.remove_file(&e.path) }
+        };
+        guarded(ctx, &mut skip, || gone_is_fine(r()))?;
+        ctx.file_done();
+    }
+    Ok(())
+}
+
 /// Carry out the chosen actions. `to_trash` applies where there is a trash.
 pub fn execute(
     ctx: &JobCtx,
@@ -400,7 +478,7 @@ pub fn execute(
             .partition(|e| e.meta.is_dir());
         if !files.is_empty() {
             let trash = to_trash && has_trash(&*side.vfs, &files);
-            delete(ctx, &*side.vfs, files, !trash)?;
+            remove_seen(ctx, &*side.vfs, &files, trash)?;
         }
         // Children come after their parents. A directory stays when anything
         // in it was kept.

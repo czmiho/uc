@@ -232,6 +232,7 @@ connection-edit = Редагувати…
 connection-copy = Дублювати…
 connection-delete = Видалити з’єднання { $name }?
 connection-exists = З’єднання з такою назвою вже є в цій папці.
+connection-changed = З’єднання тим часом змінили або видалили, тому нічого не збережено.
 connection-name = Назва:
 connection-folder = Папка (Робота/Сервери):
 no-connections = Немає з’єднань.
@@ -377,6 +378,7 @@ same-content = Однаковий вміст
 search-start = Почати пошук
 search-status = Знайдено: { $found }   файлів: { $files }   каталогів: { $dirs }   не прочитано: { $errors }
 search-finished = Пошук завершено, знайдено: { $count }. Клацніть, щоб показати результати.
+search-stopped = Пошук не завершено, поки що знайдено: { $count }. Клацніть, щоб показати результати.
 go-to-file = Перейти до файлу
 feed-to-listbox = На панель
 

@@ -2,6 +2,7 @@
 
 use std::collections::HashMap;
 use uc_core::{FileEntry, FileId, Vfs, VfsError, VfsPath, VfsResult};
+use uc_i18n::t;
 
 /// The directories that a job has listed. Until it deletes something in one of
 /// them, a question may have waited for an hour, and a link to somewhere else
@@ -73,10 +74,10 @@ pub fn walk(
     let mut stack: Vec<FileEntry> = roots.into_iter().rev().collect();
     while let Some(e) = stack.pop() {
         check()?;
-        let dir = e.meta.is_dir().then(|| e.path.clone());
+        let dir = e.meta.is_dir().then(|| (e.path.clone(), e.meta.id));
         let descend = visit(e)?;
-        if let Some(d) = dir.filter(|_| descend) {
-            stack.append(&mut children(vfs, &d, on_error)?);
+        if let Some((d, id)) = dir.filter(|_| descend) {
+            stack.append(&mut children(vfs, &d, id, on_error)?);
         }
     }
     Ok(())
@@ -112,7 +113,7 @@ pub fn walk_following(
         let descend = visit(e)?;
         if let Some((d, id)) = dir.filter(|_| descend) {
             above.push(id);
-            stack.extend(children(vfs, &d, on_error)?.into_iter().map(|e| (e, depth + 1)));
+            stack.extend(children(vfs, &d, id, on_error)?.into_iter().map(|e| (e, depth + 1)));
         }
     }
     Ok(())
@@ -120,10 +121,28 @@ pub fn walk_following(
 
 pub type OnError<'a> = &'a mut dyn FnMut(VfsError) -> VfsResult<bool>;
 
-/// In reverse order, for a stack.
-fn children(vfs: &dyn Vfs, dir: &VfsPath, on_error: OnError) -> VfsResult<Vec<FileEntry>> {
+/// In reverse order, for a stack. `on_error` may wait for the user, and then a
+/// link to somewhere else may stand in the place of the directory.
+fn children(
+    vfs: &dyn Vfs,
+    dir: &VfsPath,
+    mut id: Option<FileId>,
+    on_error: OnError,
+) -> VfsResult<Vec<FileEntry>> {
+    let now = || vfs.metadata(dir).map(|m| m.id);
+    let mut failed = false;
     loop {
-        match vfs.read_dir(dir) {
+        let same = if failed && id.is_some() { now().map(|n| n == id) } else { Ok(true) };
+        let list = same.and_then(|same| match same {
+            true => vfs.read_dir(dir),
+            false => Err(VfsError::io(t!("error-replaced")).at(dir)),
+        });
+        if !failed && list.is_err() {
+            // Listings on Windows do not tell it.
+            id = id.or_else(|| now().ok().flatten());
+            failed = true;
+        }
+        match list {
             Ok(mut l) => {
                 l.sort_by(|a, b| b.name.cmp(&a.name));
                 return Ok(l);
@@ -175,6 +194,7 @@ pub fn totals(
                     Err(_) => t.unreadable += 1,
                 }
             } else {
+                t.unreadable += u64::from(e.meta.unknown);
                 t.files += 1;
                 t.bytes += if e.meta.kind.is_special() { 0 } else { e.meta.size };
             }

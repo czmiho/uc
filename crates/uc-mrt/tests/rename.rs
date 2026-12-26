@@ -130,13 +130,160 @@ fn history_survives_restart_and_crash() {
 
     // Killed after each possible number of steps.
     for k in 0..=steps.len() {
-        h.records.push(Record::new(&LocalVfs, &steps));
+        let left = [Record::new(&LocalVfs, &steps)];
+        fs::write(&file, serde_json::to_vec(&left).unwrap()).unwrap();
         for s in &steps[..k] {
             LocalVfs.rename(&s.from, &s.to, false).unwrap();
         }
         assert!(h.undo_last(&LocalVfs).unwrap().failed.is_empty());
         assert_eq!(state(d.path()), before, "{k}");
     }
+}
+
+/// A server that does not tell which file is which.
+struct Nameless;
+impl Vfs for Nameless {
+    fn id(&self) -> String {
+        "nameless".into()
+    }
+    fn capabilities(&self) -> VfsCapabilities {
+        LocalVfs.capabilities()
+    }
+    fn root(&self) -> VfsPath {
+        LocalVfs.root()
+    }
+    fn read_dir(&self, p: &VfsPath) -> VfsResult<Vec<FileEntry>> {
+        LocalVfs.read_dir(p)
+    }
+    fn symlink_metadata(&self, p: &VfsPath) -> VfsResult<FileMetadata> {
+        LocalVfs.symlink_metadata(p).map(|m| FileMetadata { id: None, ..m })
+    }
+    fn open_read(&self, p: &VfsPath, o: u64) -> VfsResult<Box<dyn Read + Send>> {
+        LocalVfs.open_read(p, o)
+    }
+    fn rename(&self, a: &VfsPath, b: &VfsPath, o: bool) -> VfsResult<()> {
+        LocalVfs.rename(a, b, o)
+    }
+}
+
+/// Interrupted on a server without identities of files: simple renames are
+/// taken back; where names alone leave a doubt, it says so and loses nothing.
+#[test]
+fn a_crash_on_a_server_is_taken_back_only_without_doubt() {
+    let names = ["a", "b", "x", "y"];
+    for map in
+        [&[("x", "x1"), ("y", "y1")][..], &[("a", "b"), ("b", "a")], &[("a", "b"), ("b", "c")]]
+    {
+        let certain = map[0].0 == "x";
+        for k in 0.. {
+            let (d, store) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+            for n in names {
+                fs::write(d.path().join(n), n).unwrap();
+            }
+            let before = state(d.path());
+            let steps = plan(&rename(d.path(), map), false).unwrap();
+            if k > steps.len() {
+                break;
+            }
+            let file = store.path().join("undo.json");
+            let left = [Record::new(&Nameless, &steps)];
+            fs::write(&file, serde_json::to_vec(&left).unwrap()).unwrap();
+            for s in &steps[..k] {
+                Nameless.rename(&s.from, &s.to, false).unwrap();
+            }
+            let r = History::open(file).unwrap().undo_last(&Nameless).unwrap();
+            let after = state(d.path());
+            if r.failed.is_empty() {
+                assert_eq!(after, before, "{map:?} {k}");
+            } else {
+                assert!(!certain, "{map:?} {k}");
+            }
+            let mut all: Vec<_> = after.values().map(|v| v.as_str()).collect();
+            all.sort();
+            assert_eq!(all, names, "{map:?} {k}");
+        }
+    }
+}
+
+/// What cannot be taken back now can be taken back later, without touching what
+/// already is.
+#[test]
+fn the_rest_of_an_undo_stays_in_the_history() {
+    let (d, store) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    for n in ["a", "b", "c"] {
+        fs::write(d.path().join(n), n).unwrap();
+    }
+    let before = state(d.path());
+    let names = [("a", "1"), ("b", "2"), ("c", "3")];
+    let steps = plan(&rename(d.path(), &names), false).unwrap();
+    let mut h = History::open(store.path().join("undo.json")).unwrap();
+    h.run(&Flaky(AtomicUsize::new(100)), &steps, &ok).unwrap();
+    let u = h.undo_last(&Flaky(AtomicUsize::new(2))).unwrap();
+    assert_eq!((u.failed.len(), u.moved.len()), (1, 2));
+    assert_eq!(h.records.len(), 1);
+    // A file of the same name as one of those that are done.
+    fs::write(d.path().join("1"), "another").unwrap();
+    fs::write(d.path().join("3"), "another").unwrap();
+    let u = h.undo_last(&Flaky(AtomicUsize::new(100))).unwrap();
+    assert!(u.failed.is_empty() && u.moved.len() == 1, "{:?}", u.failed);
+    assert!(h.records.is_empty());
+    for n in ["1", "3"] {
+        assert_eq!(fs::read(d.path().join(n)).unwrap(), b"another");
+        fs::remove_file(d.path().join(n)).unwrap();
+    }
+    assert_eq!(state(d.path()), before);
+}
+
+/// Another directory has come to the old place of one that cannot get back.
+/// What is inside of it has nothing to do with us.
+#[test]
+fn files_of_another_directory_are_not_renamed_back() {
+    let d = tempfile::tempdir().unwrap();
+    let store = tempfile::tempdir().unwrap();
+    let at = |n: &str| d.path().join(n);
+    fs::create_dir(at("a")).unwrap();
+    fs::write(at("a/x"), "ours").unwrap();
+    let step = |from: &str, to: &str| Step {
+        from: VfsPath::local(d.path().join(from)),
+        to: VfsPath::local(d.path().join(to)),
+    };
+    let steps = [step("a/x", "a/new-x"), step("a", "new-a")];
+    let mut h = History::open(store.path().join("undo.json")).unwrap();
+    h.run(&LocalVfs, &steps, &ok).unwrap();
+    fs::create_dir(at("a")).unwrap();
+    fs::write(at("a/new-x"), "another").unwrap();
+    let u = h.undo_last(&LocalVfs).unwrap();
+    assert_eq!((u.failed.len(), u.moved.len()), (2, 0), "{:?}", u.failed);
+    assert_eq!(fs::read(at("a/new-x")).unwrap(), b"another");
+    assert_eq!(fs::read(at("new-a/new-x")).unwrap(), b"ours");
+    // Once the place is free, all of it goes back.
+    fs::remove_dir_all(at("a")).unwrap();
+    assert!(h.undo_last(&LocalVfs).unwrap().failed.is_empty());
+    assert_eq!(fs::read(at("a/x")).unwrap(), b"ours");
+}
+
+/// Two windows use the same file.
+#[test]
+fn history_of_two_windows() {
+    let (d, store) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    for n in ["a", "b"] {
+        fs::write(d.path().join(n), n).unwrap();
+    }
+    let file = store.path().join("undo.json");
+    let step = |a: &str, b: &str| plan(&rename(d.path(), &[(a, b)]), false).unwrap();
+    let mut one = History::open(file.clone()).unwrap();
+    let mut two = History::open(file.clone()).unwrap();
+    one.run(&LocalVfs, &step("a", "1"), &|| {
+        // The other one does not take back what is just being done.
+        assert!(History::open(file.clone())?.undo_last(&LocalVfs).is_err());
+        Ok(())
+    })
+    .unwrap();
+    two.run(&LocalVfs, &step("b", "2"), &ok).unwrap();
+    assert_eq!(History::open(file).unwrap().records.len(), 2);
+    one.undo_last(&LocalVfs).unwrap();
+    two.undo_last(&LocalVfs).unwrap();
+    assert!(d.path().join("a").exists() && d.path().join("b").exists());
 }
 
 /// Fails at the n-th rename, once.
@@ -185,7 +332,7 @@ proptest! {
         }
         let before = state(d.path());
         prop_assume!(before.len() == old.len()); // normalizing file systems
-        let e = entries(d.path());
+        let mut e = entries(d.path());
         let names: Vec<String> = new.iter().take(e.len()).cloned().collect();
         let mut p = preview(&LocalVfs, &e, names, false).unwrap();
         // The user removes conflicting items from the list until it is clean.
@@ -193,9 +340,8 @@ proptest! {
             let keep: Vec<_> = e.iter().zip(&p).filter(|(_, p)| p.status == Status::Ok)
                 .map(|(e, p)| (e.clone(), p.new.clone())).collect();
             let (es, ns): (Vec<_>, Vec<_>) = keep.into_iter().unzip();
-            if es.len() == p.len() { break; }
             p = preview(&LocalVfs, &es, ns, false).unwrap();
-            if p.iter().any(|p| p.status.is_error()) { return Ok(()); }
+            e = es;
         }
         let steps = plan(&p, detour).unwrap();
         let flaky = Flaky(AtomicUsize::new(fail_at));

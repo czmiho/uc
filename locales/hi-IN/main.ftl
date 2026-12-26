@@ -228,6 +228,7 @@ connection-edit = संपादित करें…
 connection-copy = डुप्लिकेट करें…
 connection-delete = कनेक्शन { $name } हटाएँ?
 connection-exists = इस नाम का कनेक्शन फ़ोल्डर में पहले से मौजूद है।
+connection-changed = इस बीच कनेक्शन बदला या हटाया गया, इसलिए कुछ भी सहेजा नहीं गया।
 connection-name = नाम:
 connection-folder = फ़ोल्डर (काम/सर्वर):
 no-connections = कोई कनेक्शन नहीं है।
@@ -371,6 +372,7 @@ same-content = समान सामग्री
 search-start = खोज शुरू करें
 search-status = मिला: { $found }   फ़ाइलें: { $files }   डायरेक्टरी: { $dirs }   पढ़ने में विफल: { $errors }
 search-finished = खोज पूरी हुई, मिला: { $count }। नतीजे देखने के लिए क्लिक करें।
+search-stopped = खोज पूरी नहीं हुई, अब तक मिला: { $count }। नतीजे देखने के लिए क्लिक करें।
 go-to-file = फ़ाइल पर जाएँ
 feed-to-listbox = पैनल में दिखाएँ
 

@@ -6,12 +6,12 @@ use std::{
     path::{Path, PathBuf},
     sync::{
         Arc, Mutex,
-        atomic::{AtomicU32, Ordering::Relaxed},
+        atomic::{AtomicBool, AtomicU32, Ordering::Relaxed},
     },
     time::{Duration, Instant, SystemTime},
 };
 use uc_core::{mask::Mask, *};
-use uc_io::LocalVfs;
+use uc_io::{LocalVfs, copy};
 use uc_ops::{delete::delete, *};
 
 /// A "remote" file system on top of a real directory, with faults on demand.
@@ -25,9 +25,18 @@ struct Faulty {
     opens: AtomicU32,
     /// Like S3: a file appears when it is finished, and nothing is renamed.
     atomic: bool,
+    /// Writes one byte wrong and tells nobody.
+    damaged: AtomicBool,
+    /// Copies files by itself, and moves them like S3 does.
+    copies: AtomicBool,
+    copied: AtomicU32,
     /// Seems to be another disk.
     disk: Mutex<Option<String>>,
+    /// Happens right before the error above.
+    before_fault: Hook,
 }
+
+type Hook = Mutex<Option<Arc<dyn Fn() + Send + Sync>>>;
 
 /// Goes to its place at the end.
 struct Upload(Box<dyn VfsWrite>, tempfile::TempPath, VfsPath, bool);
@@ -59,7 +68,11 @@ impl Faulty {
             read_offsets: Mutex::default(),
             opens: AtomicU32::new(0),
             atomic: false,
+            damaged: AtomicBool::new(false),
+            copies: AtomicBool::new(false),
+            copied: AtomicU32::new(0),
             disk: Mutex::default(),
+            before_fault: Mutex::default(),
         })
     }
     fn map(&self, p: &VfsPath) -> VfsPath {
@@ -73,21 +86,45 @@ impl Faulty {
     }
 }
 
+struct Damaged(Box<dyn VfsWrite>);
+impl Write for Damaged {
+    fn write(&mut self, b: &[u8]) -> io::Result<usize> {
+        let mut b = b.to_vec();
+        b[0] ^= 1;
+        self.0.write_all(&b)?;
+        Ok(b.len())
+    }
+    fn flush(&mut self) -> io::Result<()> {
+        self.0.flush()
+    }
+}
+impl VfsWrite for Damaged {
+    fn finish(self: Box<Self>) -> VfsResult<()> {
+        self.0.finish()
+    }
+}
+
 struct Limited<T> {
     inner: T,
     left: Option<(VfsErrorKind, usize)>,
+    hook: Option<Arc<dyn Fn() + Send + Sync>>,
 }
 impl<T> Limited<T> {
-    fn arm(inner: T, f: &Mutex<Option<(VfsErrorKind, usize, u32)>>) -> Self {
+    fn arm(inner: T, f: &Mutex<Option<(VfsErrorKind, usize, u32)>>, hook: &Hook) -> Self {
         let mut f = f.lock().unwrap();
         let left = f.map(|(k, n, _)| (k, n));
         *f = f.and_then(|(k, n, times)| (times > 1).then_some((k, n, times - 1)));
-        Self { inner, left }
+        Self { inner, left, hook: hook.lock().unwrap().clone() }
     }
     fn take(&mut self, want: usize) -> io::Result<usize> {
         match &mut self.left {
             None => Ok(want),
-            Some((k, 0)) => Err(VfsError::new(*k, "injected").into()),
+            Some((k, 0)) => {
+                if let Some(f) = self.hook.take() {
+                    f();
+                }
+                Err(VfsError::new(*k, "injected").into())
+            }
             Some((_, n)) => {
                 let k = want.min(*n);
                 *n -= k;
@@ -137,6 +174,7 @@ impl Vfs for Faulty {
             trash: false,
             remote: true,
             rename: !self.atomic,
+            rename_copies: self.copies.load(Relaxed),
             append: !self.atomic,
             atomic_create: self.atomic,
             ..LocalVfs.capabilities()
@@ -164,7 +202,11 @@ impl Vfs for Faulty {
         self.denied("read")?;
         self.opens.fetch_add(1, Relaxed);
         self.read_offsets.lock().unwrap().push(o);
-        Ok(Box::new(Limited::arm(LocalVfs.open_read(&self.map(p), o)?, &self.read_fault)))
+        Ok(Box::new(Limited::arm(
+            LocalVfs.open_read(&self.map(p), o)?,
+            &self.read_fault,
+            &self.before_fault,
+        )))
     }
     fn create(&self, p: &VfsPath, o: CreateOptions) -> VfsResult<Box<dyn VfsWrite>> {
         self.denied("create")?;
@@ -175,10 +217,14 @@ impl Vfs for Faulty {
                 return Err(VfsError::new(VfsErrorKind::AlreadyExists, "exists"));
             }
             let t = tempfile::NamedTempFile::new_in(self.root.parent().unwrap())?;
-            let w = Limited::arm(Box::new(t.reopen()?) as _, &self.write_fault);
+            let w = Limited::arm(Box::new(t.reopen()?) as _, &self.write_fault, &self.before_fault);
             return Ok(Box::new(Upload(Box::new(w), t.into_temp_path(), to, o.overwrite)));
         }
-        Ok(Box::new(Limited::arm(LocalVfs.create(&self.map(p), o)?, &self.write_fault)))
+        let w = LocalVfs.create(&self.map(p), o)?;
+        if self.damaged.load(Relaxed) {
+            return Ok(Box::new(Damaged(w)));
+        }
+        Ok(Box::new(Limited::arm(w, &self.write_fault, &self.before_fault)))
     }
     fn windows_names(&self, _: &VfsPath) -> bool {
         true
@@ -195,7 +241,26 @@ impl Vfs for Faulty {
     }
     fn rename(&self, a: &VfsPath, b: &VfsPath, o: bool) -> VfsResult<()> {
         self.denied("rename")?;
+        let ours = |p: &VfsPath| p.to_string().contains(copy::TEMP_PREFIX);
+        if self.copies.load(Relaxed) && !ours(a) {
+            self.copy_file(a, b, o)?;
+            return self.remove_file(a);
+        }
         LocalVfs.rename(&self.map(a), &self.map(b), o)
+    }
+    fn copy_file(&self, a: &VfsPath, b: &VfsPath, o: bool) -> VfsResult<()> {
+        if !self.copies.load(Relaxed) {
+            return Err(VfsError::unsupported("copying"));
+        }
+        if !o && self.exists(b)? {
+            return Err(VfsError::new(VfsErrorKind::AlreadyExists, "exists"));
+        }
+        self.copied.fetch_add(1, Relaxed);
+        let mut data = fs::read(self.map(a).as_local().unwrap())?;
+        if self.damaged.load(Relaxed) {
+            data[0] ^= 1;
+        }
+        Ok(fs::write(self.map(b).as_local().unwrap(), data)?)
     }
     fn read_link(&self, p: &VfsPath) -> VfsResult<OsString> {
         LocalVfs.read_link(&self.map(p))
@@ -292,6 +357,16 @@ fn run(t: &Transfer, f: impl Fn(&Question) -> Answer + Send + Sync + 'static) ->
 }
 
 const SAMPLE: &[(&str, &str)] = &[("d/x/deep.txt", "1"), ("d/y.txt", "22"), ("top.txt", "333")];
+
+/// With a limit of one byte per second, the job stands after its first block
+/// until the limit is lifted.
+fn under_way(j: &Job) {
+    let end = Instant::now() + Duration::from_secs(30);
+    while j.progress().bytes_done == 0 {
+        assert!(!j.state().is_finished() && Instant::now() < end, "{:?}", j.state());
+        std::thread::sleep(Duration::from_millis(1));
+    }
+}
 
 #[test]
 fn copy_and_move_trees_everywhere() {
@@ -552,6 +627,20 @@ fn lost_connection_resumes_where_it_stopped() {
     assert_eq!(*src.read_offsets.lock().unwrap(), [400_000 - 65_536]);
     assert!(fs::read_to_string(e.b.join("f")).unwrap() == data);
 
+    // Nor what somebody has done to the partial file.
+    fs::remove_file(e.b.join("f")).unwrap();
+    *src.read_fault.lock().unwrap() = Some((VfsErrorKind::Connection, 400_000, 1));
+    assert!(t.run(&JobCtx::detached(|_| Answer::Cancel)).unwrap_err().is_cancelled());
+    let part = fs::read_dir(&e.b).unwrap().next().unwrap().unwrap().path();
+    let mut b = fs::read(&part).unwrap();
+    b[399_000] ^= 1;
+    fs::write(&part, b).unwrap();
+    src.read_offsets.lock().unwrap().clear();
+    run(&t, never).unwrap();
+    assert_eq!(*src.read_offsets.lock().unwrap(), [400_000 - 65_536, 0]);
+    assert!(fs::read_to_string(e.b.join("f")).unwrap() == data);
+    assert_eq!(fs::read_dir(&e.b).unwrap().count(), 1);
+
     // A changed source must not be glued to the old beginning.
     fs::remove_file(e.b.join("f")).unwrap();
     *src.read_fault.lock().unwrap() = Some((VfsErrorKind::Connection, 400_000, 1));
@@ -613,12 +702,10 @@ fn background_cancel_is_clean() {
     t.options.io.use_clone = false;
     let q = t.queue_name();
     let j = m.submit("copy", q, Start::Queue, move |c| {
-        c.job.set_speed_limit(1_500_000);
+        c.job.set_speed_limit(1);
         t.run(c)
     });
-    while j.progress().bytes_done == 0 {
-        std::thread::sleep(Duration::from_millis(1));
-    }
+    under_way(&j);
     j.set_paused(true);
     j.set_paused(false);
     j.cancel();
@@ -701,10 +788,13 @@ fn windows_names_are_reported() {
 /// on its own tmpfs.
 fn other_volume(e: &Env) -> Option<tempfile::TempDir> {
     let id = |p: &Path| LocalVfs.metadata(&VfsPath::local(p)).unwrap().id.unwrap().dev;
-    [env!("CARGO_TARGET_TMPDIR"), "/dev/shm"]
+    let found = [env!("CARGO_TARGET_TMPDIR"), "/dev/shm"]
         .iter()
         .filter_map(|d| tempfile::tempdir_in(d).ok())
-        .find(|d| id(d.path()) != id(&e.a))
+        .find(|d| id(d.path()) != id(&e.a));
+    // Elsewhere there may be only one disk.
+    assert!(found.is_some() || !cfg!(target_os = "linux"), "no other volume to test with");
+    found
 }
 
 #[test]
@@ -731,13 +821,10 @@ fn changed_source_is_not_removed() {
     let m = JobManager::default();
     let f = e.a.join("f");
     let job = m.submit("move", "q", Start::Now, move |c| {
-        c.job.set_speed_limit(4 << 20);
+        c.job.set_speed_limit(1);
         t.run(c)
     });
-    let end = Instant::now() + Duration::from_secs(10);
-    while job.progress().bytes_done == 0 && Instant::now() < end {
-        std::thread::sleep(Duration::from_millis(1));
-    }
+    under_way(&job);
     fs::OpenOptions::new().append(true).open(&f).unwrap().write_all(b"new").unwrap();
     job.set_speed_limit(0);
     assert_eq!(job.wait(), JobState::Done);
@@ -826,14 +913,14 @@ fn exchanged_directory_is_not_entered() {
 #[cfg(unix)]
 #[test]
 fn exchanged_partial_file_leads_nowhere() {
-    let data = "0123456789".repeat(50_000);
+    let data = "0123456789".repeat(150_000);
     for hard in [false, true] {
-        for victim in ["short".to_string(), "same".repeat(75_000), "long".repeat(200_000)] {
+        for victim in ["short".to_string(), "same".repeat(300_000), "long".repeat(400_000)] {
             let e = env();
             put(&e.a, &[("f", &data)]);
             put(&e.b, &[("victim", &victim)]);
             let src = Faulty::new(&e.a);
-            *src.read_fault.lock().unwrap() = Some((VfsErrorKind::Connection, 300_000, 1));
+            *src.read_fault.lock().unwrap() = Some((VfsErrorKind::Connection, 1_200_000, 1));
             let mut t = transfer(&e.a, &e.b, false);
             t.src = src.clone();
             t.items = list(&*src, &VfsPath::posix("/"));
@@ -1050,12 +1137,10 @@ fn writing_without_a_temporary_file() {
         0 => Answer::Overwrite,
         _ => Answer::Skip,
     }));
-    c.job.set_speed_limit(4 << 20);
+    c.job.set_speed_limit(1);
     std::thread::scope(|s| {
         s.spawn(|| t.run(&c).unwrap());
-        while c.job.progress().bytes_done == 0 {
-            std::thread::sleep(Duration::from_millis(5));
-        }
+        under_way(&c.job);
         fs::write(file, "by somebody else").unwrap();
         c.job.set_speed_limit(0);
     });
@@ -1227,6 +1312,53 @@ fn overwriting_all_does_not_turn_files_into_directories() {
     assert_eq!(tree(&e.b), ["d=a file", "g=2"]);
 }
 
+/// A name that looks like that of a partial file is not our partial file.
+#[test]
+fn a_file_named_like_a_partial_one_is_replaced_safely() {
+    let e = env();
+    let name = ".uc-part-report";
+    put(&e.a, &[(name, "new content")]);
+    put(&e.b, &[(name, "old")]);
+    let dst = Faulty::atomic(&e.b);
+    let mut t = transfer(&e.a, &e.b, true);
+    (t.dst, t.dst_dir) = (dst.clone(), VfsPath::posix("/"));
+    t.options.conflict = ConflictPolicy::Overwrite;
+    *dst.write_fault.lock().unwrap() = Some((VfsErrorKind::NoSpace, 3, 1));
+    run(&t, |_| Answer::Skip).unwrap();
+    assert_eq!(fs::read_to_string(e.b.join(name)).unwrap(), "old");
+    assert_eq!(fs::read_to_string(e.a.join(name)).unwrap(), "new content");
+    run(&t, never).unwrap();
+    assert_eq!(fs::read_to_string(e.b.join(name)).unwrap(), "new content");
+    assert!(!e.a.join(name).exists());
+}
+
+/// The disk says that all is well, but it is not.
+#[test]
+fn a_damaged_copy_is_found_out() {
+    let e = env();
+    put(&e.a, &[("f", "new content")]);
+    put(&e.b, &[("f", "old")]);
+    let dst = Faulty::new(&e.b);
+    dst.damaged.store(true, Relaxed);
+    let mut t = transfer(&e.a, &e.b, true);
+    (t.dst, t.dst_dir) = (dst.clone(), VfsPath::posix("/"));
+    t.options.conflict = ConflictPolicy::Overwrite;
+    t.options.io.verify_after_copy = true;
+    let asked = Arc::new(AtomicU32::new(0));
+    let n = asked.clone();
+    run(&t, move |q| {
+        assert!(matches!(q, Question::Error { .. }), "{q:?}");
+        n.fetch_add(1, Relaxed);
+        Answer::Skip
+    })
+    .unwrap();
+    assert_eq!(asked.load(Relaxed), 1);
+    assert_eq!((tree(&e.a), tree(&e.b)), (vec!["f=new content".into()], vec!["f=old".into()]));
+    dst.damaged.store(false, Relaxed);
+    run(&t, never).unwrap();
+    assert_eq!(tree(&e.b), ["f=new content"]);
+}
+
 /// The names were chosen from a list; by now they may belong to others.
 #[cfg(unix)]
 #[test]
@@ -1234,10 +1366,10 @@ fn exchanged_files_are_asked_about() {
     let e = env();
     put(&e.a, &[("f", "seen"), ("g", "seen"), ("was-file", "seen"), ("grown", "1")]);
     let mut moving = transfer(&e.a, &e.b, true);
-    for f in ["f", "was-file"] {
-        fs::remove_file(e.a.join(f)).unwrap();
-    }
-    put(&e.a, &[("f", "another"), ("was-file/in", "unseen"), ("grown", "12")]);
+    fs::remove_file(e.a.join("was-file")).unwrap();
+    // While the old one is there, so that they cannot have the same number.
+    put(&e.a, &[("new", "another"), ("was-file/in", "unseen"), ("grown", "12")]);
+    fs::rename(e.a.join("new"), e.a.join("f")).unwrap();
     let ask = |answer: Answer| {
         move |q: &Question| match q {
             Question::Error { .. } => answer.clone(),
@@ -1329,4 +1461,252 @@ fn permissions_of_the_others_change_when_one_file_fails() {
     let mode = |f: &str| fs::metadata(e.a.join(f)).unwrap().permissions().mode() & 0o777;
     assert!(["1", "d/4"].iter().all(|f| mode(f) & 4 == 4));
     assert_eq!((mode("3"), c.job.skipped()), (0o704, 1));
+}
+
+/// Somebody moves the partial file away and puts another one there. Neither an
+/// error nor the end of the copy may take it.
+#[cfg(unix)]
+#[test]
+fn a_foreign_file_in_place_of_the_partial_one_stays() {
+    for (old, lost, denied) in
+        [(false, false, false), (true, false, false), (true, true, false), (true, true, true)]
+    {
+        let e = env();
+        put(&e.a, &[("f", &"x".repeat(600_000))]);
+        if old {
+            put(&e.b, &[("f", "old")]);
+        }
+        let src = Faulty::new(&e.a);
+        let kind = if lost { VfsErrorKind::Connection } else { VfsErrorKind::Io };
+        *src.read_fault.lock().unwrap() = Some((kind, 300_000, 1));
+        let (dir, again) = (e.b.clone(), Arc::downgrade(&src));
+        *src.before_fault.lock().unwrap() = Some(Arc::new(move || {
+            let is_part = |p: &PathBuf| p.file_name().unwrap().to_string_lossy().starts_with(".uc");
+            let mut names = fs::read_dir(&dir).unwrap().map(|e| e.unwrap().path());
+            let part = names.find(is_part).unwrap();
+            fs::rename(&part, dir.join("away")).unwrap();
+            fs::write(part, "foreign").unwrap();
+            // The next attempt does not get as far as to write.
+            if let Some(src) = again.upgrade().filter(|_| denied) {
+                src.deny.lock().unwrap().insert("read".into(), VfsErrorKind::PermissionDenied);
+            }
+        }));
+        let mut t = transfer(&e.a, &e.b, true);
+        (t.src, t.items) = (src.clone(), list(&*src, &VfsPath::posix("/")));
+        t.options.conflict = ConflictPolicy::Overwrite;
+        run(&t, |_| Answer::Skip).unwrap();
+        let left: Vec<_> = fs::read_dir(&e.b).unwrap().map(|f| f.unwrap().path()).collect();
+        assert!(left.iter().any(|f| fs::read(f).unwrap() == b"foreign"), "{left:?}");
+        assert_eq!(fs::read_to_string(e.b.join("f")).ok().as_deref(), old.then_some("old"));
+        assert_eq!(fs::metadata(e.a.join("f")).unwrap().len(), 600_000);
+    }
+}
+
+/// Further names of a file become links to its first copy, unless somebody has
+/// changed that one meanwhile.
+#[cfg(unix)]
+#[test]
+fn a_changed_copy_gets_no_further_names() {
+    use std::os::unix::fs::MetadataExt;
+    let e = env();
+    let Some(other) = other_volume(&e) else { return };
+    put(&e.a, &[("a", "data"), ("b", "new")]);
+    put(other.path(), &[("b", "old")]);
+    fs::hard_link(e.a.join("a"), e.a.join("z")).unwrap();
+    let first = other.path().join("a");
+    let mut t = transfer(&e.a, other.path(), true);
+    t.items.sort_by(|a, b| a.name.cmp(&b.name));
+    let ino = |n: &str| fs::metadata(other.path().join(n)).unwrap().ino();
+    run(&t, move |q| {
+        assert!(matches!(q, Question::Conflict { .. }), "{q:?}");
+        fs::write(&first, "edited meanwhile").unwrap();
+        Answer::Overwrite
+    })
+    .unwrap();
+    assert_eq!(tree(other.path()), ["a=edited meanwhile", "b=new", "z=data"]);
+    assert_ne!(ino("a"), ino("z"));
+    assert!(tree(&e.a).is_empty());
+}
+
+/// While a question was open, somebody has put a link to another directory in
+/// place of one that is still to be opened.
+#[cfg(unix)]
+#[test]
+fn permissions_do_not_change_behind_a_new_link() {
+    use std::os::unix::fs::{PermissionsExt, symlink};
+    use uc_ops::attributes::Change;
+    let e = env();
+    put(&e.a, &[("a", ""), ("d/x", "")]);
+    put(&e.b, &[("other/y", "")]);
+    fn set(p: &Path, m: u32) {
+        fs::set_permissions(p, fs::Permissions::from_mode(m)).unwrap();
+    }
+    let mode = |p: &Path| fs::metadata(p).unwrap().permissions().mode() & 0o777;
+    let (d, other) = (e.a.join("d"), e.b.join("other"));
+    // Closed even for us, so that they have to be opened first.
+    set(&d, 0o400);
+    set(&other, 0o400);
+    let mut items = list(&LocalVfs, &VfsPath::local(&e.a));
+    items.sort_by(|a, b| a.name.cmp(&b.name));
+    let v = OneDenied(e.a.join("a"));
+    let (a, to) = (e.a.clone(), other.clone());
+    let c = JobCtx::detached(move |_| {
+        if !a.join("d").is_symlink() {
+            // macOS writes into a directory that is renamed.
+            set(&a.join("d"), 0o700);
+            fs::rename(a.join("d"), a.join("away")).unwrap();
+            set(&a.join("away"), 0o400);
+            symlink(&to, a.join("d")).unwrap();
+        }
+        Answer::Skip
+    });
+    let change = Change { set: 0o705, deep: true, ..Change::default() };
+    change.run(&c, &v, items).unwrap();
+    assert_eq!((mode(&other), mode(&e.a.join("away"))), (0o400, 0o400));
+    set(&other, 0o755);
+    set(&e.a.join("away"), 0o755);
+    assert_ne!(mode(&other.join("y")) & 0o705, 0o705);
+}
+
+/// The permissions of one file cannot be changed.
+#[cfg(unix)]
+struct OneDenied(PathBuf);
+
+#[cfg(unix)]
+impl Vfs for OneDenied {
+    fn id(&self) -> String {
+        "local".into()
+    }
+    fn capabilities(&self) -> VfsCapabilities {
+        LocalVfs.capabilities()
+    }
+    fn root(&self) -> VfsPath {
+        LocalVfs.root()
+    }
+    fn read_dir(&self, p: &VfsPath) -> VfsResult<Vec<FileEntry>> {
+        LocalVfs.read_dir(p)
+    }
+    fn symlink_metadata(&self, p: &VfsPath) -> VfsResult<FileMetadata> {
+        LocalVfs.symlink_metadata(p)
+    }
+    fn open_read(&self, p: &VfsPath, at: u64) -> VfsResult<Box<dyn Read + Send>> {
+        LocalVfs.open_read(p, at)
+    }
+    fn set_mode(&self, p: &VfsPath, m: u32) -> VfsResult<()> {
+        if p.as_local() == Some(&self.0) {
+            return Err(VfsError::new(VfsErrorKind::PermissionDenied, "injected"));
+        }
+        LocalVfs.set_mode(p, m)
+    }
+}
+
+/// Nobody would read what a server has copied by itself.
+#[test]
+fn a_copy_made_by_the_server_is_not_a_verified_one() {
+    for remove_source in [false, true] {
+        for (verify, damaged) in [(false, false), (true, false), (true, true)] {
+            let e = env();
+            put(&e.a, &[("from/f", "new content"), ("to/f", "old")]);
+            let v = Faulty::new(&e.a);
+            v.copies.store(true, Relaxed);
+            v.damaged.store(damaged, Relaxed);
+            let mut t = transfer(&e.a, &e.b, remove_source);
+            (t.src, t.dst, t.dst_dir) = (v.clone(), v.clone(), VfsPath::posix("/to"));
+            t.items = list(&*v, &VfsPath::posix("/from"));
+            t.options.conflict = ConflictPolicy::Overwrite;
+            t.options.io.verify_after_copy = verify;
+            let c = JobCtx::detached(|_| Answer::Skip);
+            t.run(&c).unwrap();
+            assert_eq!(v.copied.load(Relaxed), !verify as u32, "{remove_source} {verify}");
+            let there = if damaged { "old" } else { "new content" };
+            assert_eq!(fs::read_to_string(e.a.join("to/f")).unwrap(), there);
+            assert_eq!(e.a.join("from/f").exists(), damaged || !remove_source);
+        }
+    }
+}
+
+/// The place where the last file has really got to.
+#[test]
+fn tells_where_the_file_was_stored() {
+    for (answer, name) in [
+        (Answer::Overwrite, Some("f")),
+        (Answer::Rename("g".into()), Some("g")),
+        (Answer::Skip, None),
+    ] {
+        let e = env();
+        put(&e.a, &[("f", "new")]);
+        put(&e.b, &[("f", "old")]);
+        let dst = Faulty::new(&e.b);
+        let mut t = transfer(&e.a, &e.b, false);
+        (t.dst, t.dst_dir) = (dst, VfsPath::posix("/"));
+        let stored = Arc::default();
+        t.options.stored = Some(Arc::clone(&stored));
+        run(&t, move |_| answer.clone()).unwrap();
+        assert_eq!(*stored.lock(), name.map(|n| VfsPath::posix("/").join(n)));
+    }
+}
+
+/// Names that a list cannot hold, or holds only in another way.
+#[test]
+fn checksums_of_difficult_names() {
+    use uc_io::hash::Algorithm;
+    let e = env();
+    put(&e.a, &[("; no comment", "1"), ("d/;x", "2"), ("plain", "3")]);
+    #[cfg(unix)]
+    put(&e.a, &[("back\\slash", "4")]);
+    let base = VfsPath::local(&e.a);
+    let c = JobCtx::detached(never);
+    for a in [Algorithm::Crc32, Algorithm::Sha256] {
+        let l = checksum::create(&c, &LocalVfs, &base, list(&LocalVfs, &base), a).unwrap();
+        let v = checksum::verify(&c, &LocalVfs, &base, &l, a).unwrap();
+        assert_eq!(v.len(), fs::read_dir(&e.a).unwrap().count(), "{l}");
+        assert!(v.iter().all(|v| matches!(v.1, checksum::Verdict::Ok)), "{v:?}");
+        assert!(checksum::verify(&c, &LocalVfs, &base, "; nothing\n", a).is_err());
+    }
+    #[cfg(target_os = "linux")]
+    {
+        put(&e.a, &[("two\nlines", "5")]);
+        let asked = Arc::new(AtomicU32::new(0));
+        let n = asked.clone();
+        let c = JobCtx::detached(move |_| {
+            n.fetch_add(1, Relaxed);
+            Answer::Skip
+        });
+        let items = list(&LocalVfs, &base);
+        let l = checksum::create(&c, &LocalVfs, &base, items, Algorithm::Sha256).unwrap();
+        assert_eq!((asked.load(Relaxed), l.contains("two")), (1, false));
+    }
+}
+
+/// While the user was asked about a directory that cannot be read, a link to
+/// somewhere else has taken its place.
+#[cfg(unix)]
+#[test]
+fn another_attempt_does_not_enter_an_exchanged_directory() {
+    use std::os::unix::fs::{PermissionsExt, symlink};
+    let e = env();
+    put(&e.a, &[("d/mine", "1")]);
+    put(&e.b, &[("foreign", "2")]);
+    let d = e.a.join("d");
+    let roots = list(&LocalVfs, &VfsPath::local(&e.a));
+    fs::set_permissions(&d, fs::Permissions::from_mode(0o000)).unwrap();
+    if fs::read_dir(&d).is_ok() {
+        return eprintln!("skipped: root may read everything");
+    }
+    let (mut asked, mut seen) = (0, Vec::new());
+    let mut on_error = |_| {
+        asked += 1;
+        if asked == 1 {
+            fs::set_permissions(&d, fs::Permissions::from_mode(0o700)).unwrap();
+            fs::rename(&d, e.b.join("away")).unwrap();
+            symlink(&e.b, &d).unwrap();
+        }
+        Ok(asked < 3)
+    };
+    walk::walk(&LocalVfs, roots, &|| Ok(()), &mut on_error, &mut |e| {
+        seen.push(e.display_name());
+        Ok(true)
+    })
+    .unwrap();
+    assert_eq!((asked, seen), (3, vec!["d".to_string()]));
 }

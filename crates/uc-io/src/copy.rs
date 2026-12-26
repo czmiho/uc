@@ -7,14 +7,11 @@
 
 use crate::{LocalVfs, aligned::*, platform};
 use std::{
+    cell::Cell,
     fs::File,
     io::{self, Read, Seek, SeekFrom, Write},
     path::{Path, PathBuf},
-    sync::{
-        Mutex,
-        atomic::{AtomicU64, Ordering},
-        mpsc,
-    },
+    sync::{Mutex, mpsc},
 };
 use uc_core::{FileMetadata, Vfs, VfsError, VfsErrorKind, VfsPath, VfsResult, config::IoConfig};
 
@@ -27,6 +24,10 @@ pub struct CopyOptions {
     pub security: bool,
     /// The target that may be replaced. Another version of it is left alone.
     pub agreed: Option<FileMetadata>,
+    /// The only version of the source that may be copied. Any other, or a change
+    /// meanwhile, is an error, and nothing gets to the target. Without it the
+    /// newer or mixed content is better than none.
+    pub only_version: Option<FileMetadata>,
     /// The source will be deleted. Servers may tell only at the end that they
     /// had no room for the data.
     pub settle: bool,
@@ -40,6 +41,7 @@ impl Default for CopyOptions {
             io: IoConfig::default(),
             security: false,
             agreed: None,
+            only_version: None,
             settle: false,
         }
     }
@@ -77,10 +79,33 @@ pub type Progress<'a> = &'a (dyn Fn(u64) -> VfsResult<()> + Sync);
 struct TempFile {
     path: PathBuf,
     keep: bool,
+    /// Which file it is, as soon as it exists.
+    made: Cell<Option<(u64, u64)>>,
+}
+
+impl TempFile {
+    /// Without the time of creation, which macOS changes with the others.
+    fn id(&self) -> Option<(u64, u64)> {
+        let m = LocalVfs.symlink_metadata(&VfsPath::local(&self.path)).ok()?;
+        m.id.map(|i| (i.dev, i.ino))
+    }
+    /// A copy may be paused for hours. Somebody else's file in its place must
+    /// neither become the copy nor be deleted.
+    fn is_foreign(&self) -> bool {
+        self.made.get().is_some_and(|made| self.id().is_some_and(|now| now != made))
+    }
+    fn check(&self) -> VfsResult<()> {
+        // Gone counts as well: then there is nothing to rename.
+        if self.made.get().is_none_or(|made| self.id() == Some(made)) {
+            return Ok(());
+        }
+        let m = "another program has replaced the unfinished copy";
+        Err(VfsError::io(m).at(self.path.display()))
+    }
 }
 impl Drop for TempFile {
     fn drop(&mut self) {
-        if !self.keep && !is_removed(&self.path) {
+        if !self.keep && !self.is_foreign() && !is_removed(&self.path) {
             ORPHANS.lock().unwrap_or_else(|e| e.into_inner()).push(self.path.clone());
         }
     }
@@ -112,22 +137,7 @@ pub fn keep_access(old: &Path, new: &Path) {
     platform::keep_access(old, new);
 }
 
-/// Marks our temporary files so that leftovers of a crash are recognisable.
-pub const TEMP_PREFIX: &str = ".uc-part-";
-
-pub fn temp_name(dir: &Path) -> PathBuf {
-    static N: AtomicU64 = AtomicU64::new(0);
-    let t = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |d| d.as_nanos() as u64);
-    // Short on purpose: the target name may already be at the length limit.
-    dir.join(format!(
-        "{TEMP_PREFIX}{:x}-{:x}-{:x}",
-        std::process::id(),
-        t,
-        N.fetch_add(1, Ordering::Relaxed)
-    ))
-}
+pub use uc_core::vfs::{TEMP_PREFIX, temp_name};
 
 pub fn copy_file(
     src: &Path,
@@ -150,7 +160,11 @@ pub fn copy_file(
         );
     }
     // On Windows this looks the file up by name, so it must not wait.
-    let id = platform::convert(&before, src).id;
+    let meta = platform::convert(&before, src);
+    if opts.only_version.as_ref().is_some_and(|v| !meta.is_same_version(v)) {
+        return Err(VfsError::io("the source has changed").at(src.display()));
+    }
+    let id = meta.id;
     if let (Some(a), Ok(b)) = (id, dst.symlink_metadata())
         && platform::convert(&b, dst).id == Some(a)
     {
@@ -162,11 +176,11 @@ pub fn copy_file(
     }
     let dir = dst.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or(Path::new("."));
     remove_orphans(dir);
-    let mut tmp = TempFile { path: temp_name(dir), keep: false };
+    let mut tmp = TempFile { path: temp_name(dir), keep: false, made: Cell::new(None) };
     let mut warnings = Vec::new();
 
     let size = before.len();
-    let ctx = Ctx { src, tmp: &tmp.path, size, opts, progress };
+    let ctx = Ctx { src, tmp: &tmp.path, temp: &tmp, size, opts, progress };
     let (strategy, bytes, hash) = ctx.transfer(&probe, &before)?;
 
     if let Some(hash) = hash {
@@ -177,6 +191,9 @@ pub fn copy_file(
     let changed = after.len() != size
         || after.modified().ok() != before.modified().ok()
         || platform::convert(&after, src).id != id;
+    if changed && opts.only_version.is_some() {
+        return Err(VfsError::io("the source has changed").at(src.display()));
+    }
     if changed {
         warnings.push("the source changed while it was being copied".into());
     } else if bytes < size {
@@ -184,6 +201,7 @@ pub fn copy_file(
             VfsError::io(format!("only {bytes} of {size} bytes could be read")).at(src.display())
         );
     }
+    tmp.check()?;
     let mut whole = true;
     if opts.preserve {
         whole = platform::copy_attributes(src, &tmp.path, &mut warnings, &|| progress(0))?;
@@ -201,13 +219,19 @@ pub fn copy_file(
     } else if opts.overwrite {
         platform::keep_security(dst, &tmp.path, &mut warnings);
     }
-    if let Some(a) = &opts.agreed
-        && let Ok(now) = LocalVfs.symlink_metadata(&VfsPath::local(dst))
-        && !now.is_same_version(a)
-    {
-        let e = VfsError::new(VfsErrorKind::AlreadyExists, "the target has changed");
-        return Err(e.at(dst.display()));
+    if let Some(a) = &opts.agreed {
+        match LocalVfs.symlink_metadata(&VfsPath::local(dst)) {
+            Ok(now) if now.is_same_version(a) => {}
+            Err(e) if e.kind == VfsErrorKind::NotFound => {}
+            Ok(_) => {
+                let e = VfsError::new(VfsErrorKind::AlreadyExists, "the target has changed");
+                return Err(e.at(dst.display()));
+            }
+            // Not known is not the same as unchanged.
+            Err(e) => return Err(e),
+        }
     }
+    tmp.check()?;
     if opts.overwrite {
         platform::rename_replace(&tmp.path, dst)
     } else {
@@ -224,6 +248,7 @@ pub fn copy_file(
 struct Ctx<'a> {
     src: &'a Path,
     tmp: &'a Path,
+    temp: &'a TempFile,
     size: u64,
     opts: &'a CopyOptions,
     progress: Progress<'a>,
@@ -251,6 +276,7 @@ impl Ctx<'_> {
             && self.size > 0
             && platform::try_clone(probe, self.tmp).map_err(|e| self.dst_err(e))?.is_some()
         {
+            self.temp.made.set(self.temp.id());
             (self.progress)(self.size)?;
             return Ok((Strategy::Clone, self.size, None));
         }
@@ -259,7 +285,7 @@ impl Ctx<'_> {
             && let Some(segments) = platform::data_segments(probe, self.size)
             && segments.iter().map(|s| s.1).sum::<u64>() < self.size
         {
-            let (dst, _) = platform::create_dest(self.tmp, false).map_err(|e| self.dst_err(e))?;
+            let (dst, _) = self.create(false)?;
             if platform::make_sparse(&dst).is_ok() {
                 return self.sparse(probe, dst, &segments, verify);
             }
@@ -269,7 +295,7 @@ impl Ctx<'_> {
         }
         let direct = io.direct_io_threshold > 0 && self.size >= io.direct_io_threshold;
         if !verify && !direct && self.size > 0 {
-            let (dst, _) = platform::create_dest(self.tmp, false).map_err(|e| self.dst_err(e))?;
+            let (dst, _) = self.create(false)?;
             if let Some(n) = self.kernel(probe, &dst)? {
                 self.settle(&dst)?;
                 return Ok((Strategy::Kernel, n, None));
@@ -278,6 +304,12 @@ impl Ctx<'_> {
             std::fs::remove_file(self.tmp).map_err(|e| self.dst_err(e))?;
         }
         self.pipeline(direct, verify)
+    }
+
+    fn create(&self, direct: bool) -> VfsResult<(File, bool)> {
+        let r = platform::create_dest(self.tmp, direct).map_err(|e| self.dst_err(e))?;
+        self.temp.made.set(self.temp.id());
+        Ok(r)
     }
 
     /// Errors that a server reports on closing are lost otherwise.
@@ -320,7 +352,7 @@ impl Ctx<'_> {
         let mut hash = verify.then(blake3::Hasher::new);
         let mut pos = 0;
         for &(start, len) in segments {
-            hash_zeros(hash.as_mut(), start - pos);
+            self.hole(hash.as_mut(), start - pos)?;
             src.seek(SeekFrom::Start(start)).map_err(|e| self.src_err(e))?;
             dst.seek(SeekFrom::Start(start)).map_err(|e| self.dst_err(e))?;
             let mut left = len;
@@ -338,18 +370,29 @@ impl Ctx<'_> {
                 left -= n as u64;
                 (self.progress)(n as u64)?;
             }
-            // Holes count as done, otherwise the bar would never reach 100 %.
-            (self.progress)(start - pos)?;
             pos = start + len;
         }
-        hash_zeros(hash.as_mut(), self.size - pos);
-        (self.progress)(self.size - pos)?;
+        self.hole(hash.as_mut(), self.size - pos)?;
         if verify {
             dst.sync_all().map_err(|e| self.dst_err(e))?;
         } else {
             self.settle(&dst)?;
         }
         Ok((Strategy::Sparse, self.size, hash.map(|h| h.finalize())))
+    }
+
+    /// Holes count as done, otherwise the bar would never reach 100 %. A checksum
+    /// of terabytes of zeros takes its time.
+    fn hole(&self, hash: Option<&mut blake3::Hasher>, mut n: u64) -> VfsResult<()> {
+        let Some(h) = hash else { return (self.progress)(n) };
+        let zeros = vec![0; 1 << 20];
+        while n > 0 {
+            let k = n.min(zeros.len() as u64);
+            h.update(&zeros[..k as usize]);
+            (self.progress)(k)?;
+            n -= k;
+        }
+        Ok(())
     }
 
     /// Reader thread and writer connected by a bounded queue of aligned
@@ -362,8 +405,7 @@ impl Ctx<'_> {
         let (file, src_direct) =
             platform::open_source(self.src, want_direct).map_err(|e| self.src_err(e))?;
         let mut src = Input { file, direct: src_direct, path: self.src, pos: 0 };
-        let (dst, mut dst_direct) =
-            platform::create_dest(self.tmp, want_direct).map_err(|e| self.dst_err(e))?;
+        let (dst, mut dst_direct) = self.create(want_direct)?;
         if self.size >= 1 << 20 {
             platform::preallocate(&dst, self.size).map_err(|e| self.dst_err(e))?;
         }
@@ -489,16 +531,6 @@ impl Ctx<'_> {
                 .at(self.src.display()));
         }
         Ok(())
-    }
-}
-
-fn hash_zeros(h: Option<&mut blake3::Hasher>, mut n: u64) {
-    let Some(h) = h else { return };
-    let zeros = [0u8; 64 * 1024];
-    while n > 0 {
-        let k = n.min(zeros.len() as u64);
-        h.update(&zeros[..k as usize]);
-        n -= k;
     }
 }
 

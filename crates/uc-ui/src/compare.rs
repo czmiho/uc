@@ -131,7 +131,11 @@ fn read_text((vfs, e): &File) -> VfsResult<Option<String>> {
         return Ok(None);
     }
     let mut b = Vec::new();
-    vfs.open_read(&e.path, 0)?.take(MAX_TEXT).read_to_end(&mut b)?;
+    vfs.open_read(&e.path, 0)?.take(MAX_TEXT + 1).read_to_end(&mut b)?;
+    // The size of what is in archives may be an estimate.
+    if b.len() as u64 > MAX_TEXT {
+        return Ok(None);
+    }
     let sample = &b[..b.len().min(8192)];
     Ok((!looks_binary(sample)).then(|| {
         TextEncoding::detect(sample).decode(&b).trim_start_matches('\u{feff}').to_string()
@@ -150,8 +154,9 @@ fn compare(
         if v.metadata(&e.path)?.kind != FileKind::File {
             return Err(VfsError::unsupported("comparing this kind of file").at(&e.path));
         }
-        // It may be read several times, but should be transferred only once.
-        if v.capabilities().remote {
+        // It may be read several times, but should be transferred or unpacked
+        // only once, and that can be cancelled.
+        if v.capabilities().remote || !v.capabilities().random_access {
             let c = fetch(ctx, v, &e.path, u64::MAX)?.expect("no limit");
             (*v, e.path) = (Arc::new(uc_io::LocalVfs), VfsPath::local(&c));
             copies.push(c);
@@ -522,6 +527,33 @@ impl Render for Compare {
                     )
                     .vertical_scrollbar(&self.scroll),
             )
+    }
+}
+
+/// What a window of this kind shows, for the tests.
+#[cfg(test)]
+pub struct Shown {
+    pub sides: [String; 2],
+    pub lines: usize,
+    pub found: Option<usize>,
+    pub not_found: bool,
+}
+
+#[cfg(test)]
+pub fn shown(window: AnyWindowHandle, cx: &App) -> Shown {
+    let root = window.downcast::<gpui_kit::base::Root>().unwrap().read(cx).unwrap();
+    let view = root.view().clone().downcast::<Compare>().unwrap();
+    let v = view.read(cx);
+    let lines = match &v.state {
+        State::Ready(Diff::Text(_)) if v.brief => v.excerpt.len(),
+        State::Ready(Diff::Text(d)) => d.rows.len(),
+        _ => 0,
+    };
+    Shown {
+        sides: [0, 1].map(|i| v.files[i].1.path.to_string()),
+        lines,
+        found: v.found,
+        not_found: v.not_found,
     }
 }
 

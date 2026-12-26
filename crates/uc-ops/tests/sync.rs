@@ -2,7 +2,10 @@ use std::{
     collections::BTreeMap,
     fs,
     path::Path,
-    sync::Arc,
+    sync::{
+        Arc,
+        atomic::{AtomicBool, AtomicI32, Ordering::Relaxed},
+    },
     time::{Duration, SystemTime},
 };
 use uc_core::{mask::Mask, *};
@@ -129,10 +132,18 @@ fn options() {
     );
     let o = SyncOptions { subdirs: false, ..Default::default() };
     assert!(!names(&o).keys().any(|k| k.contains("sub") || k.contains("other")));
-    let o = SyncOptions { only: Some(vec!["nowhere".into()]), ..Default::default() };
+    let o =
+        SyncOptions { only: Some([vec![vec!["nowhere".into()]], vec![]]), ..Default::default() };
     assert_eq!(names(&o).len(), 0);
-    let o = SyncOptions { only: Some(vec!["newer".into()]), ..Default::default() };
+    let o = SyncOptions { only: Some([vec![vec!["newer".into()]], vec![]]), ..Default::default() };
     assert_eq!(names(&o).keys().collect::<Vec<_>>(), ["newer"]);
+    // From a list of files in many directories.
+    let deep = ["sub", "deep", "left only.txt"].map(Into::into).to_vec();
+    let o = SyncOptions { only: Some([vec![deep], vec![]]), ..Default::default() };
+    assert_eq!(names(&o).keys().collect::<Vec<_>>(), ["sub/deep/left only.txt"]);
+    let dir = vec!["sub".into(), "deep".into()];
+    let o = SyncOptions { only: Some([vec![dir], vec![]]), ..Default::default() };
+    assert_eq!(names(&o).keys().collect::<Vec<_>>(), ["sub/deep", "sub/deep/left only.txt"]);
     let o = SyncOptions { mask: Some(Mask::parse("*.txt")), ..Default::default() };
     assert_eq!(names(&o).len(), 2);
     t.execute(&t.compare(&o));
@@ -239,53 +250,107 @@ fn links_that_replaced_a_directory_are_not_entered() {
     assert_eq!(fs::read_to_string(t.p("r/older")).unwrap(), "old");
 }
 
-/// A file written while others are being copied.
-#[test]
-fn files_that_appear_during_the_copy_are_left_alone() {
-    let t = Two::new();
-    put(&t.p("l/a"), &"x".repeat(2 << 20), 0);
-    put(&t.p("l/zz"), "left", 0);
-    let items = t.compare(&SyncOptions::default());
-    let (l, r) = t.sides();
-    let c = ctx();
-    c.job.set_speed_limit(4 << 20);
-    std::thread::scope(|s| {
-        let job = s.spawn(|| execute(&c, &l, &r, &items, false, &TransferOptions::default()));
-        while c.job.progress().bytes_done == 0 && !job.is_finished() {
-            std::thread::sleep(Duration::from_millis(1));
+/// Something happens right when a file of this name starts to be read.
+struct During<F>(&'static str, F, AtomicBool);
+
+impl<F: Fn() + Send + Sync> Vfs for During<F> {
+    fn id(&self) -> String {
+        "during".into()
+    }
+    fn capabilities(&self) -> VfsCapabilities {
+        LocalVfs.capabilities()
+    }
+    fn root(&self) -> VfsPath {
+        LocalVfs.root()
+    }
+    fn read_dir(&self, p: &VfsPath) -> VfsResult<Vec<FileEntry>> {
+        LocalVfs.read_dir(p)
+    }
+    fn symlink_metadata(&self, p: &VfsPath) -> VfsResult<FileMetadata> {
+        LocalVfs.symlink_metadata(p)
+    }
+    fn open_read(&self, p: &VfsPath, at: u64) -> VfsResult<Box<dyn std::io::Read + Send>> {
+        if p.file_name().is_some_and(|n| n == self.0) && !self.2.swap(true, Relaxed) {
+            (self.1)();
         }
-        put(&t.p("r/zz"), "appeared", 0);
-        c.job.set_speed_limit(0);
-        job.join().unwrap().unwrap();
-    });
-    assert_eq!(fs::read_to_string(t.p("r/zz")).unwrap(), "appeared", "{:?}", c.job.log());
-    assert_eq!(fs::read_to_string(t.p("r/newer")).unwrap(), "new");
+        LocalVfs.open_read(p, at)
+    }
+    fn create(&self, p: &VfsPath, o: CreateOptions) -> VfsResult<Box<dyn VfsWrite>> {
+        LocalVfs.create(p, o)
+    }
+    fn mkdir(&self, p: &VfsPath) -> VfsResult<()> {
+        LocalVfs.mkdir(p)
+    }
+    fn rename(&self, a: &VfsPath, b: &VfsPath, overwrite: bool) -> VfsResult<()> {
+        LocalVfs.rename(a, b, overwrite)
+    }
+    fn set_modified(&self, p: &VfsPath, t: SystemTime) -> VfsResult<()> {
+        LocalVfs.set_modified(p, t)
+    }
 }
 
-/// Somebody saves the target while its replacement is being copied.
+/// A file written while others are being copied, and one that somebody saves
+/// while its replacement is on the way.
 #[test]
-fn target_changed_during_its_own_copy_is_kept() {
+fn files_changed_during_the_copy_are_left_alone() {
+    for (during, changed, old) in [("a", "r/zz", None), ("big", "r/big", Some("old"))] {
+        let t = Two::new();
+        put(&t.p("l/a"), "x", 0);
+        put(&t.p("l/zz"), "left", 0);
+        put(&t.p("l/big"), &"x".repeat(1 << 20), 0);
+        if let Some(old) = old {
+            put(&t.p(changed), old, 100);
+        }
+        let items = t.compare(&SyncOptions::default());
+        let (mut l, r) = t.sides();
+        let target = t.p(changed);
+        let hook = move || put(&target, "saved meanwhile", 0);
+        let v = Arc::new(During(during, hook, AtomicBool::new(false)));
+        l.vfs = v.clone();
+        let c = ctx();
+        execute(&c, &l, &r, &items, false, &TransferOptions::default()).unwrap();
+        assert!(v.2.load(Relaxed), "{during} was not copied");
+        assert_eq!(fs::read_to_string(t.p(changed)).unwrap(), "saved meanwhile");
+        let name = changed.rsplit('/').next().unwrap();
+        let log = c.job.log();
+        assert!(log.iter().any(|l| l.contains(name)), "{log:?}");
+        assert_eq!(fs::read_to_string(t.p("r/newer")).unwrap(), "new");
+    }
+}
+
+/// The user has compared a file, not what a link leads to now.
+#[cfg(unix)]
+#[test]
+fn a_source_exchanged_for_a_link_is_not_copied() {
     let t = Two::new();
-    put(&t.p("l/big"), &"x".repeat(4 << 20), 0);
-    put(&t.p("r/big"), "old", 100);
+    put(&t.p("secret"), "not to be copied", 0);
     let items = t.compare(&SyncOptions::default());
+    fs::remove_file(t.p("l/newer")).unwrap();
+    std::os::unix::fs::symlink(t.p("secret"), t.p("l/newer")).unwrap();
     let (l, r) = t.sides();
     let c = ctx();
-    c.job.set_speed_limit(4 << 20);
-    let mut o = TransferOptions::default();
-    // A clone would be done at once.
-    o.io.use_clone = false;
-    std::thread::scope(|s| {
-        let job = s.spawn(|| execute(&c, &l, &r, &items, false, &o));
-        while c.job.progress().bytes_done == 0 && !job.is_finished() {
-            std::thread::sleep(Duration::from_millis(1));
-        }
-        put(&t.p("r/big"), "saved meanwhile", 0);
-        c.job.set_speed_limit(0);
-        job.join().unwrap().unwrap();
-    });
-    assert_eq!(fs::read_to_string(t.p("r/big")).unwrap(), "saved meanwhile");
-    assert_eq!(fs::read_to_string(t.p("r/newer")).unwrap(), "new");
+    execute(&c, &l, &r, &items, false, &TransferOptions::default()).unwrap();
+    assert_eq!(fs::read_to_string(t.p("r/newer")).unwrap(), "old");
+    assert!(c.job.log().iter().any(|l| l.contains("newer")), "{:?}", c.job.log());
+    assert_eq!(fs::read_to_string(t.p("l/older")).unwrap(), "newer");
+}
+
+/// Names that differ only in case, on a disk that tells them apart.
+#[cfg(target_os = "linux")]
+#[test]
+fn two_spellings_are_not_mixed_up() {
+    let t = Two::new();
+    put(&t.p("l/README"), "exact left", 0);
+    put(&t.p("l/readme"), "l", 0);
+    put(&t.p("r/README"), "exact right", 100);
+    // Nobody can tell which of them it belongs to.
+    put(&t.p("l/Notes"), "1", 0);
+    put(&t.p("l/NOTES"), "2", 0);
+    put(&t.p("r/notes"), "3", 100);
+    let items = t.compare(&SyncOptions { ignore_case: true, ..Default::default() });
+    t.execute(&items);
+    assert_eq!(fs::read_to_string(t.p("r/README")).unwrap(), "exact left");
+    assert_eq!(fs::read_to_string(t.p("r/notes")).unwrap(), "3");
 }
 
 /// Like a bind mount: `r/<n>` is the same directory as `l/data`.
@@ -346,4 +411,224 @@ fn one_directory_in_both_trees() {
         assert_eq!(r.is_ok(), fine, "{n}");
         assert!(r.is_err() || !actions(&r.unwrap()).keys().any(|k| k.starts_with("data")));
     }
+}
+
+/// A disk on a server that is lost for a while.
+struct Lost {
+    name: &'static str,
+    /// Asking about the file fails once.
+    ask: AtomicBool,
+    /// Reading it fails once in the middle.
+    read: AtomicBool,
+    meanwhile: Box<dyn Fn() + Send + Sync>,
+}
+
+struct Broken(std::io::Take<Box<dyn std::io::Read + Send>>);
+
+impl std::io::Read for Broken {
+    fn read(&mut self, b: &mut [u8]) -> std::io::Result<usize> {
+        match self.0.read(b)? {
+            0 => Err(VfsError::new(VfsErrorKind::Connection, "lost").into()),
+            n => Ok(n),
+        }
+    }
+}
+
+impl Vfs for Lost {
+    fn id(&self) -> String {
+        "lost".into()
+    }
+    fn capabilities(&self) -> VfsCapabilities {
+        LocalVfs.capabilities()
+    }
+    fn root(&self) -> VfsPath {
+        LocalVfs.root()
+    }
+    fn read_dir(&self, p: &VfsPath) -> VfsResult<Vec<FileEntry>> {
+        LocalVfs.read_dir(p)
+    }
+    fn symlink_metadata(&self, p: &VfsPath) -> VfsResult<FileMetadata> {
+        if p.file_name().is_some_and(|n| n == self.name) && self.ask.swap(false, Relaxed) {
+            (self.meanwhile)();
+            return Err(VfsError::new(VfsErrorKind::Connection, "lost"));
+        }
+        LocalVfs.symlink_metadata(p)
+    }
+    fn open_read(&self, p: &VfsPath, at: u64) -> VfsResult<Box<dyn std::io::Read + Send>> {
+        let r = LocalVfs.open_read(p, at)?;
+        if p.file_name().is_some_and(|n| n == self.name) && self.read.swap(false, Relaxed) {
+            (self.meanwhile)();
+            return Ok(Box::new(Broken(std::io::Read::take(r, 300_000))));
+        }
+        Ok(r)
+    }
+    fn create(&self, p: &VfsPath, o: CreateOptions) -> VfsResult<Box<dyn VfsWrite>> {
+        LocalVfs.create(p, o)
+    }
+    fn mkdir(&self, p: &VfsPath) -> VfsResult<()> {
+        LocalVfs.mkdir(p)
+    }
+    fn rename(&self, a: &VfsPath, b: &VfsPath, overwrite: bool) -> VfsResult<()> {
+        LocalVfs.rename(a, b, overwrite)
+    }
+}
+
+/// Only what was compared may replace the file on the other side, also when the
+/// connection was lost before that could be found out.
+#[test]
+fn a_source_changed_during_an_outage_is_not_copied() {
+    for (ask, read) in [(true, false), (false, true)] {
+        for answer in [uc_ops::Answer::Skip, uc_ops::Answer::Retry] {
+            let t = Two::new();
+            put(&t.p("l/big"), &"x".repeat(600_000), 0);
+            put(&t.p("r/big"), "old", 100);
+            let items = t.compare(&SyncOptions::default());
+            let (mut l, r) = t.sides();
+            let file = t.p("l/big");
+            l.vfs = Arc::new(Lost {
+                name: "big",
+                ask: ask.into(),
+                read: read.into(),
+                meanwhile: Box::new(move || put(&file, &"y".repeat(600_000), 5)),
+            });
+            let c = JobCtx::detached(move |_| answer.clone());
+            let o = TransferOptions { retry_delay: Duration::ZERO, ..Default::default() };
+            execute(&c, &l, &r, &items, false, &o).unwrap();
+            assert_eq!(fs::read_to_string(t.p("r/big")).unwrap(), "old", "{ask} {read}");
+            let log = c.job.log();
+            assert!(log.iter().any(|l| l.contains("big")), "{log:?}");
+            assert_eq!(fs::read_to_string(t.p("r/newer")).unwrap(), "new");
+        }
+    }
+}
+
+/// Only the chosen spelling is touched, on the side where it was chosen.
+#[cfg(target_os = "linux")]
+#[test]
+fn only_the_chosen_spelling_is_synchronized() {
+    let all = |side: usize, name: &str| {
+        let mut l = [vec![], vec![]];
+        l[side].push(vec![name.into()]);
+        Some(l)
+    };
+    for side in 0..2 {
+        let t = Two::new();
+        for f in ["A", "a"] {
+            put(&t.p("l").join(f), &format!("left {f}"), 0);
+            put(&t.p("r").join(f), &format!("right {f}"), 100);
+        }
+        put(&t.p("l/One"), "1", 0);
+        let o =
+            |only| SyncOptions { asymmetric: true, ignore_case: true, only, ..Default::default() };
+        let items = t.compare(&o(all(side, "A")));
+        assert_eq!(items.iter().map(SyncItem::name).collect::<Vec<_>>(), ["A"]);
+        t.execute(&items);
+        assert_eq!(fs::read_to_string(t.p("r/A")).unwrap(), "left A");
+        assert_eq!(fs::read_to_string(t.p("r/a")).unwrap(), "right a");
+        // Not there, and another spelling is another file.
+        assert!(t.compare(&o(all(1, "One"))).is_empty());
+        assert!(t.compare(&o(all(0, "one"))).is_empty());
+    }
+}
+
+/// A local disk where something happens around the work of others.
+struct Local {
+    /// This happens when the path of a file is asked for that many more times.
+    given: (&'static str, AtomicI32, Box<dyn Fn() + Send + Sync>),
+    /// This file cannot be deleted.
+    stuck: &'static str,
+}
+
+impl Vfs for Local {
+    fn id(&self) -> String {
+        LocalVfs.id()
+    }
+    fn capabilities(&self) -> VfsCapabilities {
+        LocalVfs.capabilities()
+    }
+    fn root(&self) -> VfsPath {
+        LocalVfs.root()
+    }
+    fn read_dir(&self, p: &VfsPath) -> VfsResult<Vec<FileEntry>> {
+        LocalVfs.read_dir(p)
+    }
+    fn symlink_metadata(&self, p: &VfsPath) -> VfsResult<FileMetadata> {
+        LocalVfs.symlink_metadata(p)
+    }
+    fn metadata(&self, p: &VfsPath) -> VfsResult<FileMetadata> {
+        LocalVfs.metadata(p)
+    }
+    fn local_path(&self, p: &VfsPath) -> Option<std::path::PathBuf> {
+        if p.file_name().is_some_and(|n| n == self.given.0)
+            && self.given.1.fetch_sub(1, Relaxed) == 0
+        {
+            (self.given.2)();
+        }
+        LocalVfs.local_path(p)
+    }
+    fn open_read(&self, p: &VfsPath, at: u64) -> VfsResult<Box<dyn std::io::Read + Send>> {
+        LocalVfs.open_read(p, at)
+    }
+    fn create(&self, p: &VfsPath, o: CreateOptions) -> VfsResult<Box<dyn VfsWrite>> {
+        LocalVfs.create(p, o)
+    }
+    fn mkdir(&self, p: &VfsPath) -> VfsResult<()> {
+        LocalVfs.mkdir(p)
+    }
+    fn remove_dir(&self, p: &VfsPath) -> VfsResult<()> {
+        LocalVfs.remove_dir(p)
+    }
+    fn remove_file(&self, p: &VfsPath) -> VfsResult<()> {
+        if p.file_name().is_some_and(|n| n == self.stuck) {
+            return Err(VfsError::new(VfsErrorKind::PermissionDenied, "stuck"));
+        }
+        LocalVfs.remove_file(p)
+    }
+}
+
+/// It may change at any moment, the last one is right before it is opened.
+#[test]
+fn a_local_source_changed_before_it_is_opened_is_not_copied() {
+    for n in 0.. {
+        let t = Two::new();
+        put(&t.p("l/big"), "compared", 0);
+        put(&t.p("r/big"), "old", 100);
+        let items = t.compare(&SyncOptions::default());
+        let (mut l, r) = t.sides();
+        let file = t.p("l/big");
+        let hook = Box::new(move || put(&file, "exchange", 5));
+        l.vfs = Arc::new(Local { given: ("big", AtomicI32::new(n), hook), stuck: "" });
+        let c = JobCtx::detached(|_| uc_ops::Answer::Skip);
+        execute(&c, &l, &r, &items, false, &TransferOptions::default()).unwrap();
+        if fs::read_to_string(t.p("l/big")).unwrap() == "compared" {
+            assert!(n > 0, "nobody has asked");
+            break;
+        }
+        assert_eq!(fs::read_to_string(t.p("r/big")).unwrap(), "old", "moment {n}");
+        let log = c.job.log();
+        assert!(log.iter().any(|l| l.contains("big")), "{log:?}");
+        assert_eq!(fs::read_to_string(t.p("r/newer")).unwrap(), "new");
+    }
+}
+
+/// A question about one file may be open for an hour, and the others live on.
+#[test]
+fn a_surplus_file_changed_during_a_question_is_not_deleted() {
+    let t = Two::new();
+    fs::remove_file(t.p("l/clash")).unwrap();
+    for n in ["x1", "x2", "x3"] {
+        put(&t.p("r").join(n), "surplus", 100);
+    }
+    let items = t.compare(&SyncOptions { asymmetric: true, ..Default::default() });
+    let (l, mut r) = t.sides();
+    let nothing = ("", AtomicI32::new(0), Box::new(|| ()) as _);
+    r.vfs = Arc::new(Local { given: nothing, stuck: "x1" });
+    let file = t.p("r/x2");
+    let c = JobCtx::detached(move |_| {
+        put(&file, "worked on", 0);
+        uc_ops::Answer::Skip
+    });
+    execute(&c, &l, &r, &items, false, &TransferOptions::default()).unwrap();
+    assert_eq!(fs::read_to_string(t.p("r/x2")).unwrap(), "worked on");
+    assert!(t.p("r/x1").exists() && !t.p("r/x3").exists(), "{:?}", c.job.log());
 }

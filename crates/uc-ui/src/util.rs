@@ -51,7 +51,11 @@ pub fn fetch(ctx: &JobCtx, vfs: &VfsRef, path: &VfsPath, max: u64) -> VfsResult<
     let mut left = max;
     loop {
         ctx.check()?;
-        let n = std::io::Read::read(&mut r, &mut buf)?;
+        let n = match std::io::Read::read(&mut r, &mut buf) {
+            // Still unpacking what is before it.
+            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
+            n => n?,
+        };
         if n == 0 {
             return Ok(Some(to));
         }
@@ -69,10 +73,13 @@ static DIR: LazyLock<parking_lot::Mutex<Option<tempfile::TempDir>>> = LazyLock::
 /// Delete the temporary files, except for changes that were not uploaded.
 pub fn clean_temp(keep: &[&Path]) {
     let Some(d) = DIR.lock().take() else { return };
-    if keep.is_empty() {
-        return;
+    if !keep.is_empty() {
+        clean_dir(&d.keep(), keep);
     }
-    let list = std::fs::read_dir(d.keep()).into_iter().flatten().flatten();
+}
+
+fn clean_dir(dir: &Path, keep: &[&Path]) {
+    let list = std::fs::read_dir(dir).into_iter().flatten().flatten();
     for p in list.map(|e| e.path()).filter(|p| !keep.iter().any(|k| k.starts_with(p))) {
         let _ = if p.is_dir() { std::fs::remove_dir_all(p) } else { std::fs::remove_file(p) };
     }
@@ -185,5 +192,24 @@ impl<T: 'static> InWindow<T> for Context<'_, T> {
         window.subscribe(emitter, self, move |emitter, event, window, cx| {
             let _ = this.update(cx, |this, cx| f(this, &emitter, event, window, cx));
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use core::prelude::v1::test;
+
+    #[test]
+    fn cleaning_keeps_what_was_not_stored() {
+        let d = tempfile::tempdir().unwrap();
+        let p = |n: &str| d.path().join(n);
+        for n in ["f1/kept.txt", "f2/other.txt"] {
+            std::fs::create_dir(p(n).parent().unwrap()).unwrap();
+            std::fs::write(p(n), n).unwrap();
+        }
+        std::fs::write(p("download"), "x").unwrap();
+        super::clean_dir(d.path(), &[&p("f1/kept.txt")]);
+        assert_eq!(std::fs::read_to_string(p("f1/kept.txt")).unwrap(), "f1/kept.txt");
+        assert_eq!(std::fs::read_dir(d.path()).unwrap().count(), 1);
     }
 }

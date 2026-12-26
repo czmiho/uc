@@ -216,6 +216,7 @@ connection-edit = Edit…
 connection-copy = Duplikat…
 connection-delete = Hapus koneksi { $name }?
 connection-exists = Koneksi dengan nama ini sudah ada di folder.
+connection-changed = Koneksi ini sudah diubah atau dihapus sementara itu, jadi tidak ada yang disimpan.
 connection-name = Nama:
 connection-folder = Folder (Kerja/Server):
 no-connections = Tidak ada koneksi.
@@ -353,6 +354,7 @@ same-content = Isi sama
 search-start = Mulai pencarian
 search-status = Ditemukan: { $found }   berkas: { $files }   direktori: { $dirs }   tidak terbaca: { $errors }
 search-finished = Pencarian selesai, ditemukan: { $count }. Klik untuk menampilkan hasil.
+search-stopped = Pencarian tidak selesai, ditemukan sejauh ini: { $count }. Klik untuk menampilkan hasil.
 go-to-file = Buka lokasi berkas
 feed-to-listbox = Tampilkan di panel
 

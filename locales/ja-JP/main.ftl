@@ -216,6 +216,7 @@ connection-edit = 編集…
 connection-copy = 複製…
 connection-delete = 接続 { $name } を削除しますか？
 connection-exists = この名前の接続は既にフォルダーにあります。
+connection-changed = この接続はその間に変更または削除されたため、何も保存されませんでした。
 connection-name = 名前：
 connection-folder = フォルダー（仕事/サーバー）：
 no-connections = 接続はありません。
@@ -353,6 +354,7 @@ same-content = 同じ内容
 search-start = 検索開始
 search-status = 検出：{ $found }   ファイル：{ $files }   ディレクトリ：{ $dirs }   読み取り不可：{ $errors }
 search-finished = 検索が完了しました。検出：{ $count }。クリックすると結果を表示します。
+search-stopped = 検索は完了しませんでした。これまでの検出：{ $count }。クリックすると結果を表示します。
 go-to-file = ファイルへ移動
 feed-to-listbox = パネルに表示
 

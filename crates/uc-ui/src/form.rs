@@ -589,9 +589,14 @@ impl Render for FormView {
                                             }))
                                     }))
                                     .into_any_element(),
-                                RowState::Note(s) => {
-                                    div().text_sm().child(s.clone()).into_any_element()
-                                }
+                                RowState::Note(s) => div()
+                                    .id(("note", i))
+                                    .role(Role::Paragraph)
+                                    .aria_label(s.clone())
+                                    .test_support()
+                                    .text_sm()
+                                    .child(s.clone())
+                                    .into_any_element(),
                                 RowState::View(v) => v.clone().into_any_element(),
                             },
                         ),

@@ -8,6 +8,7 @@ use crate::{
 };
 use std::time::SystemTime;
 use uc_core::{FileEntry, Vfs, VfsError, VfsResult};
+use uc_i18n::t;
 
 /// Only what is set here changes; everything else stays as it is.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
@@ -66,6 +67,7 @@ impl Change {
         if link && vfs.capabilities().remote {
             return Ok(());
         }
+        let mode = still_there(vfs, e)?;
         // Locks of macOS prevent all other changes.
         let (on, off) = if link { (0, 0) } else { self.attributes };
         if off != 0 {
@@ -77,7 +79,7 @@ impl Change {
         }
         let (set, clear) = self.bits(e.meta.is_dir());
         if (set | clear) != 0 && !link {
-            let old = match e.meta.mode {
+            let old = match mode {
                 Some(m) => m,
                 None => vfs.symlink_metadata(&e.path)?.mode.unwrap_or(0),
             };
@@ -123,6 +125,9 @@ impl Change {
                     }
                     return Ok(false);
                 }
+                if self.deep && guarded(ctx, &mut skip, || still_there(vfs, &e))?.is_none() {
+                    return Ok(false);
+                }
                 // Directories come last: they may become closed for us, and a
                 // change inside gives them a new time. Only what opens them has to
                 // be done first.
@@ -132,7 +137,10 @@ impl Change {
                     && self.applies(true)
                     && (m | set) & 0o500 == 0o500
                 {
-                    guarded(ctx, &mut skip, || vfs.set_mode(&e.path, m | set & 0o700))?;
+                    guarded(ctx, &mut skip, || {
+                        still_there(vfs, &e)?;
+                        vfs.set_mode(&e.path, m | set & 0o700)
+                    })?;
                 }
                 if self.applies(true) {
                     dirs.push(e);
@@ -146,6 +154,20 @@ impl Change {
         }
         Ok(())
     }
+}
+
+/// The mode as it is now. A question may have been open for long, and `set_mode`
+/// would go through a link that has taken the place. Not asked on servers: it
+/// would take twice as long there.
+fn still_there(vfs: &dyn Vfs, e: &FileEntry) -> VfsResult<Option<u32>> {
+    if vfs.capabilities().remote {
+        return Ok(e.meta.mode);
+    }
+    let now = vfs.symlink_metadata(&e.path)?;
+    if !now.is_same_file(&e.meta) {
+        return Err(VfsError::io(t!("error-replaced")).at(&e.path));
+    }
+    Ok(now.mode)
 }
 
 /// `u+rw,g-w` as `chmod` writes it.

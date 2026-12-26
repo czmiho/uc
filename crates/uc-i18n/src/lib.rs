@@ -261,11 +261,10 @@ mod tests {
 
     #[test]
     fn languages_and_fallback() {
-        let d = std::env::temp_dir().join(format!("uc-i18n-{}", std::process::id()));
-        std::fs::create_dir_all(d.join("sv")).unwrap();
-        std::fs::write(d.join("sv/x.ftl"), "cancel = Avbryt\n").unwrap();
-        load_dir(&d);
-        std::fs::remove_dir_all(&d).unwrap();
+        let d = tempfile::tempdir().unwrap();
+        std::fs::create_dir(d.path().join("sv")).unwrap();
+        std::fs::write(d.path().join("sv/x.ftl"), "cancel = Avbryt\n").unwrap();
+        load_dir(d.path());
         set_language("cs");
         assert_eq!(language(), "cs-CZ");
         assert_eq!(t!("cancel"), "Zrušit");

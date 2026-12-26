@@ -147,7 +147,22 @@ mod tests {
         });
         let e = get(&format!("https://localhost:{port}/")).unwrap_err();
         assert!(e.message.contains("certificate"), "{e}");
-        assert!(get(&format!("http://localhost:{port}/")).is_err());
+    }
+
+    #[test]
+    fn nothing_is_sent_without_encryption() {
+        use std::{io::Write, net::TcpListener};
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let (tx, asked) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            for mut s in listener.incoming().flatten() {
+                let _ = tx.send(());
+                let _ = s.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\n[]");
+            }
+        });
+        assert!(get(&format!("http://127.0.0.1:{port}/")).is_err());
+        assert!(asked.try_recv().is_err());
     }
 
     #[test]

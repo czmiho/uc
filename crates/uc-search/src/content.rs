@@ -174,22 +174,27 @@ fn find_text(
                 .rposition(|c| c == newline)
                 .map_or(0, |i| (i + 1) * newline.len())
         };
+        // Start of the match, and whether it reaches to the cut.
         let m = if enc == TextEncoding::Utf8 {
-            re.find_at(&raw[..cut], before.min(cut)).map(|m| m.start() as u64)
+            let m = re.find_at(&raw[..cut], before.min(cut));
+            m.map(|m| (m.start(), m.end() == cut))
         } else {
             let text = enc.decode(&raw[..cut]);
             let from = text.chars().next().filter(|_| before > 0).map_or(0, char::len_utf8);
-            re.is_match_at(text.as_bytes(), from).then_some(0)
+            re.find_at(text.as_bytes(), from).map(|m| (0, m.end() == text.len()))
         };
-        if let Some(m) = m {
-            return Ok(Some(base + m));
+        // `$` and `\z` hold at the cut, but maybe not in the file.
+        let unsure = matches!(m, Some((_, true))) && !end;
+        if let Some((m, _)) = m.filter(|_| !unsure) {
+            return Ok(Some(base + m as u64));
         }
         if end {
             return Ok(None);
         }
         // The end is searched again with the next chunk, for expressions that
-        // span several lines.
-        let done = cut.saturating_sub(OVERLAP) / newline.len() * newline.len();
+        // span several lines, or all from the unsure match on.
+        let from = m.filter(|_| raw.len() <= 8 * CHUNK).map_or(cut, |m| m.0);
+        let done = cut.saturating_sub(OVERLAP).min(from) / newline.len() * newline.len();
         if done > 0 {
             before = newline.len();
             raw.drain(..done - before);
@@ -335,6 +340,21 @@ mod tests {
             d.truncate(CHUNK + shift);
             d.push(b'x');
             assert_eq!(find(&w, &d), None, "{shift}");
+        }
+    }
+
+    #[test]
+    fn ends_of_chunks_are_no_ends_of_text() {
+        let r = |p: &str| TextQuery { mode: TextMode::Regex, ..q(p) };
+        for enc in [TextEncoding::Utf8, TextEncoding::Utf16Le, TextEncoding::Windows1250] {
+            let mut d = enc.encode(&"čtyři slova na řádku\n".repeat(250_000)).unwrap();
+            for p in [r"^$", r"\n\z", r"^\s*$"] {
+                assert_eq!(find(&r(p), &d[..d.len() - enc.unit()]), None, "{enc:?} {p}");
+            }
+            d.extend(enc.encode("\n\nkonec").unwrap());
+            for p in [r"^$", r"konec\z", r"řádku\n\n\nkonec"] {
+                assert!(find(&r(p), &d).is_some(), "{enc:?} {p}");
+            }
         }
     }
 

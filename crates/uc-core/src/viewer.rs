@@ -1,7 +1,10 @@
 //! Lister model: reads only the visible window, so file size does not matter.
 
 use crate::{ReadSeek, VfsResult, text::TextEncoding, text::looks_binary};
-use std::io::{Read, SeekFrom};
+use std::{
+    io::{Read, SeekFrom},
+    ops::Range,
+};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ViewMode {
@@ -28,6 +31,30 @@ pub struct Viewer {
 pub struct ViewLine {
     pub offset: u64,
     pub text: String,
+    /// As it is in the file, without the end of the line.
+    pub bytes: Vec<u8>,
+}
+
+impl ViewLine {
+    /// Where these bytes of the line are in `text`.
+    pub fn text_range(&self, encoding: TextEncoding, r: Range<usize>) -> Range<usize> {
+        let at = |i: usize| shown(encoding, &self.bytes[..i.min(self.bytes.len())]).len();
+        // The usual case, asked for many times.
+        if encoding.unit() == 1 && self.bytes.is_ascii() && self.text.len() == self.bytes.len() {
+            return r;
+        }
+        at(r.start)..at(r.end)
+    }
+}
+
+/// Text of a line, without what would only disturb.
+fn shown(encoding: TextEncoding, bytes: &[u8]) -> String {
+    encoding
+        .decode(bytes)
+        .trim_start_matches('\u{feff}')
+        .chars()
+        .map(|c| if c.is_control() && c != '\t' { '·' } else { c })
+        .collect()
 }
 
 impl Viewer {
@@ -79,7 +106,7 @@ impl Viewer {
                     .enumerate()
                     .map(|(i, c)| {
                         let offset = start + i as u64 * HEX_WIDTH;
-                        ViewLine { offset, text: hex_line(offset, c) }
+                        ViewLine { offset, text: hex_line(offset, c), bytes: c.to_vec() }
                     })
                     .collect())
             }
@@ -97,14 +124,11 @@ impl Viewer {
                         break;
                     }
                     let (len, eol) = self.line_len(&buf[pos..]);
-                    let text = self.encoding.decode(&buf[pos..pos + len]);
+                    let bytes = buf[pos..pos + len].to_vec();
                     out.push(ViewLine {
                         offset: base + pos as u64,
-                        text: text
-                            .trim_start_matches('\u{feff}')
-                            .chars()
-                            .map(|c| if c.is_control() && c != '\t' { '·' } else { c })
-                            .collect(),
+                        text: shown(self.encoding, &bytes),
+                        bytes,
                     });
                     pos += len + eol;
                 }
@@ -113,14 +137,19 @@ impl Viewer {
         }
     }
 
-    /// Length of the first line and of its terminator, in bytes.
-    fn line_len(&self, b: &[u8]) -> (usize, usize) {
-        let unit = self.encoding.unit();
-        let is = |i: usize, c: u8| match self.encoding {
+    /// Whether this ASCII character is at `i`.
+    fn is(&self, b: &[u8], i: usize, c: u8) -> bool {
+        match self.encoding {
             TextEncoding::Utf16Le => b.get(i) == Some(&c) && b.get(i + 1) == Some(&0),
             TextEncoding::Utf16Be => b.get(i) == Some(&0) && b.get(i + 1) == Some(&c),
             _ => b.get(i) == Some(&c),
-        };
+        }
+    }
+
+    /// Length of the first line and of its terminator, in bytes.
+    fn line_len(&self, b: &[u8]) -> (usize, usize) {
+        let unit = self.encoding.unit();
+        let is = |i: usize, c: u8| self.is(b, i, c);
         let mut i = 0;
         while i < b.len() && i < MAX_LINE {
             if is(i, b'\n') {
@@ -167,27 +196,30 @@ impl Viewer {
         Ok(())
     }
 
+    /// Start of the line that ends at `offset`. Long lines are split in the same
+    /// places as on the way down.
     fn previous_line(&mut self, offset: u64) -> VfsResult<u64> {
-        let unit = self.encoding.unit() as u64;
-        let start = offset.saturating_sub(MAX_LINE as u64 + 2 * unit);
-        let b = self.read_at(start, (offset - start) as usize)?;
-        let mut line = start;
-        let mut pos = 0;
-        // Re-split the window; the last line start before `offset` wins. When
-        // the window does not begin at a line start, drop its first fragment.
-        let mut starts = Vec::new();
-        while pos < b.len() {
-            starts.push(start + pos as u64);
-            let (len, eol) = self.line_len(&b[pos..]);
-            pos += len + eol;
+        let unit = self.encoding.unit();
+        for window in [MAX_LINE + 2 * unit, CHUNK] {
+            let start = offset.saturating_sub(window as u64);
+            let b = self.read_at(start, (offset - start) as usize)?;
+            // Without the end of the line itself.
+            let ends = (0..b.len().saturating_sub(unit)).step_by(unit).rev();
+            let begin = ends.into_iter().find(|i| self.is(&b, *i, b'\n')).map(|i| i + unit);
+            let Some(mut pos) = begin.or((start == 0).then_some(0)) else { continue };
+            let mut line = pos;
+            while pos < b.len() {
+                line = pos;
+                let (len, eol) = self.line_len(&b[pos..]);
+                pos += len + eol;
+            }
+            return Ok(start + line as u64);
         }
-        if start > 0 && starts.len() > 1 {
-            starts.remove(0);
-        }
-        if let Some(s) = starts.last() {
-            line = *s;
-        }
-        Ok(line)
+        // The line may go on for gigabytes.
+        let start = offset - MAX_LINE as u64;
+        let b = self.read_at(start, 3)?;
+        let inside = |c: &&u8| self.encoding == TextEncoding::Utf8 && **c & 0xc0 == 0x80;
+        Ok(start + b.iter().take_while(inside).count() as u64)
     }
 
     /// Jump to a position given as a fraction of the file.
@@ -302,6 +334,27 @@ mod tests {
         Viewer::new(Box::new(Cursor::new(b.to_vec()))).unwrap()
     }
 
+    /// Bytes in the file are not places in the text on the screen.
+    #[test]
+    fn places_in_the_text_of_a_line() {
+        let place = |v: &mut Viewer, needle: &str| {
+            v.mode = ViewMode::Text;
+            let n = v.encoding.encode(needle).unwrap();
+            let at = v.find(&n, 0, false, &|| false).unwrap().unwrap();
+            let l = &v.lines(1).unwrap()[0];
+            let r = l.text_range(v.encoding, at as usize..at as usize + n.len());
+            l.text[r].to_string()
+        };
+        assert_eq!(place(&mut v("plain word".as_bytes()), "word"), "word");
+        assert_eq!(place(&mut v("\u{feff}žluť\u{1} word".as_bytes()), "word"), "word");
+        assert_eq!(place(&mut v("\u{feff}žluť\u{1} word".as_bytes()), "žl"), "žl");
+        let wide: Vec<u8> = "\u{feff}žluť word".encode_utf16().flat_map(u16::to_le_bytes).collect();
+        assert_eq!(place(&mut v(&wide), "word"), "word");
+        let mut old = v(b"\x9elu\x9d word");
+        old.encoding = TextEncoding::Windows1250;
+        assert_eq!(place(&mut old, "word"), "word");
+    }
+
     #[test]
     fn text_scrolling() {
         let mut v = v("jedna\r\ndvě\n\nčtyři".as_bytes());
@@ -326,6 +379,38 @@ mod tests {
         assert_eq!(many.lines(50_000).unwrap()[49_999].text, "line 49999");
         many.seek_fraction(0.5).unwrap();
         assert!(many.lines(1).unwrap()[0].text.starts_with("line "));
+    }
+
+    /// Up and down through a line without an end, always whole characters.
+    #[test]
+    fn pages_of_a_long_line() {
+        for (unit, pages) in [("x", 40), ("ž", 40), ("€", 40), ("ab€", 7)] {
+            for start in ["", "first\n", "first\r\n"] {
+                let text = format!("{start}{}", unit.repeat(pages * MAX_LINE / unit.len()));
+                let mut v = v(text.as_bytes());
+                v.encoding = TextEncoding::Utf8;
+                v.mode = ViewMode::Text;
+                v.offset = v.size;
+                let mut back = 0;
+                while v.offset > start.len() as u64 {
+                    let before = v.offset;
+                    v.scroll(-1).unwrap();
+                    assert!(text.is_char_boundary(v.offset as usize), "{unit} {}", v.offset);
+                    let step = before - v.offset;
+                    assert!(step > 0 && step <= MAX_LINE as u64 + 4, "{unit} {step}");
+                    back += 1;
+                }
+                assert_eq!(v.offset, start.len() as u64);
+                assert!(back <= pages + 2, "{unit}: {back} steps");
+            }
+        }
+        let wide = "ab".repeat(3 * MAX_LINE);
+        let mut v = v(&TextEncoding::Utf16Le.encode(&wide).unwrap());
+        (v.encoding, v.mode, v.offset) = (TextEncoding::Utf16Le, ViewMode::Text, v.size);
+        while v.offset > 0 {
+            v.scroll(-1).unwrap();
+            assert!(v.offset % 2 == 0 && v.lines(1).unwrap()[0].text.starts_with("ab"));
+        }
     }
 
     #[test]

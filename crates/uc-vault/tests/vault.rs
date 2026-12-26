@@ -18,13 +18,18 @@ fn conn(name: &str) -> Connection {
     }
 }
 
+fn add(l: &mut Vec<Connection>, name: &str) -> Result<(), ()> {
+    l.push(conn(name));
+    Ok(())
+}
+
 #[test]
 fn life_cycle() {
     let d = tempfile::tempdir().unwrap();
     let f = d.path().join("vault.ucvault");
     let mut v = Vault::new(f.clone());
     v.create("master", WEAK).unwrap();
-    v.update(|c| c.push(conn("a"))).unwrap();
+    v.update(|c| add(c, "a")).unwrap().unwrap();
     assert!(v.create("other", WEAK).is_err(), "never replaces a vault");
     let raw = fs::read_to_string(&f).unwrap();
     for s in ["t0p-s3cret", "phr4se", "example", "Work"] {
@@ -37,13 +42,22 @@ fn life_cycle() {
     }
     v.lock();
     assert!(matches!(v.connections(), Err(VaultError::Locked)));
-    assert!(matches!(v.update(|_| ()), Err(VaultError::Locked)));
+    assert!(matches!(v.update(|c| add(c, "b")), Err(VaultError::Locked)));
     assert!(matches!(v.unlock("Master"), Err(VaultError::WrongPassword)));
     assert!(v.is_locked());
     v.unlock("master").unwrap();
     assert_eq!(v.connections().unwrap(), [conn("a")]);
 
     let key = v.key_for_keychain().unwrap();
+    let mut w = Vault::new(f.clone());
+    for bad in
+        ["", "zz", &key[1..], &key[2..], &format!("{}00", *key), &key.replace(&key[..1], "x")]
+    {
+        assert!(matches!(w.unlock_with_key(bad), Err(VaultError::WrongPassword)));
+    }
+    assert!(w.is_locked());
+    w.unlock_with_key(&key).unwrap();
+    assert_eq!(w.connections().unwrap(), [conn("a")]);
     v.change_password("new").unwrap();
     let mut w = Vault::new(f);
     assert!(w.unlock("master").is_err());
@@ -62,7 +76,7 @@ fn failed_save_changes_nothing() {
     v.create("p", WEAK).unwrap();
     fs::remove_dir_all(&dir).unwrap();
     fs::write(&dir, "in the way").unwrap();
-    assert!(v.update(|c| c.push(conn("a"))).is_err());
+    assert!(v.update(|c| add(c, "a")).is_err());
     assert!(v.connections().unwrap().is_empty());
 }
 
@@ -129,15 +143,38 @@ fn changes_of_another_instance_are_not_lost() {
     a.create("m", WEAK).unwrap();
     let mut b = Vault::new(f);
     b.unlock("m").unwrap();
-    a.update(|c| c.push(conn("a"))).unwrap();
-    assert!(matches!(b.update(|c| c.push(conn("b"))), Err(VaultError::Changed)));
+    a.update(|c| add(c, "a")).unwrap().unwrap();
+    assert!(matches!(b.update(|c| add(c, "b")), Err(VaultError::Changed)));
     assert!(matches!(b.change_password("x"), Err(VaultError::Changed)));
     b.lock();
     b.unlock("m").unwrap();
-    b.update(|c| c.push(conn("b"))).unwrap();
+    b.update(|c| add(c, "b")).unwrap().unwrap();
     assert_eq!(b.connections().unwrap().len(), 2);
     // Removed on purpose: it must not come back.
     std::fs::remove_file(d.path().join("v")).unwrap();
-    assert!(matches!(b.update(|c| c.clear()), Err(VaultError::Changed)));
+    let clear = |c: &mut Vec<Connection>| {
+        c.clear();
+        Ok::<_, ()>(())
+    };
+    assert!(matches!(b.update(clear), Err(VaultError::Changed)));
     assert!(!d.path().join("v").exists());
+}
+
+/// Nothing is written when the change was refused.
+#[test]
+fn a_refused_change_changes_nothing() {
+    let d = tempfile::tempdir().unwrap();
+    let f = d.path().join("v");
+    let mut v = Vault::new(f.clone());
+    v.create("m", WEAK).unwrap();
+    v.update(|c| add(c, "a")).unwrap().unwrap();
+    let before = std::fs::read(&f).unwrap();
+    let refuse = |c: &mut Vec<Connection>| {
+        c.clear();
+        Err::<(), _>("no")
+    };
+    assert_eq!(v.update(refuse).unwrap(), Err("no"));
+    assert_eq!(v.connections().unwrap().len(), 1);
+    v.update(|_| Ok::<_, ()>(())).unwrap().unwrap();
+    assert!(std::fs::read(&f).unwrap() == before);
 }

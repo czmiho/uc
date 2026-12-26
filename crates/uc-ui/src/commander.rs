@@ -13,17 +13,17 @@ use crate::{
     transfers,
 };
 use std::{
-    collections::{BTreeMap, HashMap},
+    collections::{BTreeMap, HashMap, HashSet},
     ffi::OsString,
     path::{Path, PathBuf},
-    sync::Arc,
+    sync::{Arc, Weak},
 };
 use uc_archive::{ArchiveKind, ArchiveOptions, ArchiveVfs, OemCodepage};
 use uc_core::{
     config::{self, Config, DateChoice, MarkButton, SideState, State, TabState, ThemeChoice},
     keymap::{Command, Keymap, Os, Profile},
     mask::Mask,
-    panel::{Panel, Sort, SortKey, Tabs},
+    panel::{DirSize, Panel, Sort, SortKey, Tabs},
     path::{behind_links, resolve},
     *,
 };
@@ -81,14 +81,28 @@ pub struct RightDrag {
 /// The file that the user has in mind.
 type Seen = Arc<parking_lot::Mutex<FileMetadata>>;
 
+/// State of a file on this computer: time, size and which file it is. The time
+/// alone does not tell about a file put there with an old one.
+#[derive(Clone, Copy, PartialEq)]
+struct Stamp(Option<std::time::SystemTime>, u64, Option<uc_core::FileId>);
+
+impl Stamp {
+    fn of(p: &Path) -> VfsResult<Self> {
+        let m = LocalVfs.metadata(&VfsPath::local(p))?;
+        Ok(Self(m.modified, m.size, m.id))
+    }
+}
+
 /// A file opened from a server or an archive in an external program.
 struct EditedCopy {
     copy: PathBuf,
     /// The version that the user was last asked about, and the one that is on
     /// the server.
-    seen: Option<std::time::SystemTime>,
-    uploaded: Option<std::time::SystemTime>,
-    vfs: VfsRef,
+    seen: Option<Stamp>,
+    uploaded: Option<Stamp>,
+    /// `None` where nothing can be stored back. An archive would keep its
+    /// unpacked content on the disk.
+    vfs: Option<VfsRef>,
     path: VfsPath,
     /// The version on the server that the copy was made from.
     base: Option<FileMetadata>,
@@ -96,15 +110,18 @@ struct EditedCopy {
 }
 
 /// The version of a file that an upload would replace.
-fn version_of(vfs: &dyn Vfs, path: &VfsPath) -> Option<FileMetadata> {
-    vfs.symlink_metadata(&behind_links(vfs, path).ok()?).ok()
+fn version_of(vfs: &dyn Vfs, path: &VfsPath) -> VfsResult<FileMetadata> {
+    vfs.symlink_metadata(&behind_links(vfs, path)?)
 }
 
 impl EditedCopy {
     /// There are changes that exist only here.
     fn changed(&self) -> bool {
-        let now = std::fs::metadata(&self.copy).and_then(|m| m.modified());
-        now.is_ok_and(|t| Some(t) != self.uploaded)
+        match Stamp::of(&self.copy) {
+            Ok(now) => Some(now) != self.uploaded,
+            // What cannot be told is kept.
+            Err(e) => e.kind != VfsErrorKind::NotFound,
+        }
     }
 }
 
@@ -138,7 +155,9 @@ pub struct Commander {
     history_at: Option<usize>,
     pub quick_view: Option<Entity<Lister>>,
     quick_view_request: u64,
-    pub archives: HashMap<String, Arc<ArchiveVfs>>,
+    /// Only to find them; they belong to the panels and the history. An archive
+    /// that has changed may be open in several versions.
+    archives: Vec<(String, Weak<ArchiveVfs>)>,
     pub net: Connections,
     /// Colours of files by name, from the settings.
     pub type_colors: Vec<(Mask, Hsla)>,
@@ -202,7 +221,7 @@ impl Commander {
                     this.load_volumes(window, cx);
                     for side in 0..2 {
                         let vfs = &this.sides[side].tabs.current().vfs;
-                        if vfs.capabilities().trash || this.archives.contains_key(&vfs.id()) {
+                        if vfs.capabilities().trash || this.archive(vfs).is_some() {
                             this.refresh(side, window, cx);
                         }
                     }
@@ -216,9 +235,8 @@ impl Commander {
         }));
         subscriptions.push(cx.on_app_quit(|this, cx| {
             this.save_state(None, cx);
-            let keep: Vec<_> =
-                this.edited.iter().filter(|c| c.changed()).map(|c| c.copy.as_path()).collect();
-            clean_temp(&keep);
+            clean_temp(&this.unsaved_copies());
+            crate::connect::finish_keychain();
             async {}
         }));
         let home = std::env::home_dir().unwrap_or_else(|| PathBuf::from("/"));
@@ -333,7 +351,7 @@ impl Commander {
             history_at: None,
             quick_view: None,
             quick_view_request: 0,
-            archives: HashMap::new(),
+            archives: Vec::new(),
             net,
             type_colors: Vec::new(),
             settings: None,
@@ -552,7 +570,7 @@ impl Commander {
         s.loading = true;
         let request = s.request;
         let flat = refresh && s.tabs.current().branch;
-        let archive = self.archives.get(&vfs.id()).cloned();
+        let archive = self.archive(&vfs);
         let (v, p) = (vfs.clone(), path.clone());
         let work = blocking(move || {
             let list = if flat { walk::flat(&*v, &p, &|| Ok(()))? } else { v.read_dir(&p)? };
@@ -569,12 +587,13 @@ impl Commander {
                 (s.loading, s.navigating) = (false, false);
                 match r {
                     Ok((list, space, stale)) => {
+                        this.net.is_open_again(&vfs);
                         let id = stale.then(|| vfs.id());
                         s.space = space;
                         let show_hidden = this.config.show_hidden;
                         let p = s.tabs.current_mut();
                         match how {
-                            Goto::Refresh(focus) => p.set_entries(list, focus),
+                            Goto::Refresh(focus) => p.refreshed(vfs.clone(), list, focus),
                             Goto::History { forward } => p.navigate_history(forward, list),
                             Goto::Normal(focus) => {
                                 p.navigate(vfs.clone(), path.clone(), list);
@@ -638,6 +657,62 @@ impl Commander {
         self.recent.retain(|(v, p)| *p != path || v.id() != vfs.id());
         self.recent.insert(0, (vfs, path));
         self.recent.truncate(self.config.history.directories);
+        self.close_archives();
+    }
+
+    /// Files changed here that are nowhere else.
+    pub fn unsaved_copies(&self) -> Vec<&Path> {
+        self.edited.iter().filter(|c| c.changed()).map(|c| c.copy.as_path()).collect()
+    }
+
+    /// The archive behind this file system. Exactly this one: what the user has
+    /// seen in it decides about deleting.
+    pub fn archive(&self, vfs: &VfsRef) -> Option<Arc<ArchiveVfs>> {
+        let same =
+            |a: &&(String, Weak<ArchiveVfs>)| std::ptr::addr_eq(a.1.as_ptr(), Arc::as_ptr(vfs));
+        self.archives.iter().find(same)?.1.upgrade()
+    }
+
+    fn add_archive(&mut self, a: ArchiveVfs) -> Arc<ArchiveVfs> {
+        let a = Arc::new(a);
+        self.archives.push((a.id(), Arc::downgrade(&a)));
+        // Every one may take gigabytes, so the older ones of the same file go.
+        let new: VfsRef = a.clone();
+        for p in self.sides.iter_mut().flat_map(|s| &mut s.tabs.items) {
+            p.renew(&new);
+        }
+        for (v, _) in self.recent.iter_mut().filter(|(v, _)| v.id() == new.id()) {
+            *v = new.clone();
+        }
+        a
+    }
+
+    /// Open archives may take gigabytes on the disk, so the history holds only
+    /// the last few that no tab shows.
+    fn close_archives(&mut self) {
+        const IDLE: usize = 5;
+        self.archives.retain(|(_, a)| a.strong_count() > 0);
+        // Each one by itself: a file may be open several times.
+        let one = |v: &VfsRef| Arc::as_ptr(v).cast::<()>();
+        let open: HashSet<_> = self.archives.iter().map(|a| a.1.as_ptr().cast::<()>()).collect();
+        let tabs = self.sides.iter().flat_map(|s| &s.tabs.items);
+        let mut keep: HashSet<_> = tabs
+            .flat_map(|p| [Some(p.vfs.clone()), p.vfs.underlying(), Some(p.newest().clone())])
+            .flatten()
+            .map(|v| one(&v))
+            .collect();
+        let shown = keep.len();
+        for (v, _) in &self.recent {
+            if keep.len() < shown + IDLE && open.contains(&one(v)) {
+                keep.insert(one(v));
+            }
+        }
+        let gone = |v: &VfsRef| open.contains(&one(v)) && !keep.contains(&one(v));
+        self.recent.retain(|(v, _)| !gone(v));
+        for p in self.sides.iter_mut().flat_map(|s| &mut s.tabs.items) {
+            p.forget_places(&gone);
+        }
+        self.archives.retain(|(_, a)| a.strong_count() > 0);
     }
 
     fn go_failed(
@@ -703,11 +778,15 @@ impl Commander {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let (v, p) = (self.panel(side).vfs.clone(), self.panel(side).path.clone());
+        let (v, p) = (self.panel(side).newest().clone(), self.panel(side).path.clone());
         self.go(side, v, p, Goto::Refresh(focus), window, cx);
     }
 
+    /// Something was changed, or the user wants to see it as it is.
     pub fn refresh_all(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        for p in self.sides.iter_mut().flat_map(|s| &mut s.tabs.items) {
+            p.forget_dir_sizes();
+        }
         self.refresh(0, window, cx);
         self.refresh(1, window, cx);
     }
@@ -759,6 +838,7 @@ impl Commander {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        // The other program may change it as well as an editor.
         self.with_local_copy(vfs, e, false, window, cx, |_, path, window, cx| {
             if let Err(e) = launch::open(path) {
                 notify_error(VfsError::from(e).at(path.display()), window, cx);
@@ -796,7 +876,7 @@ impl Commander {
         let (v, p) = (vfs.clone(), e.path.clone());
         let work = blocking(move || {
             let a = ArchiveVfs::open(&v, &p, options, &|| Ok(()))?;
-            a.check_password()?;
+            a.check_password(&|| Ok(()))?;
             Ok(a)
         });
         cx.spawn_in(window, async move |this, cx| {
@@ -811,8 +891,7 @@ impl Commander {
                         for w in a.warnings() {
                             notify_error(w, window, cx);
                         }
-                        let a = Arc::new(a);
-                        this.archives.insert(a.id(), a.clone());
+                        let a = this.add_archive(a);
                         let root = a.root();
                         this.go(side, a, root, Goto::Normal(None), window, cx);
                     }
@@ -848,7 +927,8 @@ impl Commander {
 
     /// An archive has changed on the disk: read it again in every tab.
     pub fn reopen_archive(&mut self, id: String, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(old) = self.archives.get(&id).cloned() else { return };
+        let known = self.archives.iter().rev().filter(|a| a.0 == id);
+        let Some(old) = known.filter_map(|a| a.1.upgrade()).next() else { return };
         let options = self.archive_options(old.password());
         let work = blocking(move || {
             let (v, p) = old.file();
@@ -858,13 +938,7 @@ impl Commander {
             let r = work.await;
             let _ = this.update_here(cx, |this, window, cx| match r {
                 Ok(a) => {
-                    let a = Arc::new(a);
-                    this.archives.insert(id.clone(), a.clone());
-                    for p in this.sides.iter_mut().flat_map(|s| &mut s.tabs.items) {
-                        if p.vfs.id() == id {
-                            p.vfs = a.clone();
-                        }
-                    }
+                    this.add_archive(a);
                     this.refresh_all(window, cx);
                 }
                 Err(e) => notify_error(e, window, cx),
@@ -874,13 +948,13 @@ impl Commander {
     }
 
     /// Give `f` a file on the local disk. Files from servers and archives are
-    /// copied to a temporary directory first; with `watch` a changed copy is
-    /// offered for upload.
+    /// copied to a temporary directory first, and a changed copy is offered for
+    /// upload. To `edit` it, that has to be possible.
     pub fn with_local_copy(
         &mut self,
         vfs: VfsRef,
         e: FileEntry,
-        watch: bool,
+        edit: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
         f: impl FnOnce(&mut Self, &Path, &mut Window, &mut Context<Self>) + 'static,
@@ -888,6 +962,8 @@ impl Commander {
         if let Some(p) = vfs.local_path(&e.path) {
             return f(self, &p, window, cx);
         }
+        // Also from the window of a viewer.
+        self.net.is_open_again(&vfs);
         let name = e.name.to_string_lossy().replace(['/', '\\', ':'], "_");
         let slot = match temp_slot() {
             Ok(d) => d.join(name),
@@ -906,10 +982,16 @@ impl Commander {
             cx,
             move |ctx| {
                 ctx.add_total(1, total);
-                let version = v.capabilities().remote.then(|| version_of(&*v, &p)).flatten();
-                let size = version.as_ref().map(|m| m.size);
-                if watch && v.capabilities().write {
-                    *found.lock() = version;
+                let mut size = None;
+                if v.capabilities().remote {
+                    let version = version_of(&*v, &p);
+                    // Text from FTP may change its size on the way.
+                    size = version.as_ref().ok().map(|m| m.size).filter(|_| !v.converts(&p));
+                    if v.capabilities().write {
+                        // Without it nobody could tell later whether somebody
+                        // else has changed the file.
+                        *found.lock() = if edit { Some(version?) } else { version.ok() };
+                    }
                 }
                 let mut r = v.open_read(&p, 0)?;
                 let mut w = std::fs::File::create(&to)?;
@@ -917,7 +999,10 @@ impl Commander {
                 let mut got = 0;
                 loop {
                     ctx.check()?;
-                    let n = std::io::Read::read(&mut r, &mut buf)?;
+                    let n = match std::io::Read::read(&mut r, &mut buf) {
+                        Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
+                        n => n?,
+                    };
                     got += n as u64;
                     if n == 0 {
                         // Half a file must not be edited and stored back.
@@ -933,10 +1018,8 @@ impl Commander {
             },
             move |this, ok, window, cx| {
                 if ok {
-                    if watch {
-                        let base = base.lock().take();
-                        this.watch_copy(slot.clone(), vfs, e.path, base, window, cx);
-                    }
+                    let base = base.lock().take();
+                    this.watch_copy(slot.clone(), vfs, e.path, base, window, cx);
                     f(this, &slot, window, cx);
                 }
             },
@@ -952,7 +1035,8 @@ impl Commander {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let seen = std::fs::metadata(&copy).and_then(|m| m.modified()).ok();
+        let seen = Stamp::of(&copy).ok();
+        let vfs = Some(vfs).filter(|v| v.capabilities().write && base.is_some());
         self.edited.push(EditedCopy { copy, seen, uploaded: seen, vfs, path, base, asking: false });
         if self.edited.len() > 1 {
             return;
@@ -971,17 +1055,17 @@ impl Commander {
     fn check_copies(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         for i in 0..self.edited.len() {
             let c = &mut self.edited[i];
-            let now = std::fs::metadata(&c.copy).and_then(|m| m.modified()).ok();
+            let now = Stamp::of(&c.copy).ok();
             if c.asking || now.is_none() || now == c.seen {
                 continue;
             }
             (c.seen, c.asking) = (now, true);
-            if !c.vfs.capabilities().write {
+            let Some(vfs) = c.vfs.clone() else {
                 // Said once; the copy stays there also after the end.
                 let text = t!("edit-read-only", copy = c.copy.display().to_string());
                 form::message(t!("upload-changed-title"), text, window, cx);
                 continue;
-            }
+            };
             let (this, copy) = (cx.entity(), c.copy.clone());
             let done = {
                 let (this, copy) = (this.clone(), copy.clone());
@@ -994,7 +1078,7 @@ impl Commander {
                 }
             };
             let cancelled = done.clone();
-            let (vfs, path) = (c.vfs.clone(), c.path.clone());
+            let path = c.path.clone();
             Form::new(t!("upload-changed-title"))
                 .field(form::note(t!("upload-changed", path = format!("{}{path}", vfs.label()))))
                 .button("ok", t!("upload"))
@@ -1124,9 +1208,11 @@ impl Commander {
                 let p = self.here_mut();
                 p.toggle_row(p.cursor());
                 let e = p.current().cloned();
-                if let Some(e) =
-                    e.filter(|e| e.meta.is_dir() && p.is_selected(e) && p.size_of(e).is_none())
-                {
+                if let Some(e) = e.filter(|e| {
+                    e.meta.is_dir()
+                        && p.is_selected(e)
+                        && (p.size_of(e).is_none() || p.is_partial(e))
+                }) {
                     self.measure(vec![e], window, cx);
                 }
                 self.cursor_moved(window, cx);
@@ -1152,6 +1238,7 @@ impl Commander {
             Disconnect => self.disconnect(window, cx),
             Refresh => {
                 self.load_volumes(window, cx);
+                self.here_mut().forget_dir_sizes();
                 self.refresh(side, window, cx);
             }
             QuickFilter => self.start_filter(window, cx),
@@ -1284,7 +1371,7 @@ impl Commander {
                 });
             }
             CopyNames | CopyPaths => {
-                let label = self.here().vfs.label();
+                let label = self.place(side).0.label();
                 let full = command == CopyPaths;
                 let text = |e: &FileEntry| match full {
                     true => format!("{label}{}", e.path),
@@ -1327,7 +1414,9 @@ impl Commander {
     /// Both panels show the same directory.
     fn is_same_place(&self) -> bool {
         let [(v, a), (w, b)] = [self.place(0), self.place(1)];
-        v.id() == w.id() && a == b && !self.panel(0).vfs.capabilities().virtual_list
+        let list = |i: usize| self.panel(i).vfs.capabilities().virtual_list;
+        let same_view = self.panel(0).branch == self.panel(1).branch && !list(0) && !list(1);
+        v.id() == w.id() && a == b && same_view
     }
 
     fn select(&mut self, cx: &mut Context<Self>, f: impl FnOnce(&mut Panel)) {
@@ -1389,22 +1478,39 @@ impl Commander {
     fn measure(&mut self, dirs: Vec<FileEntry>, window: &mut Window, cx: &mut Context<Self>) {
         let side = self.active;
         let vfs = self.place(side).0;
-        cx.spawn_in(window, async move |this, cx| {
+        let asked = self.panel(side).measure;
+        let (tx, rx) = async_channel::unbounded();
+        let work = blocking(move || {
+            let mut found = Vec::new();
+            let mut last = std::time::Instant::now();
+            // Nobody waits any more.
+            let check = || if tx.is_closed() { Err(VfsError::cancelled()) } else { Ok(()) };
             for d in dirs {
-                let (v, p) = (vfs.clone(), d.path.clone());
-                let work = blocking(move || {
-                    let l = v.read_dir(&p)?;
-                    Ok(walk::totals(&*v, l, false, &mut |_| Ok(()))?.bytes)
-                });
-                let Ok(n) = work.await else {
-                    continue;
-                };
-                // The user may have gone elsewhere meanwhile.
+                check()?;
+                let size = vfs
+                    .read_dir(&d.path)
+                    .and_then(|l| walk::totals(&*vfs, l, false, &mut |_| check()));
+                found.extend(
+                    size.ok()
+                        .map(|t| (d.path, DirSize { bytes: t.bytes, partial: t.unreadable > 0 })),
+                );
+                // Thousands of small ones must not keep the window busy.
+                if last.elapsed().as_millis() >= 100 {
+                    let _ = tx.send_blocking(std::mem::take(&mut found));
+                    last = std::time::Instant::now();
+                }
+            }
+            let _ = tx.send_blocking(found);
+            Ok(())
+        });
+        cx.spawn_in(window, async move |this, cx| {
+            // The user may have gone elsewhere, or something has changed.
+            let here = |a: &Self| a.panel(side).measure == asked;
+            while let Ok(sizes) = rx.recv().await {
                 let go_on = this.update(cx, |this, cx| {
-                    let p = this.panel_mut(side);
-                    let here = p.entries().iter().any(|e| e.path == d.path);
+                    let here = here(this);
                     if here {
-                        p.set_dir_size(d.path, n);
+                        this.panel_mut(side).set_dir_sizes(sizes);
                         cx.notify();
                     }
                     here
@@ -1413,8 +1519,9 @@ impl Commander {
                     return;
                 }
             }
+            let _ = work.await;
             let _ = this.update(cx, |this, cx| {
-                if this.panel(side).sort.key == SortKey::Size {
+                if here(this) && this.panel(side).sort.key == SortKey::Size {
                     this.panel_mut(side).resort();
                 }
                 cx.notify();
@@ -1497,9 +1604,11 @@ impl Commander {
         let version = sent.clone();
         let Some(name) = path.file_name() else { return };
         let base = self.edited.iter().find(|c| c.copy == copy).and_then(|c| c.base.clone());
+        let stored = Arc::new(parking_lot::Mutex::new(None));
         let options = uc_ops::TransferOptions {
             conflict: uc_ops::ConflictPolicy::Overwrite,
             based_on: base.clone(),
+            stored: Some(stored.clone()),
             ..self.transfer_options()
         };
         let title = t!("job-upload", name = name.to_string_lossy().into_owned());
@@ -1511,13 +1620,17 @@ impl Commander {
             window,
             cx,
             move |ctx| {
+                let stamp = from.as_local().and_then(|p| Stamp::of(p).ok());
                 let mut meta = LocalVfs.symlink_metadata(&from)?;
-                let modified = meta.modified;
                 // The link stays, and so do the permissions; those of the copy
                 // here mean nothing.
                 let path = behind_links(&*vfs, &path)?;
-                let before = vfs.symlink_metadata(&path).ok();
-                meta.mode = before.as_ref().and_then(|m| m.mode);
+                meta.mode = match vfs.symlink_metadata(&path) {
+                    Ok(m) => m.mode,
+                    Err(e) if e.kind == VfsErrorKind::NotFound => None,
+                    // A file that was private would become one for everybody.
+                    Err(e) => return Err(e),
+                };
                 let Some((dir, name)) = path.parent().zip(path.file_name()) else { return Ok(()) };
                 uc_ops::Transfer {
                     src: Arc::new(LocalVfs),
@@ -1531,10 +1644,13 @@ impl Commander {
                 }
                 .run(ctx)?;
                 if ctx.job.skipped() == 0 {
-                    let now = vfs.symlink_metadata(&path).ok();
-                    // Stored under another name, the original is still theirs.
-                    let same = now.as_ref().zip(before.as_ref()).is_some_and(|(a, b)| a == b);
-                    *version.lock() = modified.map(|t| (t, if same { base } else { now }));
+                    // Stored under another name, the original is still theirs,
+                    // in whatever version. Unknown: the old one makes the next
+                    // upload ask.
+                    let here = stored.lock().as_ref() == Some(&path);
+                    let now = if here { vfs.symlink_metadata(&path).ok() } else { None };
+                    let base = now.or(base);
+                    *version.lock() = stamp.map(|s| (s, base));
                 }
                 Ok(())
             },
@@ -1649,6 +1765,16 @@ impl Commander {
     ) {
         let home = std::env::home_dir().unwrap_or_default();
         let path = parse_path(path, &LocalVfs, &VfsPath::local(home));
+        self.go_to_local(side, path, window, cx);
+    }
+
+    pub fn go_to_local(
+        &mut self,
+        side: usize,
+        path: VfsPath,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         self.go_path(side, Arc::new(LocalVfs), path, window, cx);
     }
 
@@ -1895,31 +2021,38 @@ impl Commander {
     /// The user wants these settings, even in place of a file that we could not
     /// read. That one is kept aside.
     pub fn save_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if !self.config_writable {
-            let file = self.dir.join("config.toml");
-            if let Err(e) = std::fs::copy(&file, self.dir.join("config.toml.broken")) {
-                return notify_error(e, window, cx);
-            }
-            self.config_writable = true;
+        if let Err(e) = self.stored.set_aside() {
+            return notify_error(e, window, cx);
         }
+        self.config_writable = true;
         self.save_config(window, cx);
     }
 
-    pub fn save_config(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if !self.config_writable {
-            return;
-        }
-        if let Err(e) = self.stored.save(&mut self.config) {
-            notify_error(e, window, cx);
-        }
+    /// Whether it is stored; the user learns when it is not.
+    pub fn save_config(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        self.config_writable && self.share_config(config::Shared::save, window, cx).is_ok()
     }
 
     /// Another running copy may have changed something meanwhile.
-    pub fn update_config(&mut self) {
+    pub fn update_config(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.config_writable {
-            // Told about when it is saved.
-            let _ = self.stored.update(&mut self.config);
+            let _ = self.share_config(config::Shared::update, window, cx);
         }
+    }
+
+    fn share_config(
+        &mut self,
+        f: fn(&mut config::Shared<Config>, &mut Config) -> std::io::Result<()>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Result<(), ()> {
+        let before = self.config.clone();
+        let r = f(&mut self.stored, &mut self.config).map_err(|e| notify_error(e, window, cx));
+        if self.config != before {
+            self.config = std::mem::take(&mut self.config).limited();
+            self.apply_config(window, cx);
+        }
+        r
     }
 
     pub fn save_state(&self, window: Option<&Window>, _: &App) {
@@ -1975,8 +2108,8 @@ impl Commander {
         let edited: Vec<_> = self
             .edited
             .iter()
-            .filter(|c| c.vfs.capabilities().write && c.changed())
-            .map(|c| (c.copy.clone(), c.vfs.clone(), c.path.clone()))
+            .filter(|c| c.changed())
+            .filter_map(|c| Some((c.copy.clone(), c.vfs.clone()?, c.path.clone())))
             .collect();
         if n == 0 && edited.is_empty() || self.left_background {
             return cx.quit();

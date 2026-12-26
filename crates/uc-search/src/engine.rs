@@ -1,7 +1,8 @@
 use crate::query::Compiled;
 use parking_lot::{Condvar, Mutex};
 use std::{
-    collections::{HashMap, HashSet},
+    collections::{HashMap, HashSet, hash_map::Entry},
+    io::{self, Read},
     sync::atomic::{AtomicU64, Ordering::Relaxed},
 };
 use uc_core::{FileEntry, FileKind, VfsError, VfsPath, VfsRef, VfsResult};
@@ -25,8 +26,8 @@ type Check<'a> = &'a (dyn Fn() -> VfsResult<()> + Sync);
 pub struct Archives<'a> {
     /// By name, without touching the file.
     pub is_archive: fn(&str) -> bool,
-    /// `None` when it cannot be opened.
-    pub open: &'a (dyn Fn(&VfsRef, &FileEntry, Check) -> Option<VfsRef> + Sync),
+    /// `None` when it cannot be opened, and whether all of it can be read.
+    pub open: &'a (dyn Fn(&VfsRef, &FileEntry, Check) -> Option<(VfsRef, bool)> + Sync),
 }
 
 #[derive(Default)]
@@ -139,8 +140,8 @@ pub fn search(
     }
     let queue = Mutex::new(Queue { tasks, active: 0, failed: None });
     let wake = Condvar::new();
-    // Directories entered through links, against cycles.
-    let entered = Mutex::new(HashSet::new());
+    // Directories entered so far and how deep they were, against cycles.
+    let entered = Mutex::new(HashMap::new());
     let w = Worker { scope: &scope, query, stats, check, on_hit, entered: &entered };
 
     std::thread::scope(|s| {
@@ -176,13 +177,30 @@ pub fn search(
     queue.into_inner().failed.map_or(Ok(()), Err)
 }
 
+/// Unpacking may take long before there is anything to read.
+struct Waiting<'a, R> {
+    inner: R,
+    check: Check<'a>,
+}
+
+impl<R: Read> Read for Waiting<'_, R> {
+    fn read(&mut self, b: &mut [u8]) -> io::Result<usize> {
+        loop {
+            match self.inner.read(b) {
+                Err(e) if e.kind() == io::ErrorKind::Interrupted => (self.check)()?,
+                r => return r,
+            }
+        }
+    }
+}
+
 struct Worker<'a> {
     scope: &'a Scope<'a>,
     query: &'a Compiled,
     stats: &'a SearchStats,
     check: Check<'a>,
     on_hit: &'a (dyn Fn(Hit) + Sync),
-    entered: &'a Mutex<HashSet<uc_core::FileId>>,
+    entered: &'a Mutex<HashMap<uc_core::FileId, u32>>,
 }
 
 impl Worker<'_> {
@@ -194,15 +212,18 @@ impl Worker<'_> {
             }
             Task::Among { vfs, archive, entries } => self.among(vfs, archive, entries),
             Task::Archive { vfs, entry, depth } => {
-                let open = self.scope.archives.expect("archive task").open;
-                let Some(inner) = open(&vfs, &entry, self.check) else { return Ok(Vec::new()) };
+                let Some(inner) = self.open(&vfs, &entry) else {
+                    (self.check)()?;
+                    self.stats.errors.fetch_add(1, Relaxed);
+                    return Ok(Vec::new());
+                };
                 self.dir(inner.clone(), inner.root(), depth, false, Some(entry))
             }
             Task::Content { vfs, entry, archive } => {
                 let matcher = self.query.content.as_ref().expect("content task");
-                let r = vfs
-                    .open_read(&entry.path, 0)
-                    .and_then(|mut r| matcher.find(&mut *r, self.check));
+                let r = vfs.open_read(&entry.path, 0).and_then(|r| {
+                    matcher.find(&mut Waiting { inner: r, check: self.check }, self.check)
+                });
                 match r {
                     Ok(found) => {
                         if found.is_some() != self.query.negate {
@@ -219,6 +240,14 @@ impl Worker<'_> {
         }
     }
 
+    fn open(&self, vfs: &VfsRef, archive: &FileEntry) -> Option<VfsRef> {
+        let (inner, whole) = (self.scope.archives?.open)(vfs, archive, self.check)?;
+        if !whole {
+            self.stats.errors.fetch_add(1, Relaxed);
+        }
+        Some(inner)
+    }
+
     fn dir(
         &self,
         vfs: VfsRef,
@@ -229,11 +258,24 @@ impl Worker<'_> {
     ) -> VfsResult<Vec<Task>> {
         self.stats.dirs.fetch_add(1, Relaxed);
         let mut follow = self.scope.follow_links;
+        // Everything in it was looked at, but the search did not get as deep.
+        let mut again = false;
+        let deeper = self.scope.depth.is_none_or(|d| depth < d);
         if follow {
             let id = if archive.is_some() { None } else { vfs.metadata(&path).ok() };
             match id.and_then(|m| m.id) {
-                Some(id) if !self.entered.lock().insert(id) => return Ok(Vec::new()),
-                Some(_) => {}
+                Some(id) => match self.entered.lock().entry(id) {
+                    Entry::Vacant(e) => {
+                        e.insert(depth);
+                    }
+                    Entry::Occupied(mut e) => {
+                        if self.scope.depth.is_none() || !deeper || *e.get() <= depth {
+                            return Ok(Vec::new());
+                        }
+                        e.insert(depth);
+                        again = true;
+                    }
+                },
                 // Servers and archives do not identify files, so a cycle would
                 // go unnoticed: only one link on the way is followed there.
                 None => follow = !linked,
@@ -246,7 +288,6 @@ impl Worker<'_> {
                 return Ok(Vec::new());
             }
         };
-        let deeper = self.scope.depth.is_none_or(|d| depth < d);
         let mut out = Vec::new();
         for entry in list {
             (self.check)()?;
@@ -276,7 +317,9 @@ impl Worker<'_> {
                     depth: depth + 1,
                 });
             }
-            out.extend(self.test(&vfs, entry, &archive));
+            if !again {
+                out.extend(self.test(&vfs, entry, &archive));
+            }
         }
         Ok(out)
     }
@@ -309,27 +352,22 @@ impl Worker<'_> {
         let vfs = match &archive {
             None => vfs,
             Some(a) => {
-                let open = self.scope.archives.and_then(|s| (s.open)(&vfs, a, self.check));
-                let Some(inner) = open else {
+                let Some(inner) = self.open(&vfs, a) else {
                     failed(entries.len());
                     return Ok(Vec::new());
                 };
                 inner
             }
         };
-        let current = archive.is_none() && !vfs.capabilities().remote;
         let mut out = Vec::new();
-        for mut entry in entries {
-            (self.check)()?;
+        // They may have changed since they were found.
+        for (mut entry, now) in crate::list::look_again(&*vfs, entries, self.check)? {
             self.stats.files.fetch_add(1, Relaxed);
-            if current {
-                // It may have changed since it was found.
-                match vfs.symlink_metadata(&entry.path) {
-                    Ok(m) => entry.meta = m,
-                    Err(_) => {
-                        failed(1);
-                        continue;
-                    }
+            match now {
+                Ok(m) => entry.meta = m,
+                Err(_) => {
+                    failed(1);
+                    continue;
                 }
             }
             out.extend(self.test(&vfs, entry, &archive));

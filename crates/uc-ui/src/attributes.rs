@@ -683,8 +683,12 @@ fn as_root(c: &Change, vfs: &VfsRef, items: &[FileEntry]) -> uc_core::VfsResult<
         files: c.skip != Skip::Files,
         dirs: c.skip != Skip::Directories,
     };
-    let paths: Vec<_> = items.iter().filter_map(|e| vfs.local_path(&e.path)).collect();
-    Ok(uc_io::root::change(&change, &paths)?)
+    let one = |e: &FileEntry| Some((vfs.local_path(&e.path)?, e.meta.id?));
+    let paths: Vec<_> = items.iter().filter_map(one).collect();
+    uc_io::root::change(&change, &paths).map_err(|e| match e.to_string() {
+        s if s == uc_io::root::REPLACED => uc_core::VfsError::io(t!("error-replaced")),
+        _ => e.into(),
+    })
 }
 
 #[cfg(test)]

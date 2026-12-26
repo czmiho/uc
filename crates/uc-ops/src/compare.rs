@@ -167,13 +167,13 @@ impl BinaryDiff {
 
 pub type Side<'a> = (&'a dyn Vfs, &'a VfsPath);
 
-fn fill(r: &mut dyn Read, buf: &mut [u8]) -> VfsResult<usize> {
+fn fill(ctx: &JobCtx, r: &mut dyn Read, buf: &mut [u8]) -> VfsResult<usize> {
     let mut n = 0;
     while n < buf.len() {
         match r.read(&mut buf[n..]) {
             Ok(0) => break,
             Ok(k) => n += k,
-            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {}
+            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => ctx.check()?,
             Err(e) => return Err(e.into()),
         }
     }
@@ -193,8 +193,8 @@ fn in_step(
     let (mut ba, mut bb) = (vec![0; 256 << 10], vec![0; 256 << 10]);
     let (mut la, mut lb) = (0, 0);
     loop {
-        let na = fill(&mut *ra, &mut ba).map_err(|e| e.at(a.1))?;
-        let nb = fill(&mut *rb, &mut bb).map_err(|e| e.at(b.1))?;
+        let na = fill(ctx, &mut *ra, &mut ba).map_err(|e| e.at(a.1))?;
+        let nb = fill(ctx, &mut *rb, &mut bb).map_err(|e| e.at(b.1))?;
         ctx.advance(na.max(nb) as u64)?;
         let common = na.min(nb);
         let go = each(la.min(lb), &ba[..common], &bb[..common]);

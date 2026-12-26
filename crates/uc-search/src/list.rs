@@ -49,6 +49,42 @@ impl ListVfs {
     }
 }
 
+/// Files that were found some time ago, with what is there now.
+pub(crate) fn look_again(
+    vfs: &dyn Vfs,
+    old: Vec<FileEntry>,
+    check: &dyn Fn() -> VfsResult<()>,
+) -> VfsResult<Vec<(FileEntry, VfsResult<FileMetadata>)>> {
+    let mut in_dir: HashMap<VfsPath, usize> = HashMap::new();
+    if vfs.capabilities().remote {
+        for d in old.iter().filter_map(|e| e.path.parent()) {
+            *in_dir.entry(d).or_default() += 1;
+        }
+    }
+    // One listing instead of a request for each of many files.
+    let mut listed: HashMap<VfsPath, FileMetadata> = HashMap::new();
+    let mut read = HashSet::new();
+    for (d, _) in in_dir.into_iter().filter(|(_, n)| *n > 3) {
+        check()?;
+        if let Ok(list) = vfs.read_dir(&d) {
+            listed.extend(list.into_iter().map(|e| (e.path, e.meta)));
+            read.insert(d);
+        }
+    }
+    let one = |e: FileEntry| {
+        check()?;
+        let now = match listed.remove(&e.path) {
+            Some(m) => Ok(m),
+            None if e.path.parent().is_some_and(|d| read.contains(&d)) => {
+                Err(VfsError::new(VfsErrorKind::NotFound, "file is gone"))
+            }
+            None => vfs.symlink_metadata(&e.path),
+        };
+        Ok((e, now))
+    };
+    old.into_iter().map(one).collect()
+}
+
 fn labelled(mut e: FileEntry, origin: &VfsPath) -> FileEntry {
     e.label = Some(match e.path.relative_to(origin).filter(|r| !r.is_empty()) {
         Some(r) => r.iter().map(|n| n.to_string_lossy()).collect::<Vec<_>>().join("/"),
@@ -80,31 +116,10 @@ impl Vfs for ListVfs {
     fn read_dir(&self, _: &VfsPath) -> VfsResult<Vec<FileEntry>> {
         // Not under the lock: a remote server may take long.
         let old = self.entries.lock().clone();
-        let mut in_dir: HashMap<VfsPath, usize> = HashMap::new();
-        if self.base.capabilities().remote {
-            for d in old.iter().filter_map(|e| e.path.parent()) {
-                *in_dir.entry(d).or_default() += 1;
-            }
-        }
-        // One listing instead of a request for each of many files.
-        let mut listed: HashMap<VfsPath, FileMetadata> = HashMap::new();
-        in_dir.retain(|d, n| {
-            let list = if *n > 3 { self.base.read_dir(d).ok() } else { None };
-            let found = list.is_some();
-            listed.extend(list.into_iter().flatten().map(|e| (e.path, e.meta)));
-            found
-        });
         let mut gone = HashSet::new();
         let mut out = Vec::with_capacity(old.len());
-        for mut e in old {
-            let m = match listed.remove(&e.path) {
-                Some(m) => Ok(m),
-                None if e.path.parent().is_some_and(|d| in_dir.contains_key(&d)) => {
-                    Err(VfsError::new(VfsErrorKind::NotFound, "file is gone"))
-                }
-                None => self.base.symlink_metadata(&e.path),
-            };
-            match m {
+        for (mut e, now) in look_again(&*self.base, old, &|| Ok(()))? {
+            match now {
                 Ok(m) => {
                     e.meta = m;
                     out.push(e);

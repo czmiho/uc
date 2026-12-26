@@ -607,8 +607,10 @@ impl Shared {
                     .expose();
                 let id = u128::from_ne_bytes(id);
                 let dir = format!("{}{}uc-{id:032x}", self.http.origin, p.uploads);
+                // It may be there although the answer was lost.
+                let dir = at.insert(dir).clone();
                 self.run(ONCE, || self.request_at("MKCOL", &dir), &Bytes::new()).await?;
-                at.insert(dir).clone()
+                dir
             }
             (None, None) => return Err(VfsError::unsupported("sending in parts")),
         };
@@ -737,7 +739,8 @@ impl Drop for Writer {
                     let s = self.s.clone();
                     detach(async move {
                         let make = || s.request_at("DELETE", &dir);
-                        let _ = s.run(REPEAT, make, &Bytes::new()).await;
+                        // Often the connection has just been lost.
+                        let _ = s.run(STUBBORN, make, &Bytes::new()).await;
                     });
                 }
             }

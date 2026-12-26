@@ -18,6 +18,7 @@ use std::{
 };
 use uc_core::{vfs::skip, *};
 use uc_ops::JobCtx;
+use zip::read::{ZipFile, ZipReadOptions};
 
 #[derive(Debug, Clone)]
 pub struct ArchiveOptions {
@@ -67,6 +68,11 @@ pub struct ArchiveVfs {
     encrypted: bool,
     /// Size of a single compressed file that is only an estimate.
     size_unknown: bool,
+    /// Some file in a tar has holes, which only the reader knows about.
+    sparse: bool,
+    damage: Vec<String>,
+    /// Names that are in a ZIP more than once.
+    repeated: HashMap<String, Vec<Version>>,
     /// Of the file when it was listed, unless that was a copy.
     version: Option<FileMetadata>,
 }
@@ -188,7 +194,9 @@ impl ArchiveVfs {
         let modified = vfs.symlink_metadata(path).ok().and_then(|m| m.modified);
 
         let mut a = Self {
-            id: format!("archive:{}:{path}", vfs.id()),
+            // Exact also for names that are not UTF-8: two archives must not
+            // be taken for one. No name contains the zero.
+            id: format!("archive:{}\0{}", vfs.id(), path.encode()),
             label: format!("{}{path}", vfs.label()),
             file: (vfs.clone(), path.clone()),
             kind,
@@ -197,6 +205,9 @@ impl ArchiveVfs {
             options,
             encrypted: false,
             size_unknown: false,
+            sparse: false,
+            damage: Vec::new(),
+            repeated: HashMap::new(),
             version,
         };
         match kind {
@@ -237,22 +248,58 @@ impl ArchiveVfs {
         &self.tree.warnings
     }
 
+    /// Why the list of files, or their data, is not complete.
+    pub fn damage(&self) -> &[String] {
+        &self.damage
+    }
+    fn found_damage(&mut self, why: String) {
+        self.tree.warnings.push(why.clone());
+        self.damage.push(why);
+    }
+    /// All files of this name, if there are several. Only the last one is seen.
+    /// Known issue: of files with exactly the same name the ZIP library tells
+    /// only about the last one, so the others are missing here.
+    pub(crate) fn copies(&self, key: &str) -> Option<&[Version]> {
+        self.repeated.get(key).map(|v| &v[..])
+    }
+
+    /// The place in the archive that a path through linked directories means.
+    pub fn stored(&self, path: &VfsPath) -> VfsPath {
+        let real = path
+            .parent()
+            .zip(path.file_name())
+            .and_then(|(d, n)| Some(VfsPath::Posix(self.tree.real_path(d.as_posix()?)?).join(n)));
+        real.unwrap_or_else(|| path.clone())
+    }
+
+    /// The same for a directory that something is put into.
+    pub fn stored_dir(&self, path: &VfsPath) -> VfsPath {
+        let real = path.as_posix().and_then(|p| self.tree.real_path(p));
+        real.map_or_else(|| path.clone(), VfsPath::Posix)
+    }
+
     /// Check the password on the smallest encrypted file, so that a typo shows
     /// up at once and not in the middle of unpacking.
-    pub fn check_password(&self) -> VfsResult<()> {
+    pub fn check_password(&self, check: Check) -> VfsResult<()> {
         if !self.encrypted {
             return Ok(());
         }
+        // In a ZIP each file has a password of its own, or none.
+        let locked = |n: &Node| match (&self.backend, &n.data) {
+            (Backend::Zip(z), Data::Entry(i)) => {
+                z.lock().by_index_raw(*i).is_ok_and(|f| f.encrypted())
+            }
+            _ => true,
+        };
         let smallest = self
             .tree
             .files()
-            .filter(|(_, n)| n.meta.kind == FileKind::File && n.meta.size > 0)
+            .filter(|(_, n)| n.meta.kind == FileKind::File && n.meta.size > 0 && locked(n))
             .min_by_key(|(_, n)| n.meta.size);
         if let Some((p, n)) = smallest {
-            io::copy(&mut self.reader(n)?, &mut io::sink()).map_err(|e| {
+            copy_checked(&mut *self.reader(n)?, &mut io::sink(), check).map_err(|e| {
                 // Without a checksum in the header a wrong password shows up
                 // as nonsense in the decoder.
-                let e = VfsError::from(e);
                 if e.kind == VfsErrorKind::Io { need_password(true) } else { e }.at(p)
             })?;
         }
@@ -267,31 +314,31 @@ impl ArchiveVfs {
             e => zip_error(e),
         })?;
         let password = self.options.password.clone();
+        let mut copies: HashMap<String, Vec<Version>> = HashMap::new();
         for i in 0..z.len() {
             let f = z.by_index_raw(i).map_err(zip_error)?;
             let name = zip_name(&f, self.options.oem);
             let is_dir = f.is_dir() || name.ends_with('/');
-            let exact = f.extra_data_fields().find_map(|x| match x {
-                zip::ExtraField::ExtendedTimestamp(t) => t.mod_time(),
-                _ => None,
-            });
-            let modified = exact
-                .and_then(|t| unix_time(t as i64, 0))
-                .or_else(|| f.last_modified().and_then(dos_time));
+            let modified = zip_modified(&f);
             self.encrypted |= f.encrypted();
             let mode = f.unix_mode();
             let meta = file_meta(is_dir, f.size(), mode, modified);
             let link = (meta.kind.is_symlink() && f.size() <= 4096).then_some(());
+            let version = version_of(&f);
             drop(f);
             let link = link.and_then(|()| {
                 let mut s = String::new();
-                let o = zip::read::ZipReadOptions::new()
-                    .password(password.as_ref().map(|p| p.as_bytes()));
+                let o = ZipReadOptions::new().password(password.as_ref().map(|p| p.as_bytes()));
                 z.by_index_with_options(i, o).ok()?.take(4096).read_to_string(&mut s).ok()?;
                 Some(s)
             });
+            if let Some(key) = Tree::key(&name).filter(|_| !is_dir) {
+                copies.entry(key).or_default().push(version);
+            }
             self.tree.insert(&name, Node { meta, data: Data::Entry(i), link });
         }
+        copies.retain(|_, v| v.len() > 1);
+        self.repeated = copies;
         self.backend = Backend::Zip(Mutex::new(z));
         Ok(())
     }
@@ -304,7 +351,7 @@ impl ArchiveVfs {
                 Ok(e) => e,
                 // A cut-off archive still shows what is there.
                 Err(e) if i > 0 => {
-                    self.tree.warnings.push(format!("the archive is damaged: {e}"));
+                    self.found_damage(format!("the archive is damaged: {e}"));
                     break;
                 }
                 Err(e) => return Err(e.into()),
@@ -346,6 +393,7 @@ impl ArchiveVfs {
                 }
                 _ => Data::None,
             };
+            self.sparse |= kind.is_gnu_sparse();
             let mut meta =
                 file_meta(is_dir, e.size(), Some(mode.unwrap_or(0o644) | type_bits), mtime);
             if kind.is_symlink() {
@@ -379,14 +427,21 @@ impl ArchiveVfs {
                 if matches!(e.kind, VfsErrorKind::Cancelled | VfsErrorKind::NoSpace) {
                     return Err(e);
                 }
-                self.tree.warnings.push(format!("the archive is damaged: {e}"));
+                self.found_damage(format!("the archive is damaged: {e}"));
             }
             return self.load_tar(Source::from_temp(t)?, check);
         }
         // The formats do not say how large the content is. Small files are
         // decoded to find out, others get an estimate.
         let size = if source.len <= 16 << 20 {
-            copy_checked(&mut *r, &mut io::sink(), check).ok().map(|n| n + head.len() as u64)
+            match copy_checked(&mut *r, &mut io::sink(), check) {
+                Ok(n) => Some(n + head.len() as u64),
+                Err(e) if e.is_cancelled() => return Err(e),
+                Err(e) => {
+                    self.found_damage(format!("the archive is damaged: {e}"));
+                    None
+                }
+            }
         } else {
             None
         };
@@ -422,7 +477,8 @@ impl ArchiveVfs {
             meta.hidden = f.has_windows_attributes && f.windows_attributes & 2 != 0;
             self.encrypted |= f.has_stream && a.is_file_encrypted(i);
             let data = if f.has_stream { Data::Entry(i) } else { Data::None };
-            self.tree.insert(&f.name.replace('\\', "/"), Node { meta, data, link: None });
+            self.tree
+                .insert(&shown_name(ArchiveKind::SevenZ, &f.name), Node { meta, data, link: None });
         }
         let mut files = vec![0; a.blocks.len()];
         a.stream_map.file_block_index.iter().flatten().for_each(|b| files[*b] += 1);
@@ -456,9 +512,10 @@ impl ArchiveVfs {
                     .volume_path(&first, volumes.len())
                     .and_then(|p| p.file_name().map(|n| dir.join(n)));
                 let Some(p) = next.filter(|p| vfs.exists(p).unwrap_or(false)) else {
-                    self.tree
-                        .warnings
-                        .push(format!("part {} of the archive is missing", volumes.len() + 1));
+                    self.found_damage(format!(
+                        "part {} of the archive is missing",
+                        volumes.len() + 1
+                    ));
                     break;
                 };
                 volumes.push(read(Source::open(vfs, &p, &self.options.temp_dir, check)?)?);
@@ -532,7 +589,7 @@ impl ArchiveVfs {
                 let mut z = z.lock().clone();
                 Ok(Box::new(Pump::start(move |w| {
                     let pw = password.as_ref().map(|p| p.as_bytes());
-                    let o = zip::read::ZipReadOptions::new().password(pw);
+                    let o = ZipReadOptions::new().password(pw);
                     let mut f = z.by_index_with_options(index, o).map_err(zip_error)?;
                     copy_checked(&mut f, w, &|| Ok(()))?;
                     Ok(())
@@ -610,7 +667,7 @@ impl ArchiveVfs {
                         }
                     }
                 };
-                Ok(Box::new(spool.read(index)?))
+                Ok(Box::new(spool.read(index)))
             }
             Backend::Rar { volumes, names, solid } => {
                 let pw = password.map(String::into_bytes);
@@ -648,7 +705,7 @@ impl ArchiveVfs {
                     }
                 };
                 drop(s);
-                Ok(Box::new(spool.read(index)?))
+                Ok(Box::new(spool.read(index)))
             }
         }
     }
@@ -752,7 +809,9 @@ impl Vfs for ArchiveVfs {
         self.label.clone()
     }
     fn capabilities(&self) -> VfsCapabilities {
-        VfsCapabilities::READ_ONLY
+        // Files in a plain tar are there as they are.
+        let plain = matches!(self.backend, Backend::Tar(_)) && !self.sparse;
+        VfsCapabilities { random_access: plain, ..VfsCapabilities::READ_ONLY }
     }
     fn root(&self) -> VfsPath {
         VfsPath::posix("/")
@@ -765,11 +824,7 @@ impl Vfs for ArchiveVfs {
         if let Ok(n) = self.tree.get(path) {
             return Ok(n.meta.clone());
         }
-        let real = path
-            .parent()
-            .zip(path.file_name())
-            .and_then(|(d, n)| Some(VfsPath::Posix(self.tree.real_path(d.as_posix()?)?).join(n)));
-        Ok(self.tree.get(real.as_ref().unwrap_or(path))?.meta.clone())
+        Ok(self.tree.get(&self.stored(path))?.meta.clone())
     }
     fn metadata(&self, path: &VfsPath) -> VfsResult<FileMetadata> {
         match path.as_posix().and_then(|p| self.tree.follow(p)) {
@@ -822,14 +877,38 @@ impl Vfs for ArchiveVfs {
     }
 }
 
-pub(crate) fn zip_name<R: Read>(f: &zip::read::ZipFile<'_, R>, oem: crate::OemCodepage) -> String {
+/// What tells two files of one name in a ZIP apart: size, time and checksum.
+pub(crate) type Version = (u64, Option<SystemTime>, u32);
+
+pub(crate) fn version_of<R: Read>(f: &ZipFile<'_, R>) -> Version {
+    (f.size(), zip_modified(f), f.crc32())
+}
+
+pub(crate) fn zip_modified<R: Read>(f: &ZipFile<'_, R>) -> Option<SystemTime> {
+    let exact = f.extra_data_fields().find_map(|x| match x {
+        zip::ExtraField::ExtendedTimestamp(t) => t.mod_time(),
+        _ => None,
+    });
+    exact.and_then(|t| unix_time(t as i64, 0)).or_else(|| f.last_modified().and_then(dos_time))
+}
+
+pub(crate) fn zip_name<R: Read>(f: &ZipFile<'_, R>, oem: crate::OemCodepage) -> String {
     let unicode = f.extra_data_fields().any(|x| matches!(x, zip::ExtraField::UnicodePath(_)));
     let name = match f.name() {
         Ok(n) if unicode => n.into_owned(),
         _ => names::decode(f.name_raw(), oem),
     };
-    // Some Windows programs store `\`, against the specification.
-    if name.contains('/') { name } else { name.replace('\\', "/") }
+    shown_name(ArchiveKind::Zip, &name)
+}
+
+/// The path that a stored name is read as. Some Windows programs store `\` in a
+/// ZIP, against the specification.
+pub(crate) fn shown_name(kind: ArchiveKind, name: &str) -> String {
+    match kind {
+        ArchiveKind::SevenZ => name.replace('\\', "/"),
+        ArchiveKind::Zip if !name.contains('/') => name.replace('\\', "/"),
+        _ => name.into(),
+    }
 }
 
 /// Alt+Shift+F9: decode everything and compare checksums. Returns the damaged
@@ -851,7 +930,7 @@ pub fn test(ctx: &JobCtx, a: &ArchiveVfs) -> VfsResult<Vec<VfsError>> {
     // In archive order, so that solid archives are read once.
     files.sort_by_key(|f| (f.0, f.1));
     ctx.add_total(files.len() as u64, files.iter().map(|f| f.2.meta.size).sum());
-    let mut bad = Vec::new();
+    let mut bad: Vec<_> = a.damage.iter().map(|d| VfsError::io(d.clone())).collect();
     let mut buf = vec![0; 256 << 10];
     for (_, p, n) in files {
         ctx.set_current(p);
@@ -859,7 +938,13 @@ pub fn test(ctx: &JobCtx, a: &ArchiveVfs) -> VfsResult<Vec<VfsError>> {
             let mut r = a.reader(n)?;
             let mut total = 0;
             loop {
-                let k = r.read(&mut buf)?;
+                let k = match r.read(&mut buf) {
+                    Err(e) if e.kind() == io::ErrorKind::Interrupted => {
+                        ctx.check()?;
+                        continue;
+                    }
+                    k => k?,
+                };
                 if k == 0 {
                     break;
                 }

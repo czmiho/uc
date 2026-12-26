@@ -5,7 +5,7 @@ use crate::{
     codec::Encoder,
     source::{Source, copy_checked},
     tree::Tree,
-    vfs::{sevenz_error, zip_error},
+    vfs::{ArchiveVfs, Version, sevenz_error, shown_name, zip_error},
 };
 use jiff::{Timestamp, tz::TimeZone};
 use parking_lot::Mutex;
@@ -64,6 +64,33 @@ impl Item {
     }
 }
 
+/// The files that archives are made from. None of them may be replaced by one.
+pub struct Originals {
+    vfs: String,
+    paths: HashSet<VfsPath>,
+    ids: HashSet<FileId>,
+}
+
+impl Originals {
+    pub fn new(ctx: &JobCtx, src: &VfsRef, items: &[FileEntry]) -> VfsResult<Self> {
+        let mut ids = HashSet::new();
+        // Servers do not identify files.
+        if !src.capabilities().remote {
+            for e in items {
+                ctx.check()?;
+                ids.extend(src.metadata(&e.path).ok().and_then(|m| m.id));
+            }
+        }
+        let paths = items.iter().map(|e| e.path.clone()).collect();
+        Ok(Self { vfs: src.id(), paths, ids })
+    }
+
+    pub fn contain(&self, dst: &VfsRef, archive: &VfsPath) -> bool {
+        self.vfs == dst.id() && self.paths.contains(archive)
+            || dst.metadata(archive).ok().and_then(|m| m.id).is_some_and(|i| self.ids.contains(&i))
+    }
+}
+
 pub fn pack(
     ctx: &JobCtx,
     src: &VfsRef,
@@ -81,9 +108,15 @@ pub fn pack(
     if opts.password.is_some() && !matches!(kind, ArchiveKind::Zip | ArchiveKind::SevenZ) {
         return Err(VfsError::unsupported("a password for this format"));
     }
+    if Originals::new(ctx, src, &items)?.contain(dst, archive) {
+        let m = "source and target are the same file or directory";
+        return Err(VfsError::new(VfsErrorKind::InvalidInput, m).at(archive));
+    }
     let mut list = collect(ctx, src, &items, &[])?;
     // Packing a directory into an archive inside of it.
     list.retain(|i| src.id() != dst.id() || i.entry.path != *archive);
+
+    names_differ(kind, &list)?;
 
     let target = Target::new(dst, archive, &opts.temp_dir)?;
     let file = target.file()?;
@@ -96,11 +129,11 @@ pub fn pack(
         }
         ArchiveKind::SevenZ => run.sevenz(file, &list, opts)?,
         ArchiveKind::Tar(None) => {
-            run.tar(BufWriter::with_capacity(1 << 20, file), &list)?.flush()?;
+            run.tar(BufWriter::with_capacity(1 << 20, file), &list, opts)?.flush()?;
         }
         ArchiveKind::Tar(Some(c)) => {
             let e = c.encoder(BufWriter::with_capacity(1 << 20, file), opts.level)?;
-            run.tar(e, &list)?.finish()?.flush()?;
+            run.tar(e, &list, opts)?.finish()?.flush()?;
         }
         ArchiveKind::Single(c) => run.single(file, &list, c, opts)?,
         ArchiveKind::Rar => return Err(VfsError::unsupported("creating RAR archives")),
@@ -111,12 +144,13 @@ pub fn pack(
 
 /// F5 into a ZIP, F8 inside one. Unchanged entries are copied without
 /// recompression; the old archive is replaced only when the new one is done.
-/// `add` puts items into the directory `inner`.
+/// `add` puts items into the directory `inner`. What to `remove` was chosen in
+/// an archive that was opened some time ago.
 pub fn update_zip(
     ctx: &JobCtx,
     vfs: &VfsRef,
     archive: &VfsPath,
-    remove: &[VfsPath],
+    remove: Option<(&ArchiveVfs, &[VfsPath])>,
     add: Option<(&VfsRef, Vec<FileEntry>, &VfsPath)>,
     oem: crate::OemCodepage,
     opts: &PackOptions,
@@ -128,15 +162,57 @@ pub fn update_zip(
     let source = Source::open(vfs, archive, &opts.temp_dir, &|| ctx.check())?;
     let mut old = zip::ZipArchive::new(source).map_err(zip_error)?;
     let mut keys = Vec::with_capacity(old.len());
+    let mut versions = Vec::with_capacity(old.len());
     for i in 0..old.len() {
         let f = old.by_index_raw(i).map_err(zip_error)?;
         let n = crate::vfs::zip_name(&f, oem);
         let dir = n.ends_with('/');
+        versions.push(crate::vfs::version_of(&f));
         keys.push((
             Tree::key(&n).unwrap_or_default(),
             dir,
-            FileInfo { place: None, path: VfsPath::posix(&n), size: f.size(), modified: None },
+            FileInfo {
+                place: None,
+                path: VfsPath::posix(&n),
+                size: f.size(),
+                modified: crate::vfs::zip_modified(&f),
+            },
         ));
+    }
+    // The user may have come there through a linked directory.
+    let removed: HashSet<String> = remove
+        .iter()
+        .flat_map(|(seen, paths)| paths.iter().map(|p| seen.stored(p).to_string()))
+        .collect();
+    fn up<'a>(k: &&'a str) -> Option<&'a str> {
+        k.rfind('/').filter(|i| *i > 0).map(|i| &k[..i])
+    }
+    let is_removed = |key: &str| {
+        !removed.is_empty() && std::iter::successors(Some(key), up).any(|k| removed.contains(k))
+    };
+    // Somebody may have put other files there, which the user has not seen.
+    if let Some((seen, _)) = remove {
+        let mut now: HashMap<&str, Vec<Version>> = HashMap::new();
+        let mut found: HashSet<&str> = HashSet::new();
+        for ((key, dir, _), version) in keys.iter().zip(&versions) {
+            found
+                .extend(std::iter::successors(Some(&key[..]), up).filter(|k| removed.contains(*k)));
+            if !dir && is_removed(key) {
+                now.entry(key).or_default().push(*version);
+            }
+        }
+        let same = |(key, now): (&&str, &Vec<Version>)| match seen.copies(key) {
+            // One name may be there several times; only the last one is shown.
+            Some(old) => old == &now[..],
+            None => {
+                let old = seen.symlink_metadata(&VfsPath::posix(key));
+                now.len() == 1 && old.is_ok_and(|m| (m.size, m.modified) == (now[0].0, now[0].1))
+            }
+        };
+        // Nothing may look deleted that is still there under another name.
+        if found.len() < removed.len() || !now.iter().all(same) {
+            return Err(VfsError::io(t!("error-archive-changed")).at(archive));
+        }
     }
 
     let mut items = Vec::new();
@@ -144,6 +220,7 @@ pub fn update_zip(
     if let Some((src, entries, inner)) = &add {
         let prefix = inner.relative_to(&VfsPath::posix("/")).unwrap_or_default();
         new = collect(ctx, src, entries, &prefix)?;
+        names_differ(ArchiveKind::Zip, &new)?;
         items = entries.clone();
     }
     let src = add.as_ref().map_or(vfs, |a| a.0);
@@ -217,10 +294,7 @@ pub fn update_zip(
     let new = kept;
 
     let replaced: HashSet<String> = new.iter().map(|i| format!("/{}", i.text())).collect();
-    let gone = |key: &str| {
-        let p = VfsPath::Posix(key.into());
-        replaced.contains(key) || remove.iter().any(|r| p.starts_with(r))
-    };
+    let gone = |key: &str| replaced.contains(key) || is_removed(key);
     let mut target = Target::new(vfs, archive, &opts.temp_dir)?;
     target.like = vfs.local_path(archive);
     let mut z = zip::ZipWriter::new(BufWriter::with_capacity(1 << 20, target.private_file()?));
@@ -228,10 +302,10 @@ pub fn update_zip(
         z.set_raw_comment(old.comment().into()).map_err(zip_error)?;
     }
     for (i, (key, _, _)) in keys.iter().enumerate() {
+        ctx.check()?;
         if gone(key) {
             continue;
         }
-        ctx.check()?;
         ctx.set_current(key.as_str());
         z.raw_copy_file(old.by_index_raw(i).map_err(zip_error)?).map_err(zip_error)?;
     }
@@ -265,7 +339,7 @@ static BUSY: Mutex<Vec<String>> = Mutex::new(Vec::new());
 
 impl Turn {
     fn wait(ctx: &JobCtx, vfs: &VfsRef, archive: &VfsPath) -> VfsResult<Self> {
-        let id = format!("{}:{archive}", vfs.id());
+        let id = format!("{}\0{}", vfs.id(), archive.encode());
         loop {
             {
                 let mut busy = BUSY.lock();
@@ -274,6 +348,8 @@ impl Turn {
                     return Ok(Self(id));
                 }
             }
+            // Shows what the job waits for.
+            ctx.set_current(archive.to_string());
             ctx.check()?;
             std::thread::sleep(Duration::from_millis(50));
         }
@@ -334,6 +410,36 @@ fn collect(
     Ok(out)
 }
 
+/// Names that differ on the disk may be one in the archive, such as `a\b` and
+/// `b` in `a`, or two that are not UTF-8. One of the files would be lost.
+fn names_differ(kind: ArchiveKind, list: &[Item]) -> VfsResult<()> {
+    // Others keep every name as it is.
+    if !matches!(kind, ArchiveKind::Zip | ArchiveKind::SevenZ) {
+        return Ok(());
+    }
+    let key = |i: &Item| Tree::key(&shown_name(kind, &i.text())).unwrap_or_default();
+    let keys: Vec<_> = list.iter().map(|i| (key(i), i)).collect();
+    let mut files = HashSet::new();
+    let clash = |i: &Item| {
+        let m = "two files would have the same name in the archive";
+        Err(VfsError::new(VfsErrorKind::InvalidName, m).at(&i.entry.path))
+    };
+    for (k, i) in keys.iter().filter(|(_, i)| !i.entry.meta.is_dir()) {
+        if !files.insert(&k[..]) {
+            return clash(i);
+        }
+    }
+    // Nor can a file be a directory at the same time.
+    for (k, i) in &keys {
+        let dir = i.entry.meta.is_dir().then_some(&k[..]);
+        let up = k.match_indices('/').skip(1).map(|(n, _)| &k[..n]);
+        if up.chain(dir).any(|k| files.contains(k)) {
+            return clash(i);
+        }
+    }
+    Ok(())
+}
+
 /// The archive under construction: next to its final place when that is a
 /// local disk, otherwise in the temporary directory and uploaded at the end.
 struct Target {
@@ -390,19 +496,10 @@ impl Target {
         let mut f = File::open(&self.path)?;
         let size = f.metadata()?.len();
         ctx.add_total(0, size);
-        let o = CreateOptions { size_hint: Some(size), ..Default::default() };
-        let mut copy = |to: &VfsPath, o| {
-            write_file(&**dst, to, o, |mut w| {
-                copy_checked(&mut Counted { inner: &mut f, ctx }, &mut w, &|| Ok(())).map(drop)
-            })
-        };
-        if dst.capabilities().atomic_create {
-            return copy(archive, CreateOptions { overwrite, ..o });
-        }
-        let dir = archive.parent().unwrap_or_else(|| dst.root());
-        let part = dir.join(self.path.file_name().unwrap_or_default());
-        copy(&part, o)?;
-        dst.rename(&part, archive, overwrite).inspect_err(|_| drop(dst.remove_file(&part)))
+        let o = CreateOptions { size_hint: Some(size), overwrite, ..Default::default() };
+        write_file(&**dst, archive, o, |mut w| {
+            copy_checked(&mut Counted { inner: &mut f, ctx }, &mut w, &|| Ok(())).map(drop)
+        })
     }
 }
 
@@ -419,9 +516,17 @@ struct Counted<'a, R> {
 
 impl<R: Read> Read for Counted<'_, R> {
     fn read(&mut self, b: &mut [u8]) -> io::Result<usize> {
-        let n = self.inner.read(b)?;
-        self.ctx.advance(n as u64)?;
-        Ok(n)
+        loop {
+            match self.inner.read(b) {
+                // Not every encoder goes on by itself.
+                Err(e) if e.kind() == io::ErrorKind::Interrupted => self.ctx.check()?,
+                n => {
+                    let n = n?;
+                    self.ctx.advance(n as u64)?;
+                    return Ok(n);
+                }
+            }
+        }
     }
 }
 
@@ -555,7 +660,7 @@ impl<'a> Run<'a> {
             let name = i.text();
             let mut o: FileOptions<'_, '_, ExtendedFileOptions> = FileOptions::default()
                 // The limit counts the compressed size too, which may be larger.
-                .large_file(m.size >= 0xF000_0000);
+                .large_file(m.size >= 0xF000_0000 || self.src.converts(&i.entry.path));
             o = if opts.level == 0 {
                 o.compression_method(zip::CompressionMethod::Stored)
             } else {
@@ -594,7 +699,7 @@ impl<'a> Run<'a> {
         Ok(())
     }
 
-    fn tar<W: Write>(&mut self, w: W, list: &[Item]) -> VfsResult<W> {
+    fn tar<W: Write>(&mut self, w: W, list: &[Item], opts: &PackOptions) -> VfsResult<W> {
         let mut t = tar::Builder::new(w);
         let mut links: HashMap<FileId, PathBuf> = HashMap::new();
         for i in list {
@@ -625,13 +730,26 @@ impl<'a> Run<'a> {
                         }
                         links.insert(id, name.clone());
                     }
-                    let Some(r) = self.open(&i.entry)? else {
+                    let Some(mut r) = self.open(&i.entry)? else {
                         links.retain(|_, p| *p != name);
                         continue;
                     };
+                    let (mut size, mut whole) = (m.size, None);
+                    // The size in the list is only an estimate then.
+                    if self.src.converts(&i.entry.path) {
+                        let mut t = tempfile::tempfile_in(&opts.temp_dir)?;
+                        size = copy_checked(&mut r, &mut t, &|| Ok(()))
+                            .map_err(|e| e.at(&i.entry.path))?;
+                        t.rewind()?;
+                        whole = Some(t);
+                    }
+                    let r: Box<dyn Read + '_> = match whole {
+                        Some(t) => Box::new(t),
+                        None => Box::new(r),
+                    };
                     h.set_entry_type(tar::EntryType::Regular);
-                    h.set_size(m.size);
-                    let mut r = Sized { inner: r, left: m.size, changed: false };
+                    h.set_size(size);
+                    let mut r = Sized { inner: r, left: size, changed: false };
                     t.append_data(&mut h, &name, &mut r)
                         .map_err(|e| VfsError::from(e).at(&i.entry.path))?;
                     let more = !r.changed && r.inner.read(&mut [0])? > 0;
@@ -703,9 +821,11 @@ impl<'a> Run<'a> {
                 }
                 _ => {
                     let Some(mut r) = self.open(&i.entry)? else { continue };
-                    if m.size == 0 {
+                    // The size may be only an estimate.
+                    let exact = !self.src.converts(&i.entry.path);
+                    if m.size == 0 && exact {
                         z.push_archive_entry::<&[u8]>(e, None).map_err(err)?;
-                    } else if m.size <= SOLID_FILE {
+                    } else if m.size <= SOLID_FILE && exact {
                         let mut d = Vec::with_capacity(m.size as usize);
                         r.read_to_end(&mut d).map_err(|e| VfsError::from(e).at(&i.entry.path))?;
                         size += d.len();

@@ -82,7 +82,7 @@ pub fn hash_reader(
         let n = match r.read(&mut buf) {
             Ok(0) => return Ok(h.finish()),
             Ok(n) => n,
-            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
+            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => 0,
             Err(e) => return Err(e.into()),
         };
         h.update(&buf[..n]);

@@ -1,14 +1,13 @@
-#[cfg(unix)]
 use std::io::{Seek, SeekFrom, Write};
 use std::{
     fs,
     path::Path,
     sync::atomic::{AtomicU64, Ordering},
 };
-use uc_core::{VfsError, VfsErrorKind, config::IoConfig};
+use uc_core::{FileMetadata, Vfs, VfsError, VfsErrorKind, VfsPath, config::IoConfig};
 #[cfg(unix)]
 use uc_io::Strategy;
-use uc_io::{CopyOptions, copy_file};
+use uc_io::{CopyOptions, LocalVfs, copy_file};
 
 fn data(n: usize) -> Vec<u8> {
     (0..n).map(|i| (i * 31 + i / 251) as u8).collect()
@@ -64,6 +63,18 @@ fn every_strategy_copies_exactly() {
                 })
                 .unwrap();
                 assert!(fs::read(&dst).unwrap() == data(size), "{size} {r:?}");
+                // Without it, everything could quietly fall back to the slowest
+                // way. A real disk can do both; other systems have own tests.
+                #[cfg(target_os = "linux")]
+                if size > 0 && !d.path().starts_with("/dev/shm") {
+                    let want = match (threshold, verify) {
+                        (1, _) => Some(Strategy::Direct),
+                        (_, true) => Some(Strategy::Buffered),
+                        _ if !clone => Some(Strategy::Kernel),
+                        _ => None,
+                    };
+                    assert!(want.is_none_or(|w| w == r.strategy), "{size} {r:?}");
+                }
                 assert_eq!(seen.into_inner(), size as u64);
                 assert_eq!(
                     fs::metadata(&src).unwrap().modified().unwrap(),
@@ -107,6 +118,33 @@ fn cancel_and_errors_leave_the_target_alone() {
         )
         .unwrap();
         assert!(fs::read(&dst).unwrap() == data(1 << 20));
+    }
+}
+
+/// The disk says that all is well, but it is not.
+#[test]
+fn a_damaged_copy_is_found_out() {
+    for d in dirs() {
+        let (src, dst) = (d.path().join("src"), d.path().join("dst"));
+        fs::write(&src, data(5000)).unwrap();
+        fs::write(&dst, b"precious").unwrap();
+        let hurt = AtomicU64::new(0);
+        let o = CopyOptions { overwrite: true, ..opts(false, u64::MAX, true) };
+        let e = copy_file(&src, &dst, &o, &|n| {
+            if n > 0 && hurt.fetch_add(1, Ordering::Relaxed) == 0 {
+                let mut files = fs::read_dir(d.path()).unwrap().map(|e| e.unwrap().path());
+                let part = files.find(|p| *p != src && *p != dst).unwrap();
+                let mut f = fs::File::options().write(true).open(part).unwrap();
+                f.seek(SeekFrom::Start(100)).unwrap();
+                f.write_all(&[!data(5000)[100]]).unwrap();
+            }
+            Ok(())
+        })
+        .unwrap_err();
+        assert!(e.message.contains("verification"), "{e}");
+        assert!(fs::read(&src).unwrap() == data(5000));
+        assert_eq!(fs::read(&dst).unwrap(), b"precious");
+        only(d.path(), &["dst", "src"]);
     }
 }
 
@@ -234,4 +272,57 @@ fn to_a_simple_disk() {
         fs::remove_file(&dst).unwrap();
     }
     only(to.path(), &[]);
+}
+
+/// Neither the end of a copy nor an error may take a file that somebody has put
+/// in the place of the unfinished one.
+#[cfg(unix)]
+#[test]
+fn a_foreign_file_in_place_of_the_unfinished_copy_stays() {
+    for d in dirs() {
+        for fail in [false, true] {
+            let (src, dst) = (d.path().join("src"), d.path().join("dst"));
+            fs::write(&src, data(3 << 20)).unwrap();
+            fs::write(&dst, b"precious").unwrap();
+            let once = AtomicU64::new(0);
+            let o = CopyOptions { overwrite: true, ..opts(false, u64::MAX, true) };
+            copy_file(&src, &dst, &o, &|n| {
+                if n == 0 || once.fetch_add(1, Ordering::Relaxed) > 0 {
+                    return Ok(());
+                }
+                let mut files = fs::read_dir(d.path()).unwrap().map(|e| e.unwrap().path());
+                let part = files.find(|p| *p != src && *p != dst).unwrap();
+                fs::rename(&part, d.path().join("away")).unwrap();
+                fs::write(part, "foreign").unwrap();
+                if fail { Err(VfsError::cancelled()) } else { Ok(()) }
+            })
+            .unwrap_err();
+            assert_eq!(fs::read(&dst).unwrap(), b"precious");
+            let left = |e: fs::DirEntry| fs::read(e.path()).unwrap() == b"foreign";
+            assert!(fs::read_dir(d.path()).unwrap().any(|e| left(e.unwrap())), "{fail}");
+            for e in fs::read_dir(d.path()).unwrap() {
+                fs::remove_file(e.unwrap().path()).unwrap();
+            }
+        }
+    }
+}
+
+/// The user has agreed to one version of the file.
+#[test]
+fn another_version_of_the_source_is_refused() {
+    for d in dirs() {
+        let (src, dst) = (d.path().join("src"), d.path().join("dst"));
+        fs::write(&src, data(5000)).unwrap();
+        let seen = LocalVfs.metadata(&VfsPath::local(&src)).unwrap();
+        for (clone, threshold) in [(true, u64::MAX), (false, u64::MAX), (false, 1)] {
+            let o =
+                CopyOptions { only_version: Some(seen.clone()), ..opts(clone, threshold, false) };
+            copy_file(&src, &dst, &o, &|_| Ok(())).unwrap();
+            fs::remove_file(&dst).unwrap();
+            let changed = FileMetadata { size: 4999, ..seen.clone() };
+            let o = CopyOptions { only_version: Some(changed), ..o };
+            assert!(copy_file(&src, &dst, &o, &|_| Ok(())).is_err());
+            only(d.path(), &["src"]);
+        }
+    }
 }

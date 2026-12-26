@@ -5,13 +5,14 @@ use core::prelude::v1::test;
 use gpui_kit::{
     TestAppContext,
     base::Root,
-    test::{TestEventExt, TestWindowExt},
+    test::{TestEventExt, TestQueryExt, TestWindowExt},
 };
 use std::{
     path::{Path, PathBuf},
     time::{Duration, Instant},
 };
 use uc_core::{VfsPath, config::Config, keymap::Command};
+use uc_io::LocalVfs;
 
 struct Fixture {
     dir: tempfile::TempDir,
@@ -149,6 +150,16 @@ impl Fixture {
         .unwrap()
     }
 
+    /// What the open dialog says.
+    fn notes(&self, cx: &mut TestAppContext) -> String {
+        cx.update_window(self.main, |_, w, cx| {
+            w.render_frame(cx);
+            let notes = w.find_all_by_role(Role::Paragraph);
+            notes.iter().filter_map(|n| n.label()).collect::<Vec<_>>().join("\n")
+        })
+        .unwrap()
+    }
+
     fn run(&self, c: Command, cx: &mut TestAppContext) {
         cx.update_window(self.main, |_, w, cx| self.app.update(cx, |a, cx| a.run(c, w, cx)))
             .unwrap();
@@ -162,6 +173,13 @@ impl Fixture {
                 assert!(a.panel_mut(side).focus_name(&name.into()), "no {name}");
                 a.cursor_moved(w, cx);
             })
+        })
+        .unwrap();
+    }
+
+    fn focus_side(&self, side: usize, cx: &mut TestAppContext) {
+        cx.update_window(self.main, |_, w, cx| {
+            self.app.update(cx, |a, cx| a.focus_side(side, w, cx))
         })
         .unwrap();
     }
@@ -291,6 +309,138 @@ fn creates_moves_and_deletes(cx: &mut TestAppContext) {
     assert!(!f.path("right/sub").exists());
 }
 
+/// This computer, with a trash made of a directory. `deep` has none, like some
+/// network disks.
+struct SomeTrash(PathBuf);
+
+impl uc_core::Vfs for SomeTrash {
+    fn id(&self) -> String {
+        LocalVfs.id()
+    }
+    fn capabilities(&self) -> uc_core::VfsCapabilities {
+        uc_core::VfsCapabilities { trash: true, ..LocalVfs.capabilities() }
+    }
+    fn root(&self) -> VfsPath {
+        LocalVfs.root()
+    }
+    fn read_dir(&self, p: &VfsPath) -> uc_core::VfsResult<Vec<uc_core::FileEntry>> {
+        LocalVfs.read_dir(p)
+    }
+    fn symlink_metadata(&self, p: &VfsPath) -> uc_core::VfsResult<uc_core::FileMetadata> {
+        LocalVfs.symlink_metadata(p)
+    }
+    fn open_read(&self, p: &VfsPath, at: u64) -> uc_core::VfsResult<Box<dyn std::io::Read + Send>> {
+        LocalVfs.open_read(p, at)
+    }
+    fn remove_file(&self, p: &VfsPath) -> uc_core::VfsResult<()> {
+        LocalVfs.remove_file(p)
+    }
+    fn has_trash(&self, p: &VfsPath) -> bool {
+        p.file_name().is_none_or(|n| n != "deep")
+    }
+    fn trash(&self, p: &VfsPath) -> uc_core::VfsResult<()> {
+        let to = self.0.join(p.file_name().unwrap());
+        Ok(std::fs::rename(p.as_local().unwrap(), to)?)
+    }
+}
+
+/// Files must not be lost for good by a key that usually only throws them away.
+#[gpui_kit::test]
+fn asks_where_there_is_no_trash(cx: &mut TestAppContext) {
+    let mut f = Fixture::start(cx, |_, start| start.config.confirm_delete = false);
+    let main = f.main;
+    cx.update(|cx| {
+        f.app.update(cx, |a, _| {
+            a.panel_mut(0).vfs = std::sync::Arc::new(SomeTrash(f.path("right")));
+        })
+    });
+    f.focus(0, "a.txt", cx);
+    f.run(Command::Delete, cx);
+    f.until(cx, "the trash", |f, _| f.path("right/a.txt").exists());
+    assert!(!f.path("left/a.txt").exists());
+    f.until(cx, "the end", |f, cx| cx.update(|cx| f.app.read(cx).jobs.active() == 0));
+
+    f.go(0, "left/sub/deep", cx);
+    let file = "left/sub/deep/c.txt";
+    f.focus(0, "c.txt", cx);
+    f.run(Command::Delete, cx);
+    assert!(f.has(main, "ok", cx) && f.path(file).exists());
+    f.keys(main, "escape", cx);
+    assert!(!f.has(main, "ok", cx) && f.path(file).exists());
+    f.run(Command::Delete, cx);
+    f.click(main, "ok", cx);
+    f.until(cx, "the deletion", |f, _| !f.path(file).exists());
+    assert!(!f.path("right/c.txt").exists());
+    f.until(cx, "the end", |f, cx| cx.update(|cx| f.app.read(cx).jobs.active() == 0));
+
+    // Results of a search from both places: one of them is enough to ask.
+    std::fs::write(f.path(file), "again").unwrap();
+    let vfs: uc_core::VfsRef = std::sync::Arc::new(SomeTrash(f.path("right")));
+    let entry = |p: &str| {
+        let p = VfsPath::local(f.path(p));
+        uc_core::FileEntry::new(p.clone(), vfs.symlink_metadata(&p).unwrap())
+    };
+    let files = vec![entry("left/b.txt"), entry(file)];
+    let origin = VfsPath::local(f.path("left"));
+    let list = uc_search::ListVfs::new(vfs.clone(), "found".into(), origin, files);
+    let list: uc_core::VfsRef = std::sync::Arc::new(list);
+    cx.update_window(main, |_, w, cx| {
+        f.app.update(cx, |a, cx| a.go(0, list, VfsPath::posix("/"), Goto::Normal(None), w, cx))
+    })
+    .unwrap();
+    f.until(cx, "the list", |f, cx| f.names(0, cx).len() == 2 && f.names(0, cx)[0] != "a.txt");
+    f.run(Command::SelectAll, cx);
+    f.run(Command::Delete, cx);
+    assert!(f.has(main, "ok", cx));
+    f.keys(main, "escape", cx);
+    assert_eq!((f.read("left/b.txt"), f.read(file)), ("bbb".into(), "again".into()));
+    assert!(!f.path("right/b.txt").exists() && !f.path("right/c.txt").exists());
+}
+
+/// Nothing can be stored back into an archive by itself, so the changed copy is
+/// the only place where the work is.
+#[gpui_kit::test]
+fn a_changed_copy_from_an_archive_is_kept(cx: &mut TestAppContext) {
+    let mut f = Fixture::new(cx);
+    let main = f.main;
+    f.focus(0, "sub", cx);
+    f.run(Command::Pack, cx);
+    f.keys(main, "enter", cx);
+    f.until(cx, "the archive", |f, cx| f.names(1, cx) == ["sub.zip"]);
+    f.focus(1, "sub.zip", cx);
+    for level in ["sub", "deep", "c.txt"] {
+        f.keys(main, "enter", cx);
+        f.until(cx, "the way in", |f, cx| f.names(1, cx).contains(&level.into()));
+        f.focus(1, level, cx);
+    }
+    let copies = std::rc::Rc::new(std::cell::RefCell::new(Vec::<PathBuf>::new()));
+    for n in 1..=2 {
+        let found = copies.clone();
+        cx.update_window(main, |_, w, cx| {
+            f.app.update(cx, |a, cx| {
+                let vfs = a.place(1).0;
+                let e = a.panel(1).visible().find(|e| e.name == "c.txt").unwrap().clone();
+                // The second one is only opened, which may change it as well.
+                a.with_local_copy(vfs, e, n == 1, w, cx, move |_, p, _, _| {
+                    found.borrow_mut().push(p.to_path_buf());
+                });
+            })
+        })
+        .unwrap();
+        f.until(cx, "the copy", |_, _| copies.borrow().len() == n);
+    }
+    let unsaved = |f: &Fixture, cx: &mut TestAppContext| -> Vec<PathBuf> {
+        cx.update(|cx| f.app.read(cx).unsaved_copies().into_iter().map(Into::into).collect())
+    };
+    assert!(unsaved(&f, cx).is_empty());
+    let changed = copies.borrow()[1].clone();
+    std::fs::write(&changed, "changed here").unwrap();
+    f.until(cx, "the message", |f, cx| f.has(main, "ok", cx));
+    // Also after the user was told about it.
+    f.click(main, "ok", cx);
+    assert_eq!(unsaved(&f, cx), [changed]);
+}
+
 #[gpui_kit::test]
 fn packs_enters_and_changes_archives(cx: &mut TestAppContext) {
     let mut f = Fixture::new(cx);
@@ -314,6 +464,65 @@ fn packs_enters_and_changes_archives(cx: &mut TestAppContext) {
     f.until(cx, "the extracted file", |f, _| f.read("left/b.txt") == "bbb");
     f.keys(main, "backspace", cx);
     f.until(cx, "the way out", |f, cx| f.names(1, cx) == ["sub.zip"]);
+}
+
+/// Two tabs with one ZIP that was replaced in between: each of them deletes only
+/// what it shows.
+#[gpui_kit::test]
+fn each_panel_changes_the_archive_it_has_seen(cx: &mut TestAppContext) {
+    let mut f = Fixture::new(cx);
+    let main = f.main;
+    let zip = |f: &Fixture, text: &str| {
+        let src = f.path("new");
+        std::fs::create_dir_all(&src).unwrap();
+        std::fs::write(src.join("a.txt"), text).unwrap();
+        std::fs::write(src.join("b.txt"), "b").unwrap();
+        let v: uc_core::VfsRef = std::sync::Arc::new(LocalVfs);
+        let items = v.read_dir(&VfsPath::local(&src)).unwrap();
+        let to = VfsPath::local(f.path("right/x.zip"));
+        let ctx = uc_ops::JobCtx::detached(|_| uc_ops::Answer::Cancel);
+        let o = uc_archive::PackOptions { overwrite: true, ..Default::default() };
+        uc_archive::pack(&ctx, &v, items, &v, &to, uc_archive::ArchiveKind::Zip, &o).unwrap();
+        std::fs::remove_dir_all(src).unwrap();
+        std::fs::read(f.path("right/x.zip")).unwrap()
+    };
+    zip(&f, "seen");
+    f.go(0, "right", cx);
+    f.run(Command::Refresh, cx);
+    f.focus_side(1, cx);
+    f.run(Command::Refresh, cx);
+    let names = ["a.txt", "b.txt"];
+    let opened = |f: &Fixture, side: usize, cx: &mut TestAppContext| {
+        cx.update(|cx| {
+            let a = f.app.read(cx);
+            let vfs = a.place(side).0;
+            // Exactly the one that the panel shows.
+            a.archive(&vfs).filter(|a| std::ptr::addr_eq(std::sync::Arc::as_ptr(&vfs), &**a))
+        })
+    };
+    f.until(cx, "the archive", |f, cx| f.names(1, cx) == ["x.zip"] && f.names(0, cx) == ["x.zip"]);
+    f.focus(1, "x.zip", cx);
+    f.keys(main, "enter", cx);
+    f.until(cx, "the first view", |f, cx| f.names(1, cx) == names);
+    let old = opened(&f, 1, cx).unwrap();
+    let data = zip(&f, "seen by nobody on the right");
+    f.focus(0, "x.zip", cx);
+    f.keys(main, "enter", cx);
+    f.until(cx, "the second view", |f, cx| f.names(0, cx) == names);
+    let new = opened(&f, 0, cx).unwrap();
+    assert!(new.is_current() && !std::sync::Arc::ptr_eq(&old, &new));
+    let size = |f: &Fixture, side: usize, cx: &mut TestAppContext| {
+        cx.update(|cx| f.app.read(cx).panel(side).visible().next().unwrap().meta.size)
+    };
+    // Without a new list the panel does not get the new archive.
+    let still = opened(&f, 1, cx);
+    assert!(still.is_some_and(|a| std::sync::Arc::ptr_eq(&a, &old)));
+    assert_eq!(size(&f, 1, cx), 4);
+    f.focus(1, "a.txt", cx);
+    f.run(Command::DeletePermanent, cx);
+    f.click(main, "ok", cx);
+    f.until(cx, "the end", |f, cx| cx.update(|cx| f.app.read(cx).jobs.active() == 0));
+    assert!(std::fs::read(f.path("right/x.zip")).unwrap() == data, "deleted unseen");
 }
 
 #[gpui_kit::test]
@@ -459,8 +668,10 @@ fn branch_view_copies_with_structure(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn connects_over_ssh_and_copies(cx: &mut TestAppContext) {
     use std::process::{Child, Command as Run, Stdio};
+    use uc_core::Vfs as _;
     let sshd = Path::new("/usr/sbin/sshd");
     if !sshd.exists() {
+        assert!(std::env::var_os("CI").is_none(), "no sshd");
         return eprintln!("skipped: no sshd");
     }
     struct Kill(Child);
@@ -506,7 +717,11 @@ fn connects_over_ssh_and_copies(cx: &mut TestAppContext) {
         name: "test".into(),
         host: "127.0.0.1".into(),
         port,
-        user: std::env::var("USER").unwrap(),
+        user: String::from_utf8(Run::new("id").arg("-un").output().unwrap().stdout)
+            .unwrap()
+            .trim()
+            .into(),
+        password: uc_vault::Secret::new("not used"),
         key_file: f.path("user").to_string_lossy().into(),
         use_agent: false,
         remote_dir: f.path("left").to_string_lossy().into(),
@@ -531,6 +746,9 @@ fn connects_over_ssh_and_copies(cx: &mut TestAppContext) {
     f.keys(main, "f5 enter", cx);
     f.until(cx, "the download", |f, _| f.read("config/sub/deep/c.txt") == "needle in hay");
 
+    let c = cx.update(|cx| f.app.read(cx).net.connected.values().next().cloned().unwrap());
+    assert!(c.password.expose().is_empty(), "a password that nobody needs any more");
+
     // A file edited here, while somebody else changes it there.
     let quit = |f: &Fixture, cx: &mut TestAppContext| {
         f.run(Command::Quit, cx);
@@ -554,6 +772,8 @@ fn connects_over_ssh_and_copies(cx: &mut TestAppContext) {
     f.until(cx, "the copy", |_, _| copy.borrow().exists());
     std::fs::write(f.path("left/a.txt"), "theirs").unwrap();
     for (text, answer, there) in [
+        ("mine 0", Some("rename"), "theirs"),
+        // Theirs has not become ours by that.
         ("mine 1", Some("skip"), "theirs"),
         ("mine 22", Some("overwrite"), "mine 22"),
         ("mine 333", None, "mine 333"),
@@ -579,9 +799,19 @@ fn connects_over_ssh_and_copies(cx: &mut TestAppContext) {
             !open
         });
     }
+    // All of it is on the server.
+    assert!(cx.update(|cx| f.app.read(cx).unsaved_copies().is_empty()));
     f.run(Command::Disconnect, cx);
     f.until(cx, "the local panel", |f, cx| {
         cx.update(|cx| f.app.read(cx).place(1).0.local_path(&VfsPath::local("/")).is_some())
+    });
+    // Nothing leads back there and logs in again.
+    f.run(Command::HistoryBack, cx);
+    f.until(cx, "the end", |f, cx| cx.update(|cx| !f.app.read(cx).sides[1].loading));
+    cx.update(|cx| {
+        let a = f.app.read(cx);
+        assert!(a.net.open.is_empty() && a.place(1).0.id() == LocalVfs.id());
+        assert!(a.recent.iter().all(|(v, _)| v.id() == LocalVfs.id()));
     });
 }
 
@@ -624,11 +854,13 @@ fn small_things_of_the_panel(cx: &mut TestAppContext) {
     f.run(Command::UnselectAll, cx);
 
     // Typing jumps to a file, the filter hides the others.
+    f.focus(0, "sub", cx);
     f.typed(main, "b", cx);
+    let at = cx.update(|cx| f.app.read(cx).here().current().map(|e| e.display_name()));
+    assert_eq!(at.as_deref(), Some("b.txt"));
     f.keys(main, "escape secondary-s", cx);
-    f.typed(main, "zlut", cx);
-    let filtered = f.names(0, cx);
-    assert!(filtered.len() < 3, "{filtered:?}");
+    f.typed(main, "ŽLUŤ", cx);
+    assert_eq!(f.names(0, cx), ["žluť.txt"]);
     f.keys(main, "escape", cx);
     f.until(cx, "all files again", |f, cx| f.names(0, cx).len() == 3);
 
@@ -750,24 +982,44 @@ fn changes_permissions_of_a_tree(cx: &mut TestAppContext) {
 
 #[gpui_kit::test]
 fn compares_files(cx: &mut TestAppContext) {
-    let mut f =
-        Fixture::with(cx, |p| std::fs::write(p.join("right/a.txt"), "alpha\nBETA\n").unwrap());
+    let mut f = Fixture::with(cx, |p| {
+        let same = "same\n".repeat(40);
+        std::fs::write(p.join("left/a.txt"), format!("alpha\n{same}beta\n")).unwrap();
+        std::fs::write(p.join("right/a.txt"), format!("alpha\n{same}BETA!\n")).unwrap();
+    });
     f.focus(0, "a.txt", cx);
     f.run(Command::CompareContent, cx);
     let w = f.tool(cx);
-    f.until(cx, "the comparison", |f, cx| {
-        f.has(w, "brief", cx)
-            && cx.update_window(w, |_, w, _| w.find("brief").disabled() != Some(true)).unwrap()
-    });
+    let shown = |cx: &mut TestAppContext| cx.update(|cx| crate::compare::shown(w, cx));
+    f.until(cx, "the comparison", |_, cx| shown(cx).lines == 42);
+    let sides = shown(cx).sides;
+    assert!(sides[0].contains("left") && sides[1].contains("right"), "{sides:?}");
     f.click(w, "brief", cx);
+    assert!((1..20).contains(&shown(cx).lines));
+
     f.click(w, "find", cx);
     f.typed(w, "nowhere", cx);
     f.keys(w, "enter", cx);
+    assert!(shown(cx).not_found);
     // Typed letters are no commands, and F3 goes on.
+    f.click(w, "brief", cx);
+    f.click(w, "find", cx);
     f.keys(w, "secondary-a", cx);
-    f.typed(w, "bet", cx);
-    f.keys(w, "enter f3", cx);
+    f.typed(w, "sam", cx);
+    f.keys(w, "enter", cx);
+    assert_eq!(shown(cx).found, Some(1));
+    f.keys(w, "f3", cx);
+    assert_eq!(shown(cx).found, Some(2));
+    // On either side, whatever the case.
+    f.keys(w, "secondary-a", cx);
+    f.typed(w, "beta!", cx);
+    f.keys(w, "enter", cx);
+    assert_eq!(shown(cx).found, Some(41));
+    assert!(!shown(cx).not_found);
+
     f.click(w, "swap", cx);
+    f.until(cx, "the other order", |_, cx| shown(cx).lines == 42);
+    assert_eq!(shown(cx).sides, [sides[1].clone(), sides[0].clone()]);
 }
 
 #[gpui_kit::test]
@@ -850,8 +1102,22 @@ fn tests_an_archive(cx: &mut TestAppContext) {
     f.focus(1, "a.zip", cx);
     f.run(Command::TestArchive, cx);
     f.until(cx, "the result", |f, cx| f.has(main, "ok", cx));
+    assert_eq!(f.notes(cx), t!("test-ok", what = "a.zip"));
     f.keys(main, "enter", cx);
     assert!(!f.has(main, "ok", cx));
+    // One byte of the data is wrong.
+    let mut data = std::fs::read(f.path("right/a.zip")).unwrap();
+    // Behind the name and other things about the file.
+    let start = 30 + data[26] as usize + data[28] as usize;
+    data[start + 3] ^= 1;
+    std::fs::write(f.path("right/a.zip"), data).unwrap();
+    f.run(Command::Refresh, cx);
+    f.focus(1, "a.zip", cx);
+    f.run(Command::TestArchive, cx);
+    f.until(cx, "the damage", |f, cx| f.has(main, "ok", cx));
+    let notes = f.notes(cx);
+    assert!(notes.starts_with(&t!("test-bad", count = 1)) && notes.contains("a.zip: "), "{notes}");
+    f.keys(main, "enter", cx);
     f.run(Command::OccupiedSpace, cx);
     assert!(f.has(main, "ok", cx));
 }
@@ -872,13 +1138,15 @@ fn tests_archives_with_passwords(cx: &mut TestAppContext) {
     f.focus(1, "a.zip", cx);
     f.run(Command::SelectAll, cx);
     f.run(Command::TestArchive, cx);
-    for password in ["wrong", "a.txt", "b.txt"] {
+    for (password, archive) in [("wrong", "a.zip"), ("a.txt", "a.zip"), ("b.txt", "b.zip")] {
         f.until(cx, "the question", |f, cx| f.has(main, "password", cx));
+        assert!(f.notes(cx).contains(archive), "{}", f.notes(cx));
         f.typed(main, password, cx);
         f.keys(main, "enter", cx);
         f.until(cx, "the answer", |f, cx| f.has(main, "ok", cx));
     }
     assert!(!f.has(main, "password", cx));
+    assert_eq!(f.notes(cx), t!("test-ok", what = t!("files", count = 2)));
 }
 
 /// Files with the same name from two directories, moved into archives.
@@ -1234,7 +1502,11 @@ fn tells_about_a_new_version(cx: &mut TestAppContext) {
     assert_eq!(answer(&f, error(), false, cx), (false, 0));
     assert_eq!(cx.update(|cx| f.app.read(cx).updates_checked), 0);
     assert_eq!(answer(&f, Ok(found(&[])), false, cx), (false, 0));
-    assert!(f.read("config/state.toml").contains("updates_checked = 1"));
+    let state = uc_core::config::load::<uc_core::config::State>(&f.path("config/state.toml"));
+    let now = std::time::SystemTime::UNIX_EPOCH.elapsed().unwrap().as_secs() as i64;
+    let stored = state.unwrap().updates_checked;
+    assert!((now - 60..=now).contains(&stored), "{stored} {now}");
+    assert_eq!(cx.update(|cx| f.app.read(cx).updates_checked), stored);
     assert_eq!(answer(&f, Ok(found(&["9.1.0", "9.0.0"])), false, cx), (false, 1));
     assert!(answer(&f, Ok(found(&["9.1.0", "9.0.0"])), true, cx).0);
     f.keys(main, "escape", cx);
@@ -1287,31 +1559,30 @@ fn work_stays_in_its_window(cx: &mut TestAppContext) {
 fn a_file_is_chosen_in_the_dialog_of_the_system(cx: &mut TestAppContext) {
     let mut f = Fixture::new(cx);
     let main = f.main;
-    let got = std::rc::Rc::new(std::cell::RefCell::new(String::new()));
-    let result = got.clone();
-    cx.update_window(main, |_, window, cx| {
-        crate::form::Form::new("Import".into())
-            .field(crate::form::file("file", "File".into(), "old"))
-            .button("ok", "OK".into())
-            .open(window, cx, move |_, v, _, _| {
-                *result.borrow_mut() = v.text("file");
-                Ok(())
-            });
-    })
-    .unwrap();
-    cx.run_until_parked();
-    // Giving up leaves the field as it was.
-    f.click(main, "find-file", cx);
-    cx.simulate_path_prompt_response(|_| None);
-    cx.run_until_parked();
     let file = f.path("left/a.txt");
-    f.click(main, "find-file", cx);
-    cx.simulate_path_prompt_response(|o| {
-        assert!(o.files && !o.directories && !o.multiple);
-        Some(vec![file.clone()])
-    });
-    cx.run_until_parked();
-    f.click(main, "ok", cx);
-    f.until(cx, "the answer", |_, _| !got.borrow().is_empty());
-    assert_eq!(*got.borrow(), file.display().to_string());
+    // Giving up leaves the field as it was.
+    for (chosen, want) in [(None, "old".into()), (Some(file.clone()), file.display().to_string())] {
+        let got = std::rc::Rc::new(std::cell::RefCell::new(None));
+        let result = got.clone();
+        cx.update_window(main, |_, window, cx| {
+            crate::form::Form::new("Import".into())
+                .field(crate::form::file("file", "File".into(), "old"))
+                .button("ok", "OK".into())
+                .open(window, cx, move |_, v, _, _| {
+                    *result.borrow_mut() = Some(v.text("file"));
+                    Ok(())
+                });
+        })
+        .unwrap();
+        cx.run_until_parked();
+        f.click(main, "find-file", cx);
+        cx.simulate_path_prompt_response(|o| {
+            assert!(o.files && !o.directories && !o.multiple);
+            chosen.map(|c| vec![c])
+        });
+        cx.run_until_parked();
+        f.click(main, "ok", cx);
+        f.until(cx, "the answer", |_, _| got.borrow().is_some());
+        assert_eq!(got.take(), Some(want));
+    }
 }

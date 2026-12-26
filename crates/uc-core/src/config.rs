@@ -1,7 +1,7 @@
 //! Settings (`config.toml`, edited by people) and session state
 //! (`state.toml`, written by the app) in the standard place of each OS.
 
-use crate::{format::SizeStyle, keymap::Profile, panel::Sort};
+use crate::{VfsPath, format::SizeStyle, keymap::Profile, panel::Sort};
 use directories::ProjectDirs;
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use std::{
@@ -276,7 +276,25 @@ impl Default for IoConfig {
 pub struct HotDir {
     /// `Work/Projects` puts the entry into a submenu.
     pub name: String,
+    /// As it is typed. What cannot be typed exactly is [`EXACT`] and the path
+    /// as [`VfsPath::encode`] writes it.
     pub path: String,
+}
+
+/// No file system has a path like that, not even Windows with its drives.
+const EXACT: &str = "exact:";
+
+impl HotDir {
+    pub fn text(p: &Path) -> String {
+        match p.to_str() {
+            Some(s) if s == s.trim() => s.into(),
+            _ => format!("{EXACT}{}", VfsPath::local(p).encode()),
+        }
+    }
+    /// The directory, unless the text is one that somebody could type.
+    pub fn exact(&self) -> Option<VfsPath> {
+        VfsPath::decode(self.path.strip_prefix(EXACT)?)
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
@@ -344,41 +362,62 @@ pub struct Shared<T> {
     file: std::path::PathBuf,
     /// As it was in the file the last time.
     seen: T,
+    /// Content that could not be read and is kept in another file.
+    aside: Option<Vec<u8>>,
 }
 
 impl<T: Serialize + DeserializeOwned + Default + Clone> Shared<T> {
     pub fn new(file: impl Into<std::path::PathBuf>, seen: &T) -> Self {
-        Self { file: file.into(), seen: seen.clone() }
+        Self { file: file.into(), seen: seen.clone(), aside: None }
     }
 
     /// A file that cannot be read is kept aside, and the error tells about it.
     pub fn load(file: impl Into<std::path::PathBuf>) -> (Self, T, Option<io::Error>) {
         let file = file.into();
-        let (value, error) = match load::<T>(&file) {
-            Ok(v) => (v, None),
+        match load::<T>(&file) {
+            Ok(v) => (Self::new(file, &v), v, None),
             Err(e) => {
-                let mut aside = file.clone().into_os_string();
-                aside.push(".broken");
-                (T::default(), Some(std::fs::copy(&file, aside).err().unwrap_or(e)))
+                let v = T::default();
+                let mut s = Self::new(file, &v);
+                let e = s.set_aside().err().unwrap_or(e);
+                (s, v, Some(e))
             }
-        };
-        (Self::new(file, &value), value, error)
+        }
+    }
+
+    /// The next save replaces a file that cannot be read; a copy of it stays.
+    pub fn set_aside(&mut self) -> io::Result<()> {
+        if load::<T>(&self.file).is_err() {
+            let broken = std::fs::read(&self.file)?;
+            let mut aside = self.file.clone().into_os_string();
+            aside.push(".broken");
+            std::fs::write(aside, &broken)?;
+            self.aside = Some(broken);
+        }
+        Ok(())
     }
 
     /// Bring into `ours` what somebody else has changed in the file.
     pub fn update(&mut self, ours: &mut T) -> io::Result<()> {
-        let Ok(theirs) = load::<T>(&self.file) else { return Ok(()) };
+        // Somebody may be editing it: saving over a file with a mistake would
+        // destroy the work.
+        let theirs = match load::<T>(&self.file) {
+            Ok(t) => t,
+            Err(_) if self.aside.is_some() && std::fs::read(&self.file).ok() == self.aside => {
+                return Ok(());
+            }
+            Err(e) => return Err(e),
+        };
         if !self.file.exists() {
             return Ok(());
         }
-        let table = |v: &T| toml::Table::try_from(v).map_err(io::Error::other);
-        let merged = merge(&table(&self.seen)?, table(ours)?, table(&theirs)?);
-        *ours = merged.try_into().map_err(io::Error::other)?;
+        *ours = merged(&self.seen, ours, &theirs)?;
         self.seen = theirs;
         Ok(())
     }
 
     pub fn save(&mut self, ours: &mut T) -> io::Result<()> {
+        let _one = lock(&self.file);
         self.update(ours)?;
         save(&self.file, ours)?;
         self.seen = ours.clone();
@@ -386,16 +425,38 @@ impl<T: Serialize + DeserializeOwned + Default + Clone> Shared<T> {
     }
 }
 
+/// One running copy of the program at a time reads a file in this directory,
+/// changes it and writes it back. Not every file system can do that, and a copy
+/// that hangs must not stop the others, so it may also be `None`.
+pub fn lock(file: &Path) -> Option<std::fs::File> {
+    let f = std::fs::File::create(file.parent()?.join(".lock")).ok()?;
+    for _ in 0..100 {
+        match f.try_lock() {
+            Ok(()) => return Some(f),
+            Err(std::fs::TryLockError::WouldBlock) => {
+                std::thread::sleep(std::time::Duration::from_millis(20));
+            }
+            Err(_) => return None,
+        }
+    }
+    None
+}
+
 /// `theirs` with everything that differs between `old` and `ours`.
+pub fn merged<T: Serialize + DeserializeOwned>(old: &T, ours: &T, theirs: &T) -> io::Result<T> {
+    let table = |v: &T| toml::Table::try_from(v).map_err(io::Error::other);
+    merge(&table(old)?, table(ours)?, table(theirs)?).try_into().map_err(io::Error::other)
+}
+
 fn merge(old: &toml::Table, ours: toml::Table, mut theirs: toml::Table) -> toml::Table {
-    use toml::Value::Table;
+    use toml::Value::{Array, Table};
     for k in old.keys().filter(|k| !ours.contains_key(*k)) {
         // Deleted here, unless it was changed there.
         if theirs.get(k) == old.get(k) {
             theirs.remove(k);
         }
     }
-    let none = toml::Table::new();
+    let (none, nothing) = (toml::Table::new(), Vec::new());
     for (k, v) in ours {
         if old.get(&k) == Some(&v) {
             continue;
@@ -405,11 +466,41 @@ fn merge(old: &toml::Table, ours: toml::Table, mut theirs: toml::Table) -> toml:
                 let old = old.get(&k).and_then(|o| o.as_table()).unwrap_or(&none);
                 Table(merge(old, a, b))
             }
+            // A list of things, such as favourite directories: what was added
+            // and removed on both sides.
+            (Array(a), Some(Array(b))) if a.iter().chain(&b).all(|v| v.is_table()) => {
+                let old = old.get(&k).and_then(|o| o.as_array()).unwrap_or(&nothing);
+                if b == *old {
+                    Array(a)
+                } else {
+                    let kept = b.iter().filter(|v| !old.contains(v) || a.contains(v)).cloned();
+                    let new = a.iter().filter(|v| !old.contains(v) && !b.contains(v)).cloned();
+                    Array(kept.chain(new).collect())
+                }
+            }
             (v, _) => v,
         };
         theirs.insert(k, v);
     }
     theirs
+}
+
+/// A new file for the current user only; one that exists stays as it is.
+pub fn write_new(file: &Path, data: &[u8]) -> io::Result<()> {
+    let mut o = std::fs::OpenOptions::new();
+    o.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        o.mode(0o600);
+    }
+    let mut f = o.open(file)?;
+    let done = f.write_all(data).and_then(|()| f.sync_all());
+    drop(f);
+    if done.is_err() {
+        let _ = std::fs::remove_file(file);
+    }
+    done
 }
 
 /// Replace a file so that a crash leaves either the old or the new content.
@@ -494,6 +585,23 @@ mod tests {
         stored[1].save(&mut second).unwrap();
         stored[0].update(&mut first).unwrap();
         assert_eq!(first, second);
+        // Both change the same list.
+        first.hotlist = vec![hot("1"), hot("2")];
+        stored[0].save(&mut first).unwrap();
+        stored[1].update(&mut second).unwrap();
+        first.hotlist.remove(0);
+        stored[0].save(&mut first).unwrap();
+        second.hotlist.push(hot("3"));
+        stored[1].save(&mut second).unwrap();
+        assert_eq!(second.hotlist, [hot("2"), hot("3")]);
+
+        // Somebody is just writing it by hand.
+        std::fs::write(&f, "language = ").unwrap();
+        assert!(stored[1].save(&mut second).is_err());
+        assert_eq!(std::fs::read(&f).unwrap(), b"language = ");
+        stored[1].set_aside().unwrap();
+        stored[1].save(&mut second).unwrap();
+        assert_eq!(load::<Config>(&f).unwrap(), second);
 
         // A broken file is not lost.
         std::fs::write(&f, "language = 5").unwrap();
@@ -502,6 +610,66 @@ mod tests {
         stored.save(&mut c).unwrap();
         assert_eq!(std::fs::read(d.path().join("config.toml.broken")).unwrap(), b"language = 5");
         assert_eq!(load::<Config>(&f).unwrap(), c);
+    }
+
+    /// Reading, changing and writing back are one step. So few of them that a
+    /// slow disk does not reach the time that `lock` waits.
+    #[test]
+    fn copies_that_save_at_the_same_time() {
+        let d = tempfile::tempdir().unwrap();
+        let f = d.path().join("config.toml");
+        save(&f, &Config::default()).unwrap();
+        std::thread::scope(|s| {
+            for who in ["a", "b", "c"] {
+                let f = &f;
+                s.spawn(move || {
+                    let mut c = Config::default();
+                    let mut stored = Shared::new(f, &c);
+                    for i in 0..5 {
+                        let name = format!("{who}{i}");
+                        c.hotlist.push(HotDir { path: format!("/{name}"), name });
+                        stored.save(&mut c).unwrap();
+                    }
+                });
+            }
+        });
+        assert_eq!(load::<Config>(&f).unwrap().hotlist.len(), 15);
+    }
+
+    #[test]
+    fn favourites_that_nobody_can_type() {
+        use std::ffi::OsString;
+        for plain in ["/a b", "/ž"] {
+            assert_eq!(HotDir::text(Path::new(plain)), plain);
+        }
+        #[cfg(unix)]
+        let odd: PathBuf =
+            <OsString as std::os::unix::ffi::OsStringExt>::from_vec(b"/a\xff".to_vec()).into();
+        // Half of a pair in UTF-16.
+        #[cfg(windows)]
+        let odd: PathBuf =
+            <OsString as std::os::windows::ffi::OsStringExt>::from_wide(&[0x5c, 0xd800]).into();
+        for p in [PathBuf::from("/a "), odd] {
+            let h = HotDir { name: String::new(), path: HotDir::text(&p) };
+            assert_eq!(h.exact(), Some(VfsPath::local(&p)), "{}", h.path);
+        }
+        let typed = HotDir { name: String::new(), path: "~/x".into() };
+        assert_eq!(typed.exact(), None);
+    }
+
+    #[test]
+    fn a_new_file_replaces_nothing() {
+        let d = tempfile::tempdir().unwrap();
+        let f = d.path().join("export");
+        write_new(&f, b"mine").unwrap();
+        let e = write_new(&f, b"other").unwrap_err();
+        assert_eq!(e.kind(), io::ErrorKind::AlreadyExists);
+        assert_eq!(std::fs::read(&f).unwrap(), b"mine");
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            assert_eq!(std::fs::metadata(&f).unwrap().permissions().mode() & 0o777, 0o600);
+        }
     }
 
     #[test]

@@ -9247,6 +9247,7 @@ dependencies = [
  "fluent-bundle",
  "parking_lot",
  "sys-locale",
+ "tempfile",
  "unic-langid",
 ]
 
@@ -9302,6 +9303,7 @@ name = "uc-mrt"
 version = "0.1.2"
 dependencies = [
  "jiff 1.1.1",
+ "parking_lot",
  "proptest",
  "regex",
  "serde",

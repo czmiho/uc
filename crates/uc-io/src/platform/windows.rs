@@ -114,6 +114,7 @@ pub fn convert_listed(m: &Metadata, _path: &Path) -> FileMetadata {
         hidden: m.file_attributes() & FILE_ATTRIBUTE_HIDDEN != 0,
         id: None,
         nlink: 1,
+        unknown: false,
     }
 }
 

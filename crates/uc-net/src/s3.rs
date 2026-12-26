@@ -13,7 +13,7 @@ use jiff::{Timestamp, fmt::rfc2822};
 use parking_lot::{Mutex, RwLock};
 use reqwest::{Method, Response, StatusCode};
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     io::{self, Read, Write},
     sync::{
         Arc,
@@ -48,6 +48,9 @@ struct Shared {
     in_host: bool,
     /// Entries left in a directory that exists only by them.
     left: Mutex<HashMap<(String, String), usize>>,
+    /// Names that are an object and a directory at once, as seen in the last
+    /// list. One path cannot tell which of the two is meant.
+    both: Mutex<HashSet<(String, String)>>,
     /// The service refuses `If-None-Match`.
     plain: AtomicBool,
 }
@@ -248,6 +251,23 @@ impl Shared {
             Place::Key(b, k) if !k.is_empty() => Ok((b, k)),
             _ => Err(VfsError::unsupported("creating or changing buckets").at(p)),
         }
+    }
+
+    /// What would have to choose between an object and a directory does nothing.
+    fn unique(&self, bucket: &str, key: &str) -> VfsResult<()> {
+        if !self.both.lock().contains(&(bucket.to_string(), key.to_string())) {
+            return Ok(());
+        }
+        let m = "an object and a directory have the same name here; \
+                 rename one of them in the console of the service";
+        Err(VfsError::unsupported(m))
+    }
+
+    /// The upload may be gone because somebody else has stored the file: some
+    /// services end all others then.
+    async fn why(&self, e: VfsError, bucket: &str, key: &str, overwrite: bool) -> VfsError {
+        let gone = e.kind == Kind::NotFound && !overwrite;
+        if gone && self.head(bucket, key).await.is_ok() { exists() } else { e }
     }
 
     /// Names that begin with `prefix`.
@@ -485,7 +505,7 @@ impl Shared {
         };
         if let Err(e) = r.await {
             self.drop_parts(to.0, to.1, &id).await;
-            return Err(e);
+            return Err(self.why(e, to.0, to.1, overwrite).await);
         }
         Ok(old)
     }
@@ -525,6 +545,7 @@ impl S3Vfs {
             in_host,
             secret: RwLock::new(c.password.clone()),
             left: Mutex::default(),
+            both: Mutex::default(),
             plain: AtomicBool::new(false),
             c: c.clone(),
         }));
@@ -573,6 +594,7 @@ impl Vfs for S3Vfs {
         VfsCapabilities {
             write: true,
             rename: true,
+            rename_copies: true,
             read_from: true,
             atomic_create: true,
             remote: true,
@@ -597,6 +619,7 @@ impl Vfs for S3Vfs {
         let prefix = if key.is_empty() { String::new() } else { format!("{key}/") };
         let mut out = Vec::new();
         let (mut marked, mut hidden) = (key.is_empty(), 0);
+        let (mut names, mut both) = ([HashSet::new(), HashSet::new()], HashSet::new());
         let mut next = None;
         loop {
             let p = block(s.page(&bucket, &prefix, false, "1000", next.as_deref()))
@@ -610,7 +633,14 @@ impl Vfs for S3Vfs {
                     // `a//b` and `a/../b` cannot be reached by a path, and must
                     // not lead anywhere else on this computer.
                     "" | "." | ".." => hidden += 1,
-                    n => out.push(FileEntry::new(path.join(n), meta)),
+                    n => {
+                        let i = usize::from(meta.is_dir());
+                        names[i].insert(n.to_string());
+                        if names[1 - i].contains(n) {
+                            both.insert((bucket.clone(), format!("{prefix}{n}")));
+                        }
+                        out.push(FileEntry::new(path.join(n), meta));
+                    }
                 }
             }
             next = p.next;
@@ -620,6 +650,13 @@ impl Vfs for S3Vfs {
         }
         if out.is_empty() && hidden == 0 && !marked && !block(s.is_real_dir(&bucket, &key))? {
             return Err(missing().at(path));
+        }
+        {
+            let mut known = s.both.lock();
+            known.retain(|(b, k)| {
+                *b != bucket || k.strip_prefix(&prefix).is_none_or(|n| n.contains('/'))
+            });
+            known.extend(both);
         }
         // One that is marked stays by itself.
         let left = if marked { usize::MAX } else { out.len() + hidden };
@@ -631,6 +668,7 @@ impl Vfs for S3Vfs {
         match self.0.place(path)? {
             Place::Root => Ok(dir()),
             Place::Key(b, k) => block(async {
+                self.0.unique(&b, &k)?;
                 match self.0.metadata(&b, &k).await {
                     Err(e) if e.kind == Kind::NotFound && self.0.is_real_dir(&b, &k).await? => {
                         Ok(dir())
@@ -666,6 +704,7 @@ impl Vfs for S3Vfs {
             return Err(VfsError::unsupported("adding to a file").at(path));
         }
         let (bucket, key) = self.0.object(path)?;
+        self.0.unique(&bucket, &key).map_err(|e| e.at(path))?;
         if !o.overwrite {
             block(self.0.vacant(&bucket, &key)).map_err(|e| e.at(path))?;
         }
@@ -699,6 +738,7 @@ impl Vfs for S3Vfs {
 
     fn remove_file(&self, path: &VfsPath) -> VfsResult<()> {
         let (b, k) = self.0.object(path)?;
+        self.0.unique(&b, &k).map_err(|e| e.at(path))?;
         block(async {
             // Deleting what is not there succeeds.
             self.0.head(&b, &k).await?;
@@ -711,6 +751,7 @@ impl Vfs for S3Vfs {
     fn remove_dir(&self, path: &VfsPath) -> VfsResult<()> {
         let (b, k) = self.0.object(path)?;
         let prefix = format!("{k}/");
+        self.0.unique(&b, &k).map_err(|e| e.at(path))?;
         block(async {
             let p = self.0.page(&b, &prefix, true, "2", None).await?;
             if p.files.iter().any(|f| f.0 != prefix) {
@@ -731,6 +772,8 @@ impl Vfs for S3Vfs {
         if a == b {
             return Ok(());
         }
+        self.0.unique(&a.0, &a.1).map_err(|e| e.at(from))?;
+        self.0.unique(&b.0, &b.1).map_err(|e| e.at(to))?;
         block(async {
             let by_copy = || {
                 let m = "directories can only be moved file by file here";
@@ -756,6 +799,8 @@ impl Vfs for S3Vfs {
 
     fn copy_file(&self, from: &VfsPath, to: &VfsPath, overwrite: bool) -> VfsResult<()> {
         let (a, b) = (self.0.object(from)?, self.0.object(to)?);
+        self.0.unique(&a.0, &a.1).map_err(|e| e.at(from))?;
+        self.0.unique(&b.0, &b.1).map_err(|e| e.at(to))?;
         block(self.0.copy((&a.0, &a.1), (&b.0, &b.1), overwrite)).map(drop).map_err(|e| e.at(from))
     }
 }
@@ -782,6 +827,10 @@ impl Writer {
             }
         }
         Ok(())
+    }
+
+    async fn why(&self, e: VfsError) -> VfsError {
+        self.s.why(e, &self.bucket, &self.key, self.overwrite).await
     }
 
     async fn send_part(&mut self) -> VfsResult<()> {
@@ -818,7 +867,12 @@ impl Writer {
 impl Write for Writer {
     fn write(&mut self, b: &[u8]) -> io::Result<usize> {
         if self.buffer.len() == self.part {
-            block(self.send_part())?;
+            block(async {
+                match self.send_part().await {
+                    Err(e) => Err(self.why(e).await),
+                    r => r,
+                }
+            })?;
         }
         let n = b.len().min(self.part - self.buffer.len());
         self.buffer.extend_from_slice(&b[..n]);
@@ -833,8 +887,13 @@ impl VfsWrite for Writer {
     fn finish(mut self: Box<Self>) -> VfsResult<()> {
         block(async {
             if self.id.is_some() {
-                self.send_part().await?;
-                self.collect(0).await?;
+                let r = match self.send_part().await {
+                    Ok(()) => self.collect(0).await,
+                    e => e,
+                };
+                if let Err(e) = r {
+                    return Err(self.why(e).await);
+                }
                 self.sent.sort();
             }
             if !self.overwrite {
@@ -849,7 +908,9 @@ impl VfsWrite for Writer {
                 return self.s.put(&self.bucket, &self.key, data, self.overwrite).await;
             };
             let at = (self.bucket.as_str(), self.key.as_str());
-            self.s.end_parts(at, id, &self.sent, self.overwrite).await?;
+            if let Err(e) = self.s.end_parts(at, id, &self.sent, self.overwrite).await {
+                return Err(self.why(e).await);
+            }
             self.id = None;
             Ok(())
         })

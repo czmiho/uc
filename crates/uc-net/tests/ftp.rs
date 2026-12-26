@@ -375,10 +375,12 @@ fn jump_host_is_refused() {
     let o = tempfile::tempdir().unwrap();
     // Also an incomplete one: the user counts on a tunnel.
     for host in ["gate", ""] {
-        let jump = uc_vault::Jump { host: host.into(), ..Default::default() };
-        let c = Connection { jump: Some(jump), ..conn(1, Protocol::Ftp) };
-        let e = connect(&c, &options(o.path()), Script::new(true, &[])).err().unwrap();
-        assert_eq!(e.kind, K::Unsupported);
+        for protocol in Protocol::ALL.into_iter().filter(|p| !p.is_ssh()) {
+            let jump = uc_vault::Jump { host: host.into(), ..Default::default() };
+            let c = Connection { jump: Some(jump), ..conn(1, protocol) };
+            let e = connect(&c, &options(o.path()), Script::new(true, &[])).err().unwrap();
+            assert_eq!(e.kind, K::Unsupported, "{protocol:?}");
+        }
     }
 }
 

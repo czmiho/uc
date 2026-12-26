@@ -9,7 +9,7 @@ use crate::{
 use component::menu::ContextMenuExt as _;
 use parking_lot::Mutex;
 use std::{ffi::OsString, ops::Range, sync::Arc};
-use uc_core::{FileEntry, format, mask::Mask};
+use uc_core::{FileEntry, VfsPath, format, mask::Mask};
 use uc_ops::{
     Job, JobState, Start,
     sync::{Action, Side, SyncItem, SyncOptions, compare, execute},
@@ -17,6 +17,8 @@ use uc_ops::{
 
 struct SyncView {
     app: Entity<Commander>,
+    /// Where the panels were: relative paths begin there.
+    start: [VfsPath; 2],
     left: Side,
     right: Side,
     o: SyncOptions,
@@ -24,7 +26,7 @@ struct SyncView {
     paths: [Entity<InputState>; 2],
     mask: Entity<InputState>,
     /// What was marked in the panels.
-    marked: Vec<OsString>,
+    marked: [Vec<Vec<OsString>>; 2],
     items: Vec<SyncItem>,
     /// Rows on the screen, as indexes into `items`.
     shown: Vec<usize>,
@@ -70,13 +72,12 @@ pub fn open(a: &mut Commander, cx: &mut Context<Commander>) {
         Side { vfs, path }
     };
     let (left, right) = (side(0), side(1));
-    let mut marked: Vec<OsString> = Vec::new();
-    for i in [0, 1] {
-        let p = a.panel(i);
-        if p.selected_count() > 0 {
-            marked.extend(p.targets().into_iter().map(|e| e.name));
-        }
-    }
+    // Exact, since flat lists and results have files of many directories.
+    let marked: [Vec<Vec<OsString>>; 2] = [0, 1].map(|i| {
+        let (p, base) = (a.panel(i), a.place(i).1);
+        let marked = if p.selected_count() > 0 { p.targets() } else { Vec::new() };
+        marked.into_iter().filter_map(|e| e.path.relative_to(&base)).collect()
+    });
     crate::tool_window(&t!("cmd-sync-dirs"), 1040., 680., cx, move |window, cx| {
         cx.new(|cx| {
             let mask = cx.new(|cx| InputState::new(window, cx));
@@ -121,6 +122,7 @@ pub fn open(a: &mut Commander, cx: &mut Context<Commander>) {
             .detach();
             SyncView {
                 app,
+                start: [left.path.clone(), right.path.clone()],
                 left,
                 right,
                 o: SyncOptions::default(),
@@ -184,12 +186,16 @@ impl SyncView {
         }
         self.was_running = true;
         self.error = None;
-        for (s, i) in [&mut self.left, &mut self.right].into_iter().zip(&self.paths) {
-            let text = i.read(cx).value();
+        let sides = [&mut self.left, &mut self.right].into_iter().enumerate();
+        for ((n, s), i) in sides.zip(&self.paths) {
+            let (text, start) = (i.read(cx).value(), &self.start[n]);
             // A name that text cannot express stays as long as it is not touched.
-            if *text != s.path.to_string() {
-                s.path = parse_path(&text, &*s.vfs, &s.path);
-            }
+            // Others always start from the same place, also the second time.
+            s.path = if *text == start.to_string() {
+                start.clone()
+            } else {
+                parse_path(&text, &*s.vfs, start)
+            };
         }
         let mask = self.mask.read(cx).value().trim().to_string();
         self.o.mask = (!mask.is_empty()).then(|| Mask::parse(&mask));
@@ -360,10 +366,7 @@ impl SyncView {
         self.was_running = true;
         let title = t!("job-sync", left = l.path.to_string(), right = r.path.to_string());
         let options = self.app.read(cx).transfer_options();
-        let queue = [&l, &r]
-            .iter()
-            .find(|s| s.vfs.capabilities().remote)
-            .map_or("local".into(), |s| s.vfs.id());
+        let queue = uc_ops::queue_name(&[&l.vfs, &r.vfs]);
         let view = cx.weak_entity();
         self.job = Some(self.app.update(cx, |a, cx| {
             let job = a.jobs.submit(title, queue, Start::Now, move |ctx| {
@@ -620,7 +623,7 @@ impl Render for SyncView {
                         v.o.ignore_case = on;
                         v.outdated()
                     }))
-                    .when(!self.marked.is_empty(), |d| {
+                    .when(self.marked.iter().any(|m| !m.is_empty()), |d| {
                         let on = self.o.only.is_some();
                         d.child(flag("only-marked", t!("sync-only-marked"), on, cx, |v, on| {
                             v.o.only = on.then(|| v.marked.clone());

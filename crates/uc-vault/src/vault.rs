@@ -126,15 +126,20 @@ impl Vault {
         Ok(&self.open.as_ref().ok_or(VaultError::Locked)?.connections)
     }
 
-    /// Change the list and save it. When saving fails nothing has changed.
-    pub fn update<T>(
+    /// Change the list and save it. When `f` refuses or saving fails nothing has
+    /// changed.
+    pub fn update<T, E>(
         &mut self,
-        f: impl FnOnce(&mut Vec<Connection>) -> T,
-    ) -> Result<T, VaultError> {
+        f: impl FnOnce(&mut Vec<Connection>) -> Result<T, E>,
+    ) -> Result<Result<T, E>, VaultError> {
         self.touch();
         let o = self.open.as_mut().ok_or(VaultError::Locked)?;
         let old = o.connections.clone();
         let r = f(&mut o.connections);
+        if r.is_err() || o.connections == old {
+            o.connections = old;
+            return Ok(r);
+        }
         if let Err(e) = self.save() {
             if let Some(o) = &mut self.open {
                 o.connections = old;
@@ -158,6 +163,7 @@ impl Vault {
 
     fn save(&mut self) -> Result<(), VaultError> {
         let o = self.open.as_ref().ok_or(VaultError::Locked)?;
+        let _one = uc_core::config::lock(&self.file);
         // A second running instance: writing our list would drop its changes.
         match std::fs::read(&self.file) {
             Ok(now) if now != self.seen => return Err(VaultError::Changed),
