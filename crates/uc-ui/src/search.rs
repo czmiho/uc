@@ -448,8 +448,10 @@ impl SearchView {
         }
     }
 
+    /// Until everything found is also in the list: the job itself may have ended
+    /// since the last look, and the list would be used without its last files.
     fn running(&self) -> bool {
-        self.session.as_ref().is_some_and(|s| !s.job.state().is_finished())
+        self.session.is_some() && !self.complete
     }
 
     /// Take over what was found since the last look.
