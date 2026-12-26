@@ -2,8 +2,9 @@
 #
 #   1. Raise the version in Cargo.toml, commit.
 #   2. git tag v0.2.0 && git push origin v0.2.0
-#   3. The draft appears among the releases. Try the programs, look at the notes
-#      and publish it.
+#   3. The draft appears among the releases. Try the programs, write into the
+#      notes what is new, and publish it. The program shows the notes to those
+#      who have an older version.
 #
 # Started by hand, it only makes the packages, to be found at the run.
 name: Release

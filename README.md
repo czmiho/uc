@@ -78,6 +78,8 @@ the whole thing can be undone.
 - Tabs, branch view, directory tree, checksums, splitting and combining files,
   occupied space, permissions and owner of whole trees
 - Light and dark theme, your own shortcuts, a manual under F1
+- Tells you about a new version, by itself only if you allow it; nothing is
+  installed behind your back
 - **14 languages:** Bahasa Indonesia, Čeština, Deutsch, English, Español,
   Français, Italiano, Polski, Português (Brasil), Українська, हिन्दी, বাংলা,
   简体中文, 日本語

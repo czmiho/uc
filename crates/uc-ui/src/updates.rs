@@ -9,7 +9,7 @@ use uc_net::releases::{self, Release};
 
 /// `owner/name` on GitHub. Without it everything here is off: nothing is
 /// asked, and neither the menu nor the settings mention it.
-const REPOSITORY: Option<&str> = None;
+const REPOSITORY: Option<&str> = Some("czmiho/uc");
 
 pub const INSTALLED: &str = env!("CARGO_PKG_VERSION");
 const WEEK: i64 = 7 * 24 * 3600;
@@ -86,7 +86,9 @@ impl Commander {
                 // The user is doing something else, a dialog would be in the way.
                 let text = announcement(newest);
                 let found: Rc<[Release]> = found.into();
-                let note = Notification::info(text).id::<Release>().action(move |_, _, cx| {
+                let note = Notification::info(text).id::<Release>();
+                // It stays, the next one only comes in a week.
+                let note = note.autohide(false).action(move |_, _, cx| {
                     let found = found.clone();
                     Button::new("news").small().label(t!("version-news")).on_click(cx.listener(
                         move |n, _, window, cx| {

@@ -153,7 +153,8 @@ mod tests {
     #[test]
     #[ignore = "asks GitHub"]
     fn asks_github() {
-        let found = newer("BurntSushi/ripgrep", "13.0.0").unwrap();
-        assert!(found.len() > 3 && found.iter().all(|r| !r.notes.is_empty()));
+        let found = newer("czmiho/uc", "0.0.9").unwrap();
+        assert_eq!(found.last().unwrap().version, Version::new(0, 1, 0));
+        assert!(found.iter().all(|r| r.date.len() == 10));
     }
 }
