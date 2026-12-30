@@ -19,10 +19,6 @@ keys are those of Total Commander, so your fingers already know them. It is a
 native program written in Rust, drawn by the graphics card with
 [GPUI](https://www.gpui.rs/). No browser inside.
 
-> [!WARNING]
-> This is an early version. It has many automated tests on all three systems, but
-> few people have used it so far. Try it first on files that you have a copy of.
-
 ## Features
 
 ### One program on three systems
