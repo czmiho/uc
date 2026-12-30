@@ -9190,7 +9190,7 @@ checksum = "b6f5e870be6c3b371b77fe0ee0bafb859fa4964b4404c27de1d380043c4dda20"
 
 [[package]]
 name = "uc-app"
-version = "0.1.4"
+version = "0.1.5"
 dependencies = [
  "embed-resource",
  "uc-manual",
@@ -9199,7 +9199,7 @@ dependencies = [
 
 [[package]]
 name = "uc-archive"
-version = "0.1.4"
+version = "0.1.5"
 dependencies = [
  "bzip2",
  "encoding_rs",
@@ -9221,7 +9221,7 @@ dependencies = [
 
 [[package]]
 name = "uc-core"
-version = "0.1.4"
+version = "0.1.5"
 dependencies = [
  "criterion",
  "directories",
@@ -9237,7 +9237,7 @@ dependencies = [
 
 [[package]]
 name = "uc-i18n"
-version = "0.1.4"
+version = "0.1.5"
 dependencies = [
  "fluent-bundle",
  "parking_lot",
@@ -9248,7 +9248,7 @@ dependencies = [
 
 [[package]]
 name = "uc-import"
-version = "0.1.4"
+version = "0.1.5"
 dependencies = [
  "aes",
  "base64 0.22.1",
@@ -9266,7 +9266,7 @@ dependencies = [
 
 [[package]]
 name = "uc-io"
-version = "0.1.4"
+version = "0.1.5"
 dependencies = [
  "blake3",
  "crc32fast",
@@ -9287,7 +9287,7 @@ dependencies = [
 
 [[package]]
 name = "uc-manual"
-version = "0.1.4"
+version = "0.1.5"
 dependencies = [
  "uc-core",
  "uc-i18n",
@@ -9295,7 +9295,7 @@ dependencies = [
 
 [[package]]
 name = "uc-mrt"
-version = "0.1.4"
+version = "0.1.5"
 dependencies = [
  "jiff 1.1.1",
  "parking_lot",
@@ -9310,7 +9310,7 @@ dependencies = [
 
 [[package]]
 name = "uc-net"
-version = "0.1.4"
+version = "0.1.5"
 dependencies = [
  "base64 0.22.1",
  "bytes",
@@ -9343,7 +9343,7 @@ dependencies = [
 
 [[package]]
 name = "uc-ops"
-version = "0.1.4"
+version = "0.1.5"
 dependencies = [
  "blake3",
  "parking_lot",
@@ -9357,7 +9357,7 @@ dependencies = [
 
 [[package]]
 name = "uc-search"
-version = "0.1.4"
+version = "0.1.5"
 dependencies = [
  "blake3",
  "criterion",
@@ -9374,7 +9374,7 @@ dependencies = [
 
 [[package]]
 name = "uc-ui"
-version = "0.1.4"
+version = "0.1.5"
 dependencies = [
  "async-channel",
  "gpui-kit",
@@ -9398,7 +9398,7 @@ dependencies = [
 
 [[package]]
 name = "uc-vault"
-version = "0.1.4"
+version = "0.1.5"
 dependencies = [
  "argon2",
  "chacha20poly1305",
