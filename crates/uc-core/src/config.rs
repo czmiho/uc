@@ -36,6 +36,10 @@ pub struct Config {
     pub history: HistoryConfig,
     pub net: NetConfig,
     pub hotlist: Vec<HotDir>,
+    /// Ways to synchronize directories that the user has given a name.
+    pub sync: Vec<SyncPreset>,
+    /// Packer plugins of Total Commander.
+    pub plugins: Vec<PluginConfig>,
     /// Lock the connection vault after this many idle minutes; 0 never locks.
     pub vault_lock_minutes: u64,
     /// Ask GitHub about a new version once a week. Off until the user wants it.
@@ -62,6 +66,8 @@ impl Default for Config {
             history: HistoryConfig::default(),
             net: NetConfig::default(),
             hotlist: Vec::new(),
+            sync: Vec::new(),
+            plugins: Vec::new(),
             vault_lock_minutes: 15,
             check_updates: false,
         }
@@ -272,13 +278,50 @@ impl Default for IoConfig {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub struct HotDir {
     /// `Work/Projects` puts the entry into a submenu.
     pub name: String,
     /// As it is typed. What cannot be typed exactly is [`EXACT`] and the path
     /// as [`VfsPath::encode`] writes it.
     pub path: String,
+    /// Folder and name of the connection whose server the path is on.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub server: Option<[String; 2]>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct PluginConfig {
+    /// The `.wcx` or `.wcx64` file.
+    pub file: String,
+    /// `mht;mhtml`
+    pub extensions: String,
+    pub enabled: bool,
+}
+
+impl PluginConfig {
+    pub fn handles(&self, ext: &str) -> bool {
+        self.extensions
+            .split([';', ',', ' '])
+            .map(|e| e.trim_start_matches(['*', '.']))
+            .any(|e| !e.is_empty() && e.eq_ignore_ascii_case(ext))
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct SyncPreset {
+    pub name: String,
+    /// The server or the archive, empty for this computer, and the path.
+    pub left: [String; 2],
+    pub right: [String; 2],
+    pub mask: String,
+    pub subdirs: bool,
+    pub by_content: bool,
+    pub ignore_time: bool,
+    pub asymmetric: bool,
+    pub ignore_case: bool,
 }
 
 /// No file system has a path like that, not even Windows with its drives.
@@ -303,6 +346,13 @@ pub struct State {
     pub left: SideState,
     pub right: SideState,
     pub right_active: bool,
+    /// Share of the left panel in the width, half when missing.
+    pub split: Option<f32>,
+    /// Widths of the columns extension, size, date and attributes; 0 for the
+    /// usual one.
+    pub columns: [f32; 4],
+    /// The directory tree next to the panels.
+    pub tree: bool,
     pub command_history: Vec<String>,
     /// Visited directories, the last one first.
     pub recent_dirs: Vec<String>,
@@ -329,6 +379,11 @@ pub struct TabState {
     pub locked: bool,
     #[serde(default)]
     pub brief: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub thumbs: bool,
+    /// Where a locked tab returns.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub home: Option<String>,
 }
 
 /// `UC_CONFIG_DIR` overrides the location (portable installs, tests).
@@ -339,6 +394,17 @@ pub fn config_dir() -> PathBuf {
     match ProjectDirs::from("win", "miho", "ultimatecommander") {
         Some(p) => p.config_dir().to_path_buf(),
         None => PathBuf::from(".ultimatecommander"),
+    }
+}
+
+/// For what programs make themselves and nobody edits.
+pub fn data_dir() -> PathBuf {
+    if std::env::var_os("UC_CONFIG_DIR").is_some_and(|d| !d.is_empty()) {
+        return config_dir();
+    }
+    match ProjectDirs::from("win", "miho", "ultimatecommander") {
+        Some(p) => p.data_local_dir().to_path_buf(),
+        None => config_dir(),
     }
 }
 
@@ -578,7 +644,7 @@ mod tests {
     fn two_running_copies_keep_the_changes_of_each_other() {
         let d = tempfile::tempdir().unwrap();
         let f = d.path().join("config.toml");
-        let hot = |n: &str| HotDir { name: n.into(), path: format!("/{n}") };
+        let hot = |n: &str| HotDir { name: n.into(), path: format!("/{n}"), server: None };
         let mut first = Config { hotlist: vec![hot("a")], ..Default::default() };
         save(&f, &first).unwrap();
         let mut second = first.clone();
@@ -640,7 +706,7 @@ mod tests {
                     let mut stored = Shared::new(f, &c);
                     for i in 0..5 {
                         let name = format!("{who}{i}");
-                        c.hotlist.push(HotDir { path: format!("/{name}"), name });
+                        c.hotlist.push(HotDir { path: format!("/{name}"), name, server: None });
                         stored.save(&mut c).unwrap();
                     }
                 });
@@ -663,10 +729,10 @@ mod tests {
         let odd: PathBuf =
             <OsString as std::os::windows::ffi::OsStringExt>::from_wide(&[0x5c, 0xd800]).into();
         for p in [PathBuf::from("/a "), odd] {
-            let h = HotDir { name: String::new(), path: HotDir::text(&p) };
+            let h = HotDir { name: String::new(), path: HotDir::text(&p), server: None };
             assert_eq!(h.exact(), Some(VfsPath::local(&p)), "{}", h.path);
         }
-        let typed = HotDir { name: String::new(), path: "~/x".into() };
+        let typed = HotDir { name: String::new(), path: "~/x".into(), server: None };
         assert_eq!(typed.exact(), None);
     }
 
@@ -692,7 +758,7 @@ mod tests {
         assert_eq!(load::<Config>(&f).unwrap(), Config::default());
         let mut c = Config { language: "cs-CZ".into(), ..Default::default() };
         c.keys.overrides.insert("copy".into(), vec!["ctrl+y".into()]);
-        c.hotlist.push(HotDir { name: "A".into(), path: "/a".into() });
+        c.hotlist.push(HotDir { name: "A".into(), path: "/a".into(), server: None });
         c.view.colors.push(TypeColor { mask: "*.zip".into(), color: "#7a2fa0".into() });
         c.startup = Startup { fixed: true, left: "~/x".into(), right: String::new() };
         (c.theme, c.view.sizes) = (ThemeChoice::System, SizeStyle::Auto);

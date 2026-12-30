@@ -673,7 +673,7 @@ fn failed_source_removal_does_not_copy_twice() {
 fn structure_and_rename_to() {
     let e = env();
     put(&e.a, SAMPLE);
-    let flat = walk::flat(&LocalVfs, &VfsPath::local(&e.a), &|| Ok(())).unwrap();
+    let flat = walk::flat(&LocalVfs, &VfsPath::local(&e.a), None, &|| Ok(())).unwrap();
     assert_eq!(
         flat.iter().filter_map(|e| e.label.clone()).collect::<Vec<_>>(),
         ["d/x/deep.txt", "d/y.txt", "top.txt"]
@@ -1222,6 +1222,12 @@ fn onto_itself() {
                 let mut t = transfer(&e.a, &to, mv);
                 t.options.conflict = policy;
                 let _ = run(&t, |_| Answer::Skip);
+                // A copy next to the original gets another name.
+                let copy = e.a.join("d (2)");
+                if policy == ConflictPolicy::AutoRename && !mv && to == e.a {
+                    assert_eq!(tree(&copy), tree(&e.a.join("d")));
+                    std::fs::remove_dir_all(&copy).unwrap();
+                }
                 assert_eq!(tree(&e.a), before, "{policy:?} {mv} {to:?}");
             }
             // A single link.
@@ -1598,6 +1604,64 @@ impl Vfs for OneDenied {
         }
         LocalVfs.set_mode(p, m)
     }
+}
+
+/// The same server through a proxy and without it.
+struct Way(&'static str);
+
+impl Vfs for Way {
+    fn id(&self) -> String {
+        self.0.into()
+    }
+    fn address(&self, p: &VfsPath) -> Option<String> {
+        Some(format!("server{p}"))
+    }
+    fn capabilities(&self) -> VfsCapabilities {
+        LocalVfs.capabilities()
+    }
+    fn root(&self) -> VfsPath {
+        LocalVfs.root()
+    }
+    fn read_dir(&self, p: &VfsPath) -> VfsResult<Vec<FileEntry>> {
+        LocalVfs.read_dir(p)
+    }
+    fn symlink_metadata(&self, p: &VfsPath) -> VfsResult<FileMetadata> {
+        // Servers do not identify files.
+        LocalVfs.symlink_metadata(p).map(|m| FileMetadata { id: None, ..m })
+    }
+    fn open_read(&self, p: &VfsPath, at: u64) -> VfsResult<Box<dyn Read + Send>> {
+        LocalVfs.open_read(p, at)
+    }
+    fn create(&self, p: &VfsPath, o: CreateOptions) -> VfsResult<Box<dyn VfsWrite>> {
+        LocalVfs.create(p, o)
+    }
+    fn remove_file(&self, p: &VfsPath) -> VfsResult<()> {
+        LocalVfs.remove_file(p)
+    }
+    fn rename(&self, from: &VfsPath, to: &VfsPath, overwrite: bool) -> VfsResult<()> {
+        LocalVfs.rename(from, to, overwrite)
+    }
+    fn set_modified(&self, p: &VfsPath, t: SystemTime) -> VfsResult<()> {
+        LocalVfs.set_modified(p, t)
+    }
+}
+
+#[test]
+fn nothing_moves_onto_itself_in_two_ways() {
+    let e = env();
+    put(&e.a, &[("f", "the only one")]);
+    fs::create_dir(e.a.join("empty")).unwrap();
+    let dir = VfsPath::local(&e.a);
+    for n in ["f", "empty"] {
+        let mut t = transfer(&e.a, &e.a, true);
+        (t.src, t.dst) = (Arc::new(Way("direct")), Arc::new(Way("proxy>direct")));
+        t.items = list(&*t.src, &dir);
+        t.items.retain(|i| i.name == n);
+        t.options.conflict = ConflictPolicy::Overwrite;
+        let _ = t.run(&JobCtx::detached(|_| Answer::Skip));
+        assert!(e.a.join(n).exists(), "{n}");
+    }
+    assert_eq!(fs::read(e.a.join("f")).unwrap(), b"the only one");
 }
 
 /// Nobody would read what a server has copied by itself.

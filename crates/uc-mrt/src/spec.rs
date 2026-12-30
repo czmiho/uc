@@ -1,4 +1,7 @@
-use crate::mask::{Mask, words};
+use crate::{
+    data::Data,
+    mask::{Mask, words},
+};
 use regex::{Captures, Regex, RegexBuilder};
 use serde::{Deserialize, Serialize};
 use std::time::SystemTime;
@@ -13,6 +16,8 @@ pub struct Item {
     pub parent: String,
     pub grandparent: String,
     pub modified: Option<SystemTime>,
+    /// Only read when it is needed.
+    pub data: Data,
 }
 
 impl Item {
@@ -37,6 +42,7 @@ impl Item {
             parent: of(dir.as_ref()),
             grandparent: of(dir.as_ref().and_then(|d| d.parent()).as_ref()),
             modified: e.meta.modified,
+            data: Data::default(),
         }
     }
 }
@@ -106,6 +112,10 @@ pub struct Presets {
 }
 
 impl Spec {
+    pub fn needs_data(&self) -> bool {
+        [&self.name, &self.ext].iter().any(|m| Mask::parse(m).is_ok_and(|m| m.needs_data()))
+    }
+
     /// New names in the order of `items`, which also drives the counter.
     pub fn names(&self, items: &[Item]) -> Result<Vec<String>, String> {
         let name = Mask::parse(&self.name).map_err(|e| e.to_string())?;
@@ -219,7 +229,14 @@ mod tests {
             .iter()
             .map(|n| {
                 let (stem, ext) = split_extension(n);
-                Item { stem, ext, parent: "P".into(), grandparent: "G".into(), modified: None }
+                Item {
+                    stem,
+                    ext,
+                    parent: "P".into(),
+                    grandparent: "G".into(),
+                    modified: None,
+                    data: Data::default(),
+                }
             })
             .collect();
         s.names(&items).unwrap()

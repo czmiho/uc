@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 use uc_core::{FileEntry, FileKind};
 
 #[cfg(all(unix, not(target_os = "macos")))]
-mod freedesktop;
+pub(crate) mod freedesktop;
 #[cfg(all(unix, not(target_os = "macos")))]
 use freedesktop as system;
 

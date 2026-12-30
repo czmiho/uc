@@ -20,6 +20,12 @@ doc="$root/usr/share/doc/$name"
 install -Dm755 "$out/uc" "$root/usr/bin/uc"
 install -Dm644 packaging/linux/$id.desktop -t "$root/usr/share/applications"
 install -Dm644 packaging/linux/$id.svg -t "$root/usr/share/icons/hicolor/scalable/apps"
+# Built on Windows by packaging/windows/plugin-host.ps1. Without them the program
+# only says that it cannot use plugins.
+hosts=("$out"/../plugin-host/*.exe)
+if [ -e "${hosts[0]}" ]; then
+    install -Dm644 "${hosts[@]}" -t "$root/usr/lib/$name"
+fi
 install -Dm644 "$out"/manual/* -t "$doc/manual"
 install -Dm644 LICENSE LICENSE-GPL-3.0 -t "$doc"
 python3 packaging/third-party.py "$(rustc -vV | sed -n 's/^host: //p')" >"$doc/THIRD-PARTY"
@@ -36,6 +42,7 @@ License: GPL-3.0-or-later
 Requires: libwayland-client.so.0()(64bit) libwayland-egl.so.1()(64bit) libEGL.so.1()(64bit)
 Requires: font(dejavusans) font(dejavusansmono) hicolor-icon-theme xdg-utils
 Recommends: libvulkan.so.1()(64bit) polkit
+Suggests: wine
 %description
 $about
 %install
@@ -45,6 +52,7 @@ cp -r "$root/." "%{buildroot}"
 /usr/share/applications/$id.desktop
 /usr/share/icons/hicolor/scalable/apps/$id.svg
 /usr/share/doc/$name
+$([ -d "$root/usr/lib/$name" ] && echo "/usr/lib/$name")
 SPEC
 rpmbuild -bb --quiet --define "_topdir $tmp/rpm" --define "_dbpath $tmp/rpm/db" --define "_rpmdir $out" \
   --define "_rpmfilename %{NAME}-%{VERSION}-%{RELEASE}.%{ARCH}.rpm" \
@@ -72,6 +80,7 @@ Priority: optional
 Installed-Size: $(du -sk "$root/usr" | cut -f1)
 Depends: $libraries, libwayland-client0, libwayland-egl1, libegl1, fonts-dejavu-core, hicolor-icon-theme, xdg-utils
 Recommends: libvulkan1, mesa-vulkan-drivers, pkexec | policykit-1
+Suggests: wine
 Description: $summary
  $about
 CONTROL

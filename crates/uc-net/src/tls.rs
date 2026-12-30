@@ -1,16 +1,21 @@
 //! TLS for FTPS: system root certificates plus those the user accepted.
 
-use crate::{HostCheck, HostKind, NetOptions, Prompter};
+use crate::{
+    Ask, AskKind, Field, HostCheck, HostKind, NetOptions, Prompter, ssh_config::expand_home,
+};
 use rustls::{
     ClientConfig, DigitallySignedStruct, Error, RootCertStore, SignatureScheme,
     client::{
         ClientSessionStore, Resumption, WebPkiServerVerifier,
         danger::{HandshakeSignatureValid, ServerCertVerified, ServerCertVerifier},
     },
-    pki_types::{CertificateDer, ServerName, UnixTime},
+    pki_types::{
+        CertificateDer, PrivateKeyDer, PrivatePkcs8KeyDer, ServerName, UnixTime, pem::PemObject,
+    },
 };
 use std::{collections::HashSet, fmt, io::Write, path::PathBuf, sync::Arc};
-use uc_core::{VfsError, VfsResult};
+use uc_core::{VfsError, VfsErrorKind as Kind, VfsResult};
+use uc_vault::Connection;
 
 struct Verifier {
     /// `None` when the system has no usable roots: then everything is asked.
@@ -168,12 +173,71 @@ pub fn strict() -> VfsResult<ClientConfig> {
         .with_no_client_auth())
 }
 
-pub fn config(
-    host: &str,
-    port: u16,
-    o: &NetOptions,
-    prompter: Arc<dyn Prompter>,
-) -> VfsResult<Tls> {
+type Identity = (Vec<CertificateDer<'static>>, PrivateKeyDer<'static>);
+
+/// The certificate that the user shows to the server.
+fn identity(c: &Connection, prompter: &Arc<dyn Prompter>) -> VfsResult<Option<Identity>> {
+    if c.certificate.is_empty() {
+        return Ok(None);
+    }
+    let f = expand_home(&c.certificate);
+    let bad = |m: &str| VfsError::new(Kind::InvalidInput, m).at(f.display());
+    let pem = std::fs::read(&f).map_err(|e| VfsError::from(e).at(f.display()))?;
+    let certs: Vec<_> = CertificateDer::pem_slice_iter(&pem).filter_map(|c| c.ok()).collect();
+    if certs.is_empty() {
+        return Err(bad("there is no certificate in PEM format in this file"));
+    }
+    if let Ok(key) = PrivateKeyDer::from_pem_slice(&pem) {
+        return Ok(Some((certs, key)));
+    }
+    let text = String::from_utf8_lossy(&pem);
+    let (start, end) =
+        ("-----BEGIN ENCRYPTED PRIVATE KEY-----", "-----END ENCRYPTED PRIVATE KEY-----");
+    let block = text
+        .find(start)
+        .and_then(|a| Some(&text[a..a + text[a..].find(end)? + end.len()]))
+        .ok_or_else(|| bad("there is no usable private key in this file"))?;
+    let (_, der) =
+        pkcs8::SecretDocument::from_pem(block).map_err(|_| bad("the private key is damaged"))?;
+    let key = pkcs8::EncryptedPrivateKeyInfoRef::try_from(der.as_bytes())
+        .map_err(|_| bad("the private key is damaged"))?;
+    use pkcs8::pkcs5::Error as E;
+    let mut pass = c.passphrase.clone();
+    for attempt in 0..4 {
+        let known = (!pass.is_empty()).then(|| key.decrypt(pass.expose()));
+        match known {
+            Some(Ok(k)) => {
+                let k = PrivatePkcs8KeyDer::from(k.as_bytes().to_vec());
+                return Ok(Some((certs, k.into())));
+            }
+            // No other passphrase would help.
+            Some(Err(pkcs8::Error::EncryptedPrivateKey(
+                E::NoPbes1CryptSupport
+                | E::UnsupportedAlgorithm { .. }
+                | E::AlgorithmParametersInvalid { .. },
+            ))) => {
+                return Err(bad("the private key is encrypted in a way that is not supported; \
+                     openssl pkcs8 -topk8 -v2 aes256 converts it"));
+            }
+            _ => {}
+        }
+        if attempt == 3 {
+            break;
+        }
+        let ask = Ask {
+            kind: AskKind::Passphrase(f.display().to_string()),
+            target: c.host.clone(),
+            fields: vec![Field { label: "Passphrase".into(), echo: false }],
+            retry: attempt > 0,
+        };
+        let a = prompter.ask(&ask).ok_or_else(VfsError::cancelled)?;
+        pass = a.into_iter().next().unwrap_or_default();
+    }
+    Err(VfsError::new(Kind::Auth, "wrong passphrase").at(f.display()))
+}
+
+pub fn config(c: &Connection, o: &NetOptions, prompter: Arc<dyn Prompter>) -> VfsResult<Tls> {
+    let identity = identity(c, &prompter)?;
     let (provider, roots) = basics();
     let system =
         WebPkiServerVerifier::builder_with_provider(Arc::new(roots), provider.clone()).build().ok();
@@ -186,8 +250,8 @@ pub fn config(
     let v = Arc::new(Verifier {
         system,
         provider: provider.clone(),
-        host: host.into(),
-        port,
+        host: c.host.clone(),
+        port: c.port(),
         file: o.trusted_certificates.clone(),
         accepted: parking_lot::Mutex::new(accepted),
         prompter,
@@ -197,9 +261,13 @@ pub fn config(
             .with_protocol_versions(versions)
             .map_err(|e| VfsError::io(e.to_string()))?
             .dangerous()
-            .with_custom_certificate_verifier(v.clone())
-            .with_no_client_auth();
-        VfsResult::Ok(c)
+            .with_custom_certificate_verifier(v.clone());
+        match &identity {
+            None => Ok(c.with_no_client_auth()),
+            Some((certs, key)) => c
+                .with_client_auth_cert(certs.clone(), key.clone_key())
+                .map_err(|e| VfsError::new(Kind::InvalidInput, format!("the certificate: {e}"))),
+        }
     };
     Ok(Tls { any: config(rustls::ALL_VERSIONS)?, old: config(&[&rustls::version::TLS12])? })
 }

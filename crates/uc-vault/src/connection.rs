@@ -38,10 +38,12 @@ pub enum Protocol {
     S3Http,
     WebDav,
     WebDavHttp,
+    GoogleDrive,
+    OneDrive,
 }
 
 impl Protocol {
-    pub const ALL: [Self; 9] = [
+    pub const ALL: [Self; 11] = [
         Self::Sftp,
         Self::Scp,
         Self::Ftp,
@@ -51,18 +53,24 @@ impl Protocol {
         Self::S3Http,
         Self::WebDav,
         Self::WebDavHttp,
+        Self::GoogleDrive,
+        Self::OneDrive,
     ];
     pub fn default_port(self) -> u16 {
         match self {
             Self::Sftp | Self::Scp => 22,
             Self::Ftp | Self::FtpsExplicit => 21,
             Self::FtpsImplicit => 990,
-            Self::S3 | Self::WebDav => 443,
+            Self::S3 | Self::WebDav | Self::GoogleDrive | Self::OneDrive => 443,
             Self::S3Http | Self::WebDavHttp => 80,
         }
     }
     pub fn is_ssh(self) -> bool {
         matches!(self, Self::Sftp | Self::Scp)
+    }
+    /// With certificates.
+    pub fn is_tls(self) -> bool {
+        matches!(self, Self::FtpsExplicit | Self::FtpsImplicit | Self::S3 | Self::WebDav)
     }
     pub fn is_ftp(self) -> bool {
         matches!(self, Self::Ftp | Self::FtpsExplicit | Self::FtpsImplicit)
@@ -72,6 +80,10 @@ impl Protocol {
     }
     pub fn is_webdav(self) -> bool {
         matches!(self, Self::WebDav | Self::WebDavHttp)
+    }
+    /// Has no server to fill in; the user signs in with a browser.
+    pub fn is_cloud(self) -> bool {
+        matches!(self, Self::GoogleDrive | Self::OneDrive)
     }
     pub fn name(self) -> &'static str {
         [
@@ -84,10 +96,15 @@ impl Protocol {
             "S3 (HTTP)",
             "WebDAV",
             "WebDAV (HTTP)",
+            "Google Drive",
+            "OneDrive",
         ][self as usize]
     }
     pub fn scheme(self) -> &'static str {
-        ["sftp", "scp", "ftp", "ftpes", "ftps", "s3", "s3+http", "davs", "dav"][self as usize]
+        [
+            "sftp", "scp", "ftp", "ftpes", "ftps", "s3", "s3+http", "davs", "dav", "gdrive",
+            "onedrive",
+        ][self as usize]
     }
 }
 
@@ -115,6 +132,41 @@ impl Jump {
     }
 }
 
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ProxyKind {
+    #[default]
+    Socks5,
+    /// With `CONNECT`.
+    Http,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Proxy {
+    pub kind: ProxyKind,
+    pub host: String,
+    /// 0: the usual one.
+    pub port: u16,
+    pub user: String,
+    #[serde(skip_serializing_if = "Secret::is_empty")]
+    pub password: Secret,
+}
+
+impl Proxy {
+    pub fn port(&self) -> u16 {
+        match (self.port, self.kind) {
+            (0, ProxyKind::Socks5) => 1080,
+            (0, ProxyKind::Http) => 8080,
+            (p, _) => p,
+        }
+    }
+    /// `host:port`
+    pub fn address(&self) -> String {
+        Jump { host: self.host.clone(), port: self.port, ..Default::default() }.address()
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Connection {
@@ -139,12 +191,25 @@ pub struct Connection {
     /// FTP: convert line ends of text files.
     pub ascii: bool,
     pub jump: Option<Jump>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub proxy: Option<Proxy>,
+    /// TLS: a PEM file with the certificate of the user and its key.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub certificate: String,
     /// S3: the bucket, empty for all of them. WebDAV: path on the server.
+    /// OneDrive: the directory (tenant) of an organization, empty for any.
     pub location: String,
     /// S3 only.
     pub region: String,
     /// S3: `bucket.host/key` instead of `host/bucket/key`.
     pub bucket_in_host: bool,
+    /// Clouds: the application that the user has registered for this program.
+    pub client_id: String,
+    #[serde(skip_serializing_if = "Secret::is_empty")]
+    pub client_secret: Secret,
+    /// What the user got by signing in. With it no password is needed.
+    #[serde(skip_serializing_if = "Secret::is_empty")]
+    pub token: Secret,
     /// Bytes per second, 0 is unlimited.
     pub speed_limit: u64,
 }
@@ -167,9 +232,14 @@ impl Default for Connection {
             passive: true,
             ascii: false,
             jump: None,
+            proxy: None,
+            certificate: String::new(),
             location: String::new(),
             region: String::new(),
             bucket_in_host: false,
+            client_id: String::new(),
+            client_secret: Secret::default(),
+            token: Secret::default(),
             speed_limit: 0,
         }
     }
@@ -191,6 +261,9 @@ impl Connection {
         self.url_of(if self.protocol.is_s3() { "" } else { &self.user })
     }
     fn url_of(&self, user: &str) -> String {
+        if self.protocol.is_cloud() {
+            return format!("{}://{user}", self.protocol.scheme());
+        }
         let user = if user.is_empty() { String::new() } else { format!("{user}@") };
         let port = if self.port() == self.protocol.default_port() {
             String::new()
@@ -225,6 +298,10 @@ impl Connection {
             ("http", _) => Protocol::WebDavHttp,
             (s, p) => Protocol::ALL.into_iter().find(|p| p.scheme() == s).unwrap_or(p),
         };
+        // There is no server in it.
+        if self.protocol.is_cloud() {
+            return;
+        }
         let decode = |s: &str| {
             percent_encoding::percent_decode_str(s).decode_utf8_lossy().trim().to_string()
         };
@@ -266,8 +343,13 @@ impl Connection {
         let mut c = self.clone();
         c.password = Secret::default();
         c.passphrase = Secret::default();
+        c.client_secret = Secret::default();
+        c.token = Secret::default();
         if let Some(j) = &mut c.jump {
             j.password = Secret::default();
+        }
+        if let Some(p) = &mut c.proxy {
+            p.password = Secret::default();
         }
         c
     }

@@ -47,8 +47,56 @@ enum Content {
     Loading,
     /// With the file as it was when it was opened.
     File(Box<Viewer>, Paint, LocalCopy, FileMetadata),
-    Image(Arc<Image>),
+    Image(Shown),
     Message(String),
+}
+
+/// A picture on the screen.
+struct Shown {
+    /// Can be turned.
+    pixels: Option<Arc<RenderImage>>,
+    /// Moving pictures and drawings.
+    other: Option<Arc<Image>>,
+    /// Width and height, when they are known.
+    size: Option<[u32; 2]>,
+    bytes: u64,
+}
+
+/// Graphics cards do not take larger ones.
+const LONGEST: u32 = 8192;
+const LARGEST_ZOOM: f32 = 32.;
+
+impl Shown {
+    fn new(format: ImageFormat, data: Vec<u8>) -> Self {
+        let (bytes, at) = (data.len() as u64, || std::io::Cursor::new(&data));
+        let still = !matches!(format, ImageFormat::Svg | ImageFormat::Gif);
+        let decode = || crate::thumbs::decode(image::ImageReader::new(at()), LONGEST);
+        // Damaged files must not end the program.
+        let decode = || std::panic::catch_unwind(std::panic::AssertUnwindSafe(decode)).ok()?;
+        if let Some((pixels, size)) = still.then(decode).flatten() {
+            return Self { pixels: Some(pixels), other: None, size: Some(size), bytes };
+        }
+        let size = image::ImageReader::new(at()).with_guessed_format().ok();
+        let size = size.and_then(|r| r.into_dimensions().ok()).map(|(w, h)| [w, h]);
+        let other = Some(Arc::new(Image::from_bytes(format, data)));
+        Self { pixels: None, other, size, bytes }
+    }
+
+    fn turned(&self, right: bool) -> Option<Self> {
+        let old = self.pixels.as_ref()?;
+        let size = old.size(0);
+        let (w, h) = (size.width.0 as u32, size.height.0 as u32);
+        let data = image::ImageBuffer::<image::Rgba<u8>, _>::from_raw(w, h, old.as_bytes(0)?)?;
+        let turn = if right { image::imageops::rotate90 } else { image::imageops::rotate270 };
+        let new = Arc::new(RenderImage::new(vec![image::Frame::new(turn(&data))]));
+        let size = self.size.map(|[w, h]| [h, w]);
+        Some(Self { pixels: Some(new), other: None, size, bytes: self.bytes })
+    }
+
+    fn source(&self) -> Option<ImageSource> {
+        let pixels = self.pixels.clone().map(ImageSource::from);
+        pixels.or_else(|| self.other.clone().map(ImageSource::from))
+    }
 }
 
 pub struct Lister {
@@ -64,6 +112,11 @@ pub struct Lister {
     embedded: bool,
     wrap: bool,
     shift: f32,
+    /// Of a picture; `None` when it fits the window.
+    zoom: Option<f32>,
+    pan: ScrollHandle,
+    /// Where the mouse took hold of the picture.
+    held: Option<Point<Pixels>>,
     focus: FocusHandle,
     area: Rc<Cell<Bounds<Pixels>>>,
     lines: Vec<ViewLine>,
@@ -184,7 +237,7 @@ fn load(ctx: &JobCtx, vfs: &VfsRef, e: &FileEntry, how: How) -> VfsResult<Conten
     {
         let mut b = Vec::new();
         src.take(MAX_IMAGE).read_to_end(&mut b)?;
-        return Ok(Content::Image(Arc::new(Image::from_bytes(f, b))));
+        return Ok(Content::Image(Shown::new(f, b)));
     }
     let mut v = Viewer::new(src)?;
     v.mode = how.mode.unwrap_or(v.mode);
@@ -253,6 +306,9 @@ impl Lister {
             embedded: true,
             wrap: false,
             shift: 0.,
+            zoom: None,
+            pan: ScrollHandle::new(),
+            held: None,
             focus: cx.focus_handle(),
             area: Rc::default(),
             lines: Vec::new(),
@@ -260,6 +316,14 @@ impl Lister {
             asked: None,
             found: None,
             selection: None,
+        }
+    }
+
+    #[cfg(test)]
+    pub fn size(&self) -> Option<u64> {
+        match &self.content {
+            Content::File(v, ..) => Some(v.size),
+            _ => None,
         }
     }
 
@@ -278,7 +342,7 @@ impl Lister {
         if same && self.embedded {
             return;
         }
-        (self.found, self.selection, self.shift) = (None, None, 0.);
+        (self.found, self.selection, self.shift, self.zoom) = (None, None, 0., None);
         (self.vfs, self.entry) = match file {
             Some((v, e)) => (Some(v), Some(e)),
             None => (None, None),
@@ -295,7 +359,7 @@ impl Lister {
     ) {
         self.request += 1;
         self.work = Work::default();
-        self.content = Content::Nothing;
+        self.replace(Content::Nothing, window, cx);
         cx.notify();
         let (Some(vfs), Some(e)) = (self.vfs.clone(), self.entry.clone()) else { return };
         self.content = Content::Loading;
@@ -314,6 +378,85 @@ impl Lister {
             });
         })
         .detach();
+    }
+
+    fn replace(&mut self, new: Content, window: &mut Window, cx: &mut Context<Self>) {
+        let old = std::mem::replace(&mut self.content, new);
+        if let Content::Image(Shown { pixels: Some(p), .. }) = old {
+            // The graphics card has a copy.
+            cx.drop_image(p, Some(window));
+        }
+    }
+
+    fn turn(&mut self, right: bool, window: &mut Window, cx: &mut Context<Self>) {
+        if let Content::Image(i) = &self.content
+            && let Some(new) = i.turned(right)
+        {
+            self.replace(Content::Image(new), window, cx);
+            cx.notify();
+        }
+    }
+
+    /// It can be made larger, and turned. Others are drawn by the system as they
+    /// are.
+    fn picture(&self) -> (bool, bool) {
+        match &self.content {
+            Content::Image(i) => (i.size.is_some(), i.pixels.is_some()),
+            _ => (false, false),
+        }
+    }
+
+    /// How large the picture is now against its own size.
+    fn scale(&self) -> f32 {
+        let Content::Image(Shown { size: Some([w, h]), .. }) = &self.content else { return 1. };
+        let area = self.area.get().size;
+        let fit = (area.width / px(*w as f32)).min(area.height / px(*h as f32));
+        self.zoom.unwrap_or(fit.clamp(0.001, 1.))
+    }
+
+    fn set_zoom(&mut self, zoom: Option<f32>, cx: &mut Context<Self>) {
+        let old = self.scale();
+        self.zoom = zoom.map(|z| z.clamp(0.02, LARGEST_ZOOM));
+        // What is in the middle stays there.
+        let (by, area) = (self.scale() / old, self.area.get().size);
+        let at = self.pan.offset();
+        let middle = |o: Pixels, a: Pixels| (o - a / 2.) * by + a / 2.;
+        let to = point(middle(at.x, area.width), middle(at.y, area.height));
+        self.pan.set_offset(point(to.x.min(px(0.)), to.y.min(px(0.))));
+        cx.notify();
+    }
+
+    fn move_picture(&mut self, by: Point<Pixels>, cx: &mut Context<Self>) {
+        let (to, max) = (self.pan.offset() + by, self.pan.max_offset());
+        let limit = |v: Pixels, max: Pixels| v.max(-max).min(px(0.));
+        self.pan.set_offset(point(limit(to.x, max.x), limit(to.y, max.y)));
+        cx.notify();
+    }
+
+    /// Keys that mean something else for a picture. False for all others.
+    fn image_key(&mut self, key: &str, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        if !matches!(self.content, Content::Image(_)) {
+            return false;
+        }
+        let page = self.area.get().size.height - px(40.);
+        let by = |x: Pixels, y: Pixels| point(x, y);
+        let zero = px(0.);
+        match key {
+            "+" | "=" | "add" => self.set_zoom(Some(self.scale() * 1.25), cx),
+            "-" | "subtract" => self.set_zoom(Some(self.scale() / 1.25), cx),
+            "0" => self.set_zoom(Some(1.), cx),
+            "f" => self.set_zoom(None, cx),
+            "r" => self.turn(true, window, cx),
+            "l" => self.turn(false, window, cx),
+            "down" => self.move_picture(by(zero, px(-60.)), cx),
+            "up" => self.move_picture(by(zero, px(60.)), cx),
+            "right" => self.move_picture(by(px(-60.), zero), cx),
+            "left" => self.move_picture(by(px(60.), zero), cx),
+            "pagedown" => self.move_picture(by(zero, -page), cx),
+            "pageup" => self.move_picture(by(zero, page), cx),
+            _ => return false,
+        }
+        true
     }
 
     fn page(&self) -> usize {
@@ -468,9 +611,25 @@ impl Lister {
                         l.wrap = !l.wrap;
                         cx.notify();
                     })),
+                    None,
+                    Some((t!("image-larger"), "+", false, |l, w, cx| {
+                        l.image_key("+", w, cx);
+                    })),
+                    Some((t!("image-smaller"), "−", false, |l, w, cx| {
+                        l.image_key("-", w, cx);
+                    })),
+                    Some((t!("image-original"), "0", self.zoom == Some(1.), |l, w, cx| {
+                        l.image_key("0", w, cx);
+                    })),
+                    Some((t!("image-fit"), "F", image && self.zoom.is_none(), |l, w, cx| {
+                        l.image_key("f", w, cx);
+                    })),
+                    Some((t!("image-left"), "L", false, |l, w, cx| l.turn(false, w, cx))),
+                    Some((t!("image-right"), "R", false, |l, w, cx| l.turn(true, w, cx))),
                 ],
             ),
         ];
+        let (zooms, turns) = self.picture();
         let this = cx.entity();
         let button =
             |id: &'static str, label: String| Button::new(id).ghost().xsmall().label(label);
@@ -491,7 +650,12 @@ impl Lister {
                             .child(label.clone())
                             .child(div().opacity(0.6).child(key))
                     };
-                    let item = PopupMenuItem::element(row).checked(on);
+                    let off = match key {
+                        "+" | "−" | "0" | "F" => !zooms,
+                        "L" | "R" => !turns,
+                        _ => false,
+                    };
+                    let item = PopupMenuItem::element(row).checked(on).disabled(off);
                     menu = menu.item(item.on_click(move |_, window, cx| {
                         this.update(cx, |l, cx| {
                             l.focus.focus(window, cx);
@@ -646,6 +810,9 @@ impl Lister {
     fn key(&mut self, e: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         let k = &e.keystroke;
         let ctrl = k.modifiers.secondary(cx);
+        if !ctrl && self.image_key(&k.key, window, cx) {
+            return cx.stop_propagation();
+        }
         match k.key.as_str() {
             "escape" | "q" => window.remove_window(),
             "down" => self.viewer(cx, |v, _| v.scroll(1)),
@@ -733,7 +900,7 @@ impl Lister {
 impl Render for Lister {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let c = colors(cx);
-        let area = self.area.clone();
+        let (area, me) = (self.area.clone(), cx.entity_id());
         // The first frame does not know its size yet.
         let height = match self.area.get().size.height {
             h if h > px(0.) => h,
@@ -741,17 +908,40 @@ impl Render for Lister {
         };
         let count = (height / LINE) as usize + 2;
         let mut status = self.entry.as_ref().map(|e| e.display_name()).unwrap_or_default();
+        let scale = self.scale();
         let mut thumb = None;
         let body = match &mut self.content {
             Content::Nothing => div(),
             Content::Loading => div().p_4().text_color(c.dim).child(t!("loading")),
             Content::Message(m) => div().p_4().text_color(c.error).child(m.clone()),
             Content::Image(i) => {
-                status += &format!("   {} B", format::grouped(i.bytes.len() as u64));
-                div()
-                    .size_full()
-                    .p_2()
-                    .child(img(i.clone()).size_full().object_fit(ObjectFit::ScaleDown))
+                status += &format!("   {} B", format::grouped(i.bytes));
+                if let Some([w, h]) = i.size {
+                    status += &format!("   {w} × {h}   {:.0} %", scale * 100.);
+                }
+                let Some(source) = i.source() else { unreachable!() };
+                let picture = img(source);
+                match i.size {
+                    Some([w, h]) => {
+                        let [w, h] = [w, h].map(|n| px(n as f32 * scale));
+                        let all = self.area.get().size;
+                        // In the middle while it is smaller than the window.
+                        let edge = |all: Pixels, one: Pixels| ((all - one) / 2.).max(px(0.));
+                        let picture = picture.size_full().object_fit(ObjectFit::Fill);
+                        let picture = div()
+                            .flex_none()
+                            .w(w)
+                            .h(h)
+                            .ml(edge(all.width, w))
+                            .mt(edge(all.height, h))
+                            .child(picture);
+                        let view = div().id("picture").size_full().overflow_scroll();
+                        div().size_full().child(view.track_scroll(&self.pan).child(picture))
+                    }
+                    _ => div()
+                        .size_full()
+                        .child(picture.size_full().object_fit(ObjectFit::ScaleDown)),
+                }
             }
             Content::File(v, ..) => match v.lines(count) {
                 Ok(l) => {
@@ -846,12 +1036,28 @@ impl Render for Lister {
                             .h_full()
                             .overflow_hidden()
                             .child(
-                                canvas(move |b, _, _| area.set(b), |_, _, _, _| {})
-                                    .absolute()
-                                    .size_full(),
+                                canvas(
+                                    move |b, w, _| {
+                                        if area.replace(b).size != b.size {
+                                            // This frame is being drawn already.
+                                            w.on_next_frame(move |_, cx| cx.notify(me));
+                                        }
+                                    },
+                                    |_, _, _, _| {},
+                                )
+                                .absolute()
+                                .size_full(),
                             )
                             .child(body)
-                            .on_scroll(cx.listener(|l, e: &ScrollEvent, _, cx| {
+                            .on_scroll(cx.listener(|l, e: &ScrollEvent, w, cx| {
+                                if matches!(l.content, Content::Image(_)) {
+                                    // Without a key the picture moves by itself.
+                                    if w.modifiers().secondary(cx) {
+                                        let up = e.delta.pixel_delta(LINE).y > px(0.);
+                                        l.image_key(if up { "+" } else { "-" }, w, cx);
+                                    }
+                                    return;
+                                }
                                 let d = e.delta.pixel_delta(LINE).y / LINE;
                                 let n = if d.abs() < 1. { d.signum() } else { d } as i64;
                                 l.viewer(cx, |v, _| v.scroll(-n));
@@ -859,6 +1065,14 @@ impl Render for Lister {
                             .on_mouse_down(
                                 MouseButton::Left,
                                 cx.listener(|l, e: &MouseDownEvent, _, cx| {
+                                    if matches!(l.content, Content::Image(_)) {
+                                        l.held = Some(e.position);
+                                        if e.click_count == 2 {
+                                            let fits = l.zoom.is_none();
+                                            l.set_zoom(fits.then_some(1.), cx);
+                                        }
+                                        return;
+                                    }
                                     l.selection = l
                                         .line_at(e.position.y)
                                         .filter(|_| e.click_count > 1)
@@ -868,8 +1082,16 @@ impl Render for Lister {
                             )
                             .on_mouse_move(cx.listener(|l, e: &MouseMoveEvent, _, cx| {
                                 if e.pressed_button != Some(MouseButton::Left) {
+                                    l.held = None;
                                     return;
                                 }
+                                if let Some(from) = l.held.replace(e.position) {
+                                    if matches!(l.content, Content::Image(_)) {
+                                        l.move_picture(e.position - from, cx);
+                                    }
+                                    return;
+                                }
+                                l.held = None;
                                 if let Some(r) = l.line_at(e.position.y) {
                                     let from =
                                         l.selection.take().map_or_else(|| r.clone(), |s| s.0);
@@ -916,6 +1138,10 @@ impl Render for Lister {
             )
             .child(
                 div()
+                    .id("status")
+                    .role(Role::Status)
+                    .aria_label(status.clone())
+                    .test_support()
                     .h(px(22.))
                     .px_2()
                     .truncate()

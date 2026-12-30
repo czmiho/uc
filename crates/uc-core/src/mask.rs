@@ -66,6 +66,32 @@ impl Mask {
     }
 }
 
+/// Whether a name typed as the target is a mask for new names.
+pub fn is_wild(name: &str) -> bool {
+    name.contains(['*', '?'])
+}
+
+/// The new name of a file for a target such as `*.bak` or `old_*.*`: `*` stands
+/// for the whole name or extension, `?` for one letter of it. Without a dot in
+/// the mask, both belong to the name.
+pub fn renamed(mask: &str, name: &str) -> String {
+    fn part(mask: &str, old: &str) -> String {
+        let mut out = String::new();
+        for (i, c) in mask.chars().enumerate() {
+            match c {
+                '*' => out += old,
+                '?' => out.extend(old.chars().nth(i)),
+                c => out.push(c),
+            }
+        }
+        out
+    }
+    let Some((stem_mask, ext_mask)) = mask.rsplit_once('.') else { return part(mask, name) };
+    let (stem, ext) = crate::vfs::split_extension(name);
+    let (stem, ext) = (part(stem_mask, &stem), part(ext_mask, &ext));
+    if ext.is_empty() { stem } else { format!("{stem}.{ext}") }
+}
+
 /// Split on `;`, or on spaces when there is no `;`, honouring quotes.
 pub fn split_list(s: &str) -> Vec<String> {
     let mut quoted = false;
@@ -117,6 +143,23 @@ fn glob(p: &[char], s: &[char]) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn new_names() {
+        for (mask, name, new) in [
+            ("*.bak", "a.txt", "a.bak"),
+            ("*.bak", "a.b.txt", "a.b.bak"),
+            ("*.bak", "Makefile", "Makefile.bak"),
+            ("*.*", "a.txt", "a.txt"),
+            ("*.*", "Makefile", "Makefile"),
+            ("old_*.*", "a.txt", "old_a.txt"),
+            ("old_*", "a.txt", "old_a.txt"),
+            ("???.t?", "příloha.txt", "pří.tx"),
+            ("*.", "a.txt", "a"),
+        ] {
+            assert_eq!(renamed(mask, name), new, "{mask} {name}");
+        }
+    }
 
     #[test]
     fn tc_semantics() {

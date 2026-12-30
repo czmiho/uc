@@ -54,6 +54,8 @@ pub struct SftpVfs {
     net: Arc<Reconnect<Sftp>>,
     id: String,
     url: String,
+    /// What the user has called the server.
+    c: Connection,
 }
 
 fn raw(p: &VfsPath) -> SftpString {
@@ -130,7 +132,7 @@ impl SftpVfs {
         let id = session.id(c.protocol);
         let net = Arc::new(Reconnect::<Sftp>::new(session));
         let home = net.run(false, |s| async move { s.s.canonicalize(".").await.map_err(err) })?;
-        Ok((Self { net, id, url: c.url() }, names::decode(&home)))
+        Ok((Self { net, id, url: c.url(), c: c.without_secrets() }, names::decode(&home)))
     }
 
     fn exists_error(&self, p: &VfsPath, e: VfsError) -> VfsError {
@@ -170,6 +172,9 @@ impl Vfs for SftpVfs {
     }
     fn label(&self) -> String {
         self.url.clone()
+    }
+    fn address(&self, path: &VfsPath) -> Option<String> {
+        crate::way::address(&self.c, path)
     }
     fn capabilities(&self) -> VfsCapabilities {
         VfsCapabilities {

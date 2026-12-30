@@ -5,21 +5,27 @@
 //! "not available" and the caller falls back to plain reads and writes.
 
 pub mod aligned;
+pub mod clipboard;
 pub mod copy;
 pub mod hash;
 pub mod icons;
 pub mod launch;
 pub mod local;
 mod platform;
+pub mod programs;
 #[cfg(unix)]
 pub mod root;
 pub mod security;
+pub mod trashcan;
 pub mod volumes;
+pub mod watch;
 
 /// Dialogs that Windows brings along.
 #[cfg(windows)]
 pub mod shell {
-    pub use crate::platform::{log_in, map_drive, share_of, show_properties};
+    pub use crate::platform::{
+        log_in, map_drive, share_of, shortcut, show_properties, system_menu,
+    };
 }
 
 pub use copy::{CopyOptions, CopyReport, Strategy, copy_file};

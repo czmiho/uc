@@ -411,9 +411,15 @@ fn rar() {
 }
 
 #[test]
-fn change_a_zip() {
+fn change_archives() {
+    for name in ["x.zip", "x.7z", "x.tar", "x.tar.gz", "x.tar.zst"] {
+        change_one(name);
+    }
+}
+
+fn change_one(name: &str) {
     let d = tempfile::tempdir().unwrap();
-    let (src, more, arc) = (d.path().join("src"), d.path().join("more"), d.path().join("x.zip"));
+    let (src, more, arc) = (d.path().join("src"), d.path().join("more"), d.path().join(name));
     sample(&src);
     fs::create_dir(&more).unwrap();
     pack_dir(&src, &arc, None);
@@ -446,7 +452,339 @@ fn change_a_zip() {
     assert_eq!(read(&a, "/dir/new").unwrap(), b"n");
     assert!(read(&a, "/dir/Příliš žluťoučký.txt").unwrap().len() > 1000);
     assert!(test(&ctx(), &a).unwrap().is_empty());
-    tool("7z", &["t", "x.zip"], d.path());
+    others_agree(name, d.path());
+}
+
+fn others_agree(name: &str, dir: &Path) {
+    match name.contains(".tar") {
+        true => tool("tar", &["-tf", name], dir),
+        false => tool("7z", &["t", name], dir),
+    };
+}
+
+#[test]
+fn rename_and_replace_in_archives() {
+    for name in ["x.zip", "x.7z", "x.tar", "x.tar.xz"] {
+        rename_in(name);
+    }
+}
+
+fn rename_in(name: &str) {
+    let d = tempfile::tempdir().unwrap();
+    let (src, arc) = (d.path().join("src"), d.path().join(name));
+    sample(&src);
+    pack_dir(&src, &arc, None);
+    let v = local();
+    let p = VfsPath::local(&arc);
+    let alter = |c: Changes| {
+        let deny = JobCtx::detached(|q| panic!("{q:?}"));
+        change(&deny, &v, &p, c, OemCodepage::default(), &PackOptions::default())
+    };
+    let seen = open(&arc, None).unwrap();
+    let dir = VfsPath::posix("/dir");
+    let rename = |to| Changes { rename: Some((&seen, &dir, to)), ..Default::default() };
+    // Taken, and no name at all.
+    for bad in ["a.txt", "x/y", ".."] {
+        assert!(alter(rename(bad)).is_err(), "{bad}");
+    }
+    alter(rename("ž")).unwrap();
+    let a = open(&arc, None).unwrap();
+    assert!(!a.exists(&dir).unwrap());
+    let long = read(&a, "/ž/Příliš žluťoučký.txt").unwrap();
+    assert!(long.len() > 1000);
+    // The archive is not the one that was seen.
+    assert!(alter(rename("y")).is_err());
+
+    // An edited file takes the place of the old one without a question.
+    let (file, new) = ([VfsPath::posix("/a.txt")], d.path().join("a.txt"));
+    fs::write(&new, "edited").unwrap();
+    let m = v.symlink_metadata(&VfsPath::local(&new)).unwrap();
+    let entry = FileEntry::new(VfsPath::local(&new), m);
+    let (root, made) = (VfsPath::posix("/"), [VfsPath::posix("/m/n")]);
+    alter(Changes {
+        remove: Some((&a, &file)),
+        add: Some((&v, vec![entry], &root)),
+        make: &made,
+        ..Default::default()
+    })
+    .unwrap();
+    let a = open(&arc, None).unwrap();
+    assert_eq!(read(&a, "/a.txt").unwrap(), b"edited");
+    assert!(a.metadata(&made[0]).unwrap().is_dir());
+    assert!(test(&ctx(), &a).unwrap().is_empty());
+    others_agree(name, d.path());
+}
+
+/// What this program does not know about stays in a tar.
+#[test]
+fn a_changed_tar_keeps_the_rest_as_it_was() {
+    let d = tempfile::tempdir().unwrap();
+    let arc = d.path().join("x.tar");
+    let mut b = tar::Builder::new(Vec::new());
+    let header = |size: u64| {
+        let mut h = tar::Header::new_ustar();
+        h.set_size(size);
+        h.set_mode(0o640);
+        h.set_uid(123);
+        h.set_gid(456);
+        h.set_mtime(1000);
+        h.set_username("somebody").unwrap();
+        h
+    };
+    let long = "very-long-name/".repeat(12) + "end";
+    for (n, text) in [("a", "first"), ("b", "second"), ("c", "third")] {
+        b.append_pax_extensions([("SCHILY.xattr.user.x", text.as_bytes())]).unwrap();
+        b.append_data(&mut header(text.len() as u64), n, text.as_bytes()).unwrap();
+    }
+    let mut h = header(0);
+    h.set_entry_type(tar::EntryType::Link);
+    b.append_link(&mut h, "linked", "a").unwrap();
+    let mut h = header(0);
+    h.set_entry_type(tar::EntryType::Link);
+    b.append_link(&mut h, "other", "b").unwrap();
+    b.append_data(&mut header(4), &long, &b"deep"[..]).unwrap();
+    fs::write(&arc, b.into_inner().unwrap()).unwrap();
+
+    let (v, p) = (local(), VfsPath::local(&arc));
+    let seen = open(&arc, None).unwrap();
+    let gone = [VfsPath::posix("/a")];
+    let (made, old, o) = ([VfsPath::posix("/new")], VfsPath::posix("/c"), PackOptions::default());
+    let c = Changes { remove: Some((&seen, &gone)), make: &made, ..Default::default() };
+    change(&ctx(), &v, &p, c, OemCodepage::default(), &o).unwrap();
+    let seen = open(&arc, None).unwrap();
+    let c = Changes { rename: Some((&seen, &old, "C")), ..Default::default() };
+    change(&ctx(), &v, &p, c, OemCodepage::default(), &o).unwrap();
+
+    let mut names = Vec::new();
+    let mut a = tar::Archive::new(fs::File::open(&arc).unwrap());
+    for e in a.entries().unwrap() {
+        let mut e = e.unwrap();
+        let name = e.path().unwrap().to_string_lossy().into_owned();
+        let mut text = String::new();
+        e.read_to_string(&mut text).unwrap();
+        let h = e.header().clone();
+        if name != "new" {
+            assert_eq!((h.uid().unwrap(), h.gid().unwrap()), (123, 456), "{name}");
+            assert_eq!(h.username().unwrap(), Some("somebody"));
+        }
+        if name == "b" {
+            let mut x = e.pax_extensions().unwrap().unwrap();
+            assert_eq!(x.next().unwrap().unwrap().value_bytes(), b"second");
+        }
+        names.push((name.trim_end_matches('/').to_string(), h.entry_type(), text));
+    }
+    let f = tar::EntryType::Regular;
+    let want = [
+        ("b", f, "second"),
+        ("other", tar::EntryType::Link, ""),
+        (&long, f, "deep"),
+        // Its data were those of the deleted file.
+        ("linked", f, "first"),
+        ("new", tar::EntryType::Directory, ""),
+        ("C", f, "third"),
+    ];
+    assert_eq!(names, want.map(|(n, t, d)| (n.to_string(), t, d.to_string())));
+}
+
+#[test]
+#[cfg(target_os = "linux")]
+fn a_changed_tar_keeps_files_with_holes() {
+    use std::os::unix::fs::FileExt;
+    let d = tempfile::tempdir().unwrap();
+    let f = fs::File::create(d.path().join("holes")).unwrap();
+    for i in 0..40 {
+        f.write_at(&[7; 4096], i << 20).unwrap();
+    }
+    fs::write(d.path().join("after"), "x").unwrap();
+    fs::write(d.path().join("z"), "z").unwrap();
+    if tool("tar", &["-S", "--format=gnu", "-cf", "x.tar", "holes", "after", "z"], d.path())
+        .is_none()
+    {
+        return;
+    }
+    let arc = d.path().join("x.tar");
+    let before = read(&open(&arc, None).unwrap(), "/holes").unwrap();
+    remove_from_zip(&open(&arc, None).unwrap(), &arc, "/after").unwrap();
+    let a = open(&arc, None).unwrap();
+    assert!(!a.exists(&VfsPath::posix("/after")).unwrap());
+    assert_eq!(read(&a, "/z").unwrap(), b"z");
+    assert!(read(&a, "/holes").unwrap() == before && before.len() == (39 << 20) + 4096);
+    assert!(fs::metadata(&arc).unwrap().len() < 1 << 20);
+}
+
+#[test]
+fn a_program_that_unpacks_itself_stays_one() {
+    let d = tempfile::tempdir().unwrap();
+    let (src, arc) = (d.path().join("src"), d.path().join("x.exe"));
+    fs::create_dir(&src).unwrap();
+    fs::write(src.join("a"), "a").unwrap();
+    fs::write(src.join("b"), "b").unwrap();
+    pack_dir(&src, &d.path().join("x.zip"), None);
+    let program = [b"MZ".to_vec(), noise(5000, 3)].concat();
+    fs::write(&arc, [program.clone(), fs::read(d.path().join("x.zip")).unwrap()].concat()).unwrap();
+    remove_from_zip(&open(&arc, None).unwrap(), &arc, "/a").unwrap();
+    assert!(fs::read(&arc).unwrap().starts_with(&program));
+    let a = open(&arc, None).unwrap();
+    assert!(!a.exists(&VfsPath::posix("/a")).unwrap());
+    assert_eq!(read(&a, "/b").unwrap(), b"b");
+    tool("7z", &["t", "x.exe"], d.path());
+}
+
+#[test]
+fn archives_in_several_parts() {
+    for name in ["x.zip", "x.7z", "x.tar.gz"] {
+        let d = tempfile::tempdir().unwrap();
+        let (src, out) = (d.path().join("src"), d.path().join("out"));
+        sample(&src);
+        fs::create_dir(&out).unwrap();
+        let (v, to) = (local(), VfsPath::local(d.path().join(name)));
+        let kind = ArchiveKind::from_name(name).unwrap();
+        let make = |volume, overwrite| {
+            let o = PackOptions { volume: Some(volume), overwrite, level: 1, ..Default::default() };
+            pack(&ctx(), &v, entries(&src), &v, &to, kind, &o)
+        };
+        make(1 << 20, false).unwrap();
+        let first = d.path().join(format!("{name}.001"));
+        assert_eq!(fs::metadata(&first).unwrap().len(), 1 << 20);
+        assert!(!d.path().join(name).exists());
+        assert!(make(1 << 20, false).is_err());
+        assert_eq!(ArchiveKind::from_name(&format!("{name}.001")), Some(kind));
+        if kind != ArchiveKind::from_name("x.tar.gz").unwrap() {
+            tool("7z", &["t", &format!("{name}.001")], d.path());
+        }
+        // Fewer of them now: nothing of the old ones may stay.
+        make(3 << 20, true).unwrap();
+        assert!(!d.path().join(format!("{name}.003")).exists());
+        let a = open(&first, None).unwrap();
+        assert!(!a.can_change());
+        assert!(test(&ctx(), &a).unwrap().is_empty());
+        unpack(a, &out);
+        assert!(snapshot(&src) == snapshot(&out), "{name}");
+        make(1 << 30, true).unwrap();
+        assert!(d.path().join(name).exists());
+    }
+}
+
+#[test]
+fn a_zip_on_several_disks() {
+    let d = tempfile::tempdir().unwrap();
+    let src = d.path().join("src");
+    fs::create_dir(&src).unwrap();
+    for i in 0..8 {
+        fs::write(src.join(format!("{i}")), noise(100_000, i + 1)).unwrap();
+    }
+    if tool("zip", &["-s", "200k", "-r", "../x.zip", "."], &src).is_none() {
+        return;
+    }
+    assert!(d.path().join("x.z03").exists());
+    let a = open(&d.path().join("x.zip"), None).unwrap();
+    assert!(!a.can_change());
+    for i in 0..8 {
+        assert!(read(&a, &format!("/{i}")).unwrap() == noise(100_000, i + 1), "{i}");
+    }
+    fs::remove_file(d.path().join("x.z02")).unwrap();
+    assert!(open(&d.path().join("x.zip"), None).is_err());
+}
+
+#[test]
+fn a_7z_behind_a_program() {
+    let d = tempfile::tempdir().unwrap();
+    let src = d.path().join("src");
+    sample(&src);
+    for password in [None, Some("pw")] {
+        let arc = d.path().join("x.7z");
+        let _ = fs::remove_file(&arc);
+        pack_dir(&src, &arc, password);
+        // Something that looks like an archive is in the program as well.
+        let program =
+            [b"MZ".to_vec(), noise(3000, 3), b"7z\xBC\xAF\x27\x1C\0".to_vec(), noise(99, 4)];
+        let all = [program.concat(), fs::read(&arc).unwrap()].concat();
+        fs::write(d.path().join("x.exe"), all).unwrap();
+        let a = open(&d.path().join("x.exe"), password).unwrap();
+        assert_eq!((a.kind(), a.can_change()), (ArchiveKind::SevenZ, false));
+        assert_eq!(read(&a, "/a.txt").unwrap(), b"hello");
+        if password.is_some() {
+            let e = open(&d.path().join("x.exe"), None).err().unwrap();
+            assert_eq!(e.kind, VfsErrorKind::Auth);
+        }
+    }
+    fs::write(d.path().join("no.exe"), [b"MZ".to_vec(), noise(9000, 3)].concat()).unwrap();
+    let e = open(&d.path().join("no.exe"), None).err().unwrap();
+    assert_eq!(e.kind, VfsErrorKind::Unsupported);
+}
+
+#[test]
+fn synchronizes_into_archives() {
+    use uc_ops::sync::{Side, SyncOptions, compare};
+    for name in ["x.zip", "x.tar.gz", "x.7z"] {
+        let d = tempfile::tempdir().unwrap();
+        let (src, dir, arc) = (d.path().join("src"), d.path().join("dir"), d.path().join(name));
+        fs::create_dir_all(src.join("in/sub/old")).unwrap();
+        fs::create_dir_all(dir.join("sub/deep")).unwrap();
+        for (p, text) in [
+            ("in/sub/same", "s"),
+            ("in/sub/old/x", "x"),
+            ("in/newer", "from the archive"),
+            ("in/older", "o"),
+            ("out", "o"),
+        ] {
+            fs::write(src.join(p), text).unwrap();
+        }
+        let time = |p: &Path, t: u64| {
+            let f = fs::File::options().write(true).open(p).unwrap();
+            f.set_modified(SystemTime::UNIX_EPOCH + Duration::from_secs(t)).unwrap();
+        };
+        for (p, text) in
+            [("sub/same", "s"), ("newer", "?"), ("older", "changed"), ("sub/deep/n", "n")]
+        {
+            fs::write(dir.join(p), text).unwrap();
+        }
+        for (p, t) in [
+            ("in/newer", 2_000_000_000),
+            ("in/older", 1_000_000_000),
+            ("in/sub/same", 1_500_000_000),
+        ] {
+            time(&src.join(p), t);
+        }
+        for (p, t) in
+            [("newer", 1_500_000_000), ("older", 1_500_000_000), ("sub/same", 1_500_000_000)]
+        {
+            time(&dir.join(p), t);
+        }
+        pack_dir(&src, &arc, None);
+        let ar = Arc::new(open(&arc, None).unwrap());
+        let left = Side { vfs: local(), path: VfsPath::local(&dir) };
+        let right = Side { vfs: ar.clone(), path: VfsPath::posix("/in") };
+        let mut items = compare(&ctx(), &left, &right, &SyncOptions::default()).unwrap();
+        for i in &mut items {
+            if i.left.is_none() {
+                i.action = uc_ops::sync::Action::DeleteRight;
+            }
+        }
+        let o = TransferOptions::default();
+        let mut changed = [false; 2];
+        sync(
+            &ctx(),
+            [&left, &right],
+            &[None, Some(ar)],
+            &items,
+            false,
+            &o,
+            &PackOptions::default(),
+            &mut changed,
+        )
+        .unwrap();
+        assert_eq!(changed, [false, true]);
+        assert_eq!(fs::read(dir.join("newer")).unwrap(), b"from the archive", "{name}");
+        let ar = Arc::new(open(&arc, None).unwrap());
+        assert_eq!(read(&*ar, "/in/older").unwrap(), b"changed");
+        assert_eq!(read(&*ar, "/in/sub/deep/n").unwrap(), b"n");
+        assert_eq!(read(&*ar, "/out").unwrap(), b"o");
+        assert!(!ar.exists(&VfsPath::posix("/in/sub/old")).unwrap());
+        let right = Side { vfs: ar, path: VfsPath::posix("/in") };
+        let left = compare(&ctx(), &left, &right, &SyncOptions::default()).unwrap();
+        assert!(left.iter().all(|i| i.action == uc_ops::sync::Action::Equal), "{left:?}");
+    }
 }
 
 #[test]
@@ -557,6 +895,74 @@ fn a_replacement_that_cannot_be_read_keeps_the_old_file() {
     let add = Some((&v, entries(&src), &root));
     update_zip(&c, &v, &p, None, add, OemCodepage::default(), &PackOptions::default()).unwrap();
     assert_eq!(read(&open(&arc, None).unwrap(), "/a").unwrap(), b"old");
+}
+
+/// Next to the originals, also in the order of a search, and as the files are
+/// by the time the work begins.
+#[test]
+fn added_files_find_their_places() {
+    for name in ["x.zip", "x.tar", "x.7z"] {
+        let d = tempfile::tempdir().unwrap();
+        let (src, arc) = (d.path().join("src"), d.path().join(name));
+        fs::create_dir_all(src.join("dir")).unwrap();
+        fs::write(src.join("dir/a.txt"), "").unwrap();
+        pack_dir(&src, &arc, None);
+        let (v, p, root) = (local(), VfsPath::local(&arc), VfsPath::posix("/"));
+        let c = JobCtx::detached(|q| panic!("{q:?}"));
+        let add = |src: &VfsRef, items: Vec<FileEntry>, o: PackOptions| {
+            let changes = Changes { add: Some((src, items, &root)), ..Default::default() };
+            change(&c, &v, &p, changes, OemCodepage::default(), &o).unwrap();
+        };
+        for _ in 0..2 {
+            let ar: VfsRef = Arc::new(open(&arc, None).unwrap());
+            let mut items = ar.read_dir(&root).unwrap();
+            items.retain(|e| e.name == "dir");
+            add(&ar, items, PackOptions { beside: true, ..Default::default() });
+        }
+        // The directory and what is in it, which has got longer in the queue.
+        fs::rename(src.join("dir"), src.join("new")).unwrap();
+        let items = [entries(&src), entries(&src.join("new"))].concat();
+        fs::write(src.join("new/a.txt"), "longer").unwrap();
+        let keep = Some(VfsPath::local(&src));
+        add(&v, items.clone(), PackOptions { keep_structure_from: keep, ..Default::default() });
+        add(&v, items[1..].to_vec(), PackOptions::default());
+        let a = open(&arc, None).unwrap();
+        for (p, want) in [
+            ("/dir/a.txt", ""),
+            ("/dir (2)/a.txt", ""),
+            ("/dir (3)/a.txt", ""),
+            ("/new/a.txt", "longer"),
+            ("/a.txt", "longer"),
+        ] {
+            assert_eq!(read(&a, p).unwrap(), want.as_bytes(), "{name} {p}");
+        }
+        assert_eq!(a.read_dir(&root).unwrap().len(), 5);
+    }
+}
+
+/// While the question is open, somebody writes into the file.
+#[test]
+fn an_empty_file_gets_longer_before_it_is_stored() {
+    for name in ["x.zip", "x.tar", "x.7z"] {
+        let d = tempfile::tempdir().unwrap();
+        let (src, arc) = (d.path().join("src"), d.path().join(name));
+        fs::create_dir(&src).unwrap();
+        fs::write(src.join("a"), "old").unwrap();
+        pack_dir(&src, &arc, None);
+        fs::write(src.join("a"), "").unwrap();
+        let file = src.join("a");
+        let c = JobCtx::detached(move |_| {
+            fs::write(&file, "longer").unwrap();
+            Answer::Overwrite
+        });
+        let (v, p, root) = (local(), VfsPath::local(&arc), VfsPath::posix("/"));
+        let changes = Changes { add: Some((&v, entries(&src), &root)), ..Default::default() };
+        change(&c, &v, &p, changes, OemCodepage::default(), &PackOptions::default()).unwrap();
+        // A tar has to say the size first, so it can only tell.
+        let (want, warnings) = if name == "x.tar" { ("", 1) } else { ("longer", 0) };
+        assert_eq!(read(&open(&arc, None).unwrap(), "/a").unwrap(), want.as_bytes(), "{name}");
+        assert_eq!(c.job.log().len(), warnings);
+    }
 }
 
 /// Files picked from all directories of an archive, with their directories.
@@ -884,7 +1290,7 @@ fn zip_with(arc: &Path, files: &[(&str, &str)]) {
 fn remove_from_zip(seen: &ArchiveVfs, arc: &Path, gone: &str) -> VfsResult<()> {
     let (v, p, o) = (local(), VfsPath::local(arc), PackOptions::default());
     let gone = [VfsPath::posix(gone)];
-    update_zip(&ctx(), &v, &p, Some((seen, &gone)), None, OemCodepage::default(), &o)
+    update_zip(&ctx(), &v, &p, Some((seen, &gone)), None, OemCodepage::default(), &o).map(drop)
 }
 
 /// Two files for one place in a ZIP: the panel shows one of them only, so
@@ -1039,4 +1445,225 @@ fn a_name_for_an_archive_that_belongs_to_a_packed_file() {
         Originals::new(&ctx(), &v, &items).unwrap().contain(&v, &VfsPath::local(d.path().join(n)))
     };
     assert!(at("a.zip") && !at("b.zip"));
+}
+
+/// A disk where one change of a name does not work.
+struct Short {
+    left: std::sync::atomic::AtomicUsize,
+}
+impl Vfs for Short {
+    fn id(&self) -> String {
+        "short".into()
+    }
+    fn capabilities(&self) -> VfsCapabilities {
+        VfsCapabilities { remote: true, ..LocalVfs.capabilities() }
+    }
+    fn root(&self) -> VfsPath {
+        LocalVfs.root()
+    }
+    fn read_dir(&self, p: &VfsPath) -> VfsResult<Vec<FileEntry>> {
+        LocalVfs.read_dir(p)
+    }
+    fn symlink_metadata(&self, p: &VfsPath) -> VfsResult<FileMetadata> {
+        LocalVfs.symlink_metadata(p)
+    }
+    fn open_read(&self, p: &VfsPath, offset: u64) -> VfsResult<Box<dyn Read + Send>> {
+        LocalVfs.open_read(p, offset)
+    }
+    fn create(&self, p: &VfsPath, o: CreateOptions) -> VfsResult<Box<dyn VfsWrite>> {
+        LocalVfs.create(p, o)
+    }
+    fn remove_file(&self, p: &VfsPath) -> VfsResult<()> {
+        LocalVfs.remove_file(p)
+    }
+    fn rename(&self, from: &VfsPath, to: &VfsPath, overwrite: bool) -> VfsResult<()> {
+        if self.left.fetch_sub(1, std::sync::atomic::Ordering::Relaxed) == 1 {
+            return Err(VfsError::io("the connection is gone"));
+        }
+        LocalVfs.rename(from, to, overwrite)
+    }
+}
+
+/// All parts belong together: with some new and some old ones nothing is left.
+#[test]
+fn the_old_parts_stay_when_the_new_ones_fail() {
+    let d = tempfile::tempdir().unwrap();
+    let (src, out) = (d.path().join("src"), d.path().join("out"));
+    for p in [&src, &out] {
+        fs::create_dir(p).unwrap();
+    }
+    fs::write(src.join("a"), noise(250_000, 1)).unwrap();
+    let to = VfsPath::local(out.join("x.zip"));
+    let o = PackOptions { volume: Some(100_000), overwrite: true, ..Default::default() };
+    let make = |dst: &VfsRef| {
+        pack(&ctx(), &local(), entries(&src), dst, &to, ArchiveKind::Zip, &o).map(drop)
+    };
+    make(&local()).unwrap();
+    let old = snapshot(&out);
+    assert_eq!(old.len(), 3);
+    fs::write(src.join("a"), noise(350_000, 2)).unwrap();
+    // Three are put aside, four take their places.
+    let made = (1..20).find(|fails: &usize| {
+        let dst: VfsRef = Arc::new(Short { left: (*fails).into() });
+        let r = make(&dst);
+        assert!(r.is_ok() || snapshot(&out) == old, "{fails}");
+        r.is_ok()
+    });
+    assert!(made.is_some_and(|n| n > 7), "{made:?}");
+    assert_eq!(snapshot(&out).len(), 4);
+    fs::create_dir(d.path().join("back")).unwrap();
+    unpack(open(&out.join("x.zip.001"), None).unwrap(), &d.path().join("back"));
+    assert!(snapshot(&d.path().join("back")) == snapshot(&src));
+}
+
+/// Both sides as they were compared, and what has happened to them since then.
+fn sync_after(name: &str, later: impl Fn(&Path, &Path)) -> (VfsResult<()>, String, String) {
+    use uc_ops::sync::{Side, SyncOptions, compare};
+    let d = tempfile::tempdir().unwrap();
+    let (src, dir, arc) = (d.path().join("src"), d.path().join("dir"), d.path().join(name));
+    for p in [&src, &dir] {
+        fs::create_dir(p).unwrap();
+    }
+    fs::write(src.join("a"), "old").unwrap();
+    let f = fs::File::options().write(true).open(src.join("a")).unwrap();
+    f.set_modified(SystemTime::UNIX_EPOCH + Duration::from_secs(1_000_000_000)).unwrap();
+    fs::write(dir.join("a"), "newer").unwrap();
+    fs::write(dir.join("b"), "b").unwrap();
+    pack_dir(&src, &arc, None);
+    let ar = Arc::new(open(&arc, None).unwrap());
+    let left = Side { vfs: local(), path: VfsPath::local(&dir) };
+    let right = Side { vfs: ar.clone(), path: VfsPath::posix("/") };
+    let items = compare(&ctx(), &left, &right, &SyncOptions::default()).unwrap();
+    assert!(items.iter().all(|i| i.action == uc_ops::sync::Action::ToRight), "{items:?}");
+    later(&dir, &arc);
+    let c = JobCtx::detached(|_| Answer::Skip);
+    let o = TransferOptions::default();
+    let p = PackOptions::default();
+    let r = sync(&c, [&left, &right], &[None, Some(ar)], &items, false, &o, &p, &mut [false; 2]);
+    let a = open(&arc, None).unwrap();
+    let text = |n| String::from_utf8(read(&a, n).unwrap()).unwrap();
+    (r, text("/a"), text("/b"))
+}
+
+#[test]
+fn a_synchronization_changes_only_what_was_compared() {
+    for name in ["x.zip", "x.tar", "x.7z"] {
+        // The file here has grown: the old one stays, others are stored.
+        let (r, a, b) = sync_after(name, |dir, _| fs::write(dir.join("a"), "longer now").unwrap());
+        r.unwrap();
+        assert_eq!((&a[..], &b[..]), ("old", "b"), "{name}");
+        // The same when it is gone.
+        let (r, a, b) = sync_after(name, |dir, _| fs::remove_file(dir.join("a")).unwrap());
+        r.unwrap();
+        assert_eq!((&a[..], &b[..]), ("old", "b"), "{name}");
+        // Somebody has put a file there, which nobody has seen.
+        let (r, a, b) = sync_after(name, |dir, arc| {
+            let more = dir.with_file_name("more");
+            fs::create_dir(&more).unwrap();
+            fs::write(more.join("b"), "theirs").unwrap();
+            let (v, root) = (local(), VfsPath::posix("/"));
+            let add = Some((&v, entries(&more), &root));
+            let (p, o) = (VfsPath::local(arc), PackOptions::default());
+            update_zip(&ctx(), &v, &p, None, add, OemCodepage::default(), &o).unwrap();
+        });
+        assert!(r.is_err(), "{name}");
+        assert_eq!((&a[..], &b[..]), ("old", "theirs"), "{name}");
+    }
+}
+
+/// A mask, and directories that are kept, for what a search has found.
+#[test]
+fn new_names_in_an_archive() {
+    for name in ["x.zip", "x.tar", "x.7z"] {
+        let d = tempfile::tempdir().unwrap();
+        let (src, arc) = (d.path().join("src"), d.path().join(name));
+        fs::create_dir_all(src.join("one/two")).unwrap();
+        fs::write(src.join("start"), "s").unwrap();
+        pack_dir(&src, &arc, None);
+        fs::write(src.join("one/a.txt"), "a").unwrap();
+        fs::write(src.join("one/two/b.txt"), "b").unwrap();
+        let found = || {
+            let mut l = entries(&src.join("one"));
+            l.retain(|e| !e.meta.is_dir());
+            l.extend(entries(&src.join("one/two")));
+            l
+        };
+        let (v, p, to) = (local(), VfsPath::local(&arc), VfsPath::posix("/in"));
+        let add = |items, mask: &str, keep: bool| {
+            let o = PackOptions {
+                rename_mask: Some(mask.into()),
+                keep_structure_from: keep.then(|| VfsPath::local(&src)),
+                ..Default::default()
+            };
+            let add = Some((&v, items, &to));
+            update_zip(&ctx(), &v, &p, None, add, OemCodepage::default(), &o)
+        };
+        add(found(), "*.bak", true).unwrap();
+        add(found(), "*.old", false).unwrap();
+        // Two files must not become one.
+        assert!(add(found(), "same", false).is_err());
+        let a = open(&arc, None).unwrap();
+        for (n, want) in
+            [("one/a.bak", b"a"), ("one/two/b.bak", b"b"), ("a.old", b"a"), ("b.old", b"b")]
+        {
+            assert_eq!(read(&a, &format!("/in/{n}")).unwrap(), want, "{name} {n}");
+        }
+        assert!(!a.exists(&VfsPath::posix("/in/same")).unwrap());
+    }
+}
+
+#[test]
+fn a_tar_without_files() {
+    for (name, codec) in [("x.tar", None), ("x.tar.gz", Some(Codec::Gzip))] {
+        let d = tempfile::tempdir().unwrap();
+        let (src, arc) = (d.path().join("src"), d.path().join(name));
+        fs::create_dir(&src).unwrap();
+        fs::write(src.join("a"), "a").unwrap();
+        pack_dir(&src, &arc, None);
+        remove_from_zip(&open(&arc, None).unwrap(), &arc, "/a").unwrap();
+        let a = open(&arc, None).unwrap();
+        assert_eq!(a.kind(), ArchiveKind::Tar(codec));
+        assert!(a.read_dir(&a.root()).unwrap().is_empty() && a.can_change());
+        let (v, root) = (local(), VfsPath::posix("/"));
+        let (p, o) = (VfsPath::local(&arc), PackOptions::default());
+        let add = Some((&v, entries(&src), &root));
+        update_zip(&ctx(), &v, &p, None, add, OemCodepage::default(), &o).unwrap();
+        assert_eq!(read(&open(&arc, None).unwrap(), "/a").unwrap(), b"a");
+        // Zeros under another name are nothing.
+        let other = d.path().join("zeros.bin");
+        fs::write(&other, [0; 10240]).unwrap();
+        assert!(open(&other, None).is_err());
+    }
+}
+
+/// The comparison does not show what is in the directory, on neither side.
+#[test]
+fn a_file_and_a_directory_do_not_replace_each_other() {
+    use uc_ops::sync::{Action, Side, SyncOptions, compare};
+    for (name, to) in
+        ["x.zip", "x.tar", "x.7z"].iter().flat_map(|n| [(n, Action::ToRight), (n, Action::ToLeft)])
+    {
+        let d = tempfile::tempdir().unwrap();
+        let (src, dir, arc) = (d.path().join("src"), d.path().join("dir"), d.path().join(name));
+        fs::create_dir_all(src.join("x")).unwrap();
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(src.join("y"), "y").unwrap();
+        fs::write(dir.join("x"), "a file").unwrap();
+        pack_dir(&src, &arc, None);
+        let ar = Arc::new(open(&arc, None).unwrap());
+        let left = Side { vfs: local(), path: VfsPath::local(&dir) };
+        let right = Side { vfs: ar.clone(), path: VfsPath::posix("/") };
+        let mut items = compare(&ctx(), &left, &right, &SyncOptions::default()).unwrap();
+        items.retain(|i| i.left.is_some());
+        assert_eq!(items[0].action, Action::Undecided);
+        items[0].action = to;
+        let (o, p) = (TransferOptions::default(), PackOptions::default());
+        let c = JobCtx::detached(|_| Answer::Skip);
+        let mut changed = [false; 2];
+        sync(&c, [&left, &right], &[None, Some(ar)], &items, false, &o, &p, &mut changed).unwrap();
+        assert_eq!(changed, [false; 2]);
+        let a = open(&arc, None).unwrap();
+        assert!(a.metadata(&VfsPath::posix("/x")).unwrap().is_dir(), "{name}");
+        assert_eq!(fs::read(dir.join("x")).unwrap(), b"a file");
+    }
 }

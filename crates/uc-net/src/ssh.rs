@@ -4,6 +4,7 @@ use crate::{
     Ask, AskKind, Field, HostCheck, HostKind, NetOptions, Prompter, block,
     known_hosts::{self, Verdict},
     ssh_config::{self, expand_home, parse_hop},
+    way,
 };
 use parking_lot::Mutex;
 use russh::{
@@ -25,7 +26,7 @@ use std::{
     time::Duration,
 };
 use uc_core::{VfsError, VfsErrorKind as Kind, VfsResult};
-use uc_vault::{Connection, Protocol, Secret};
+use uc_vault::{Connection, Protocol, Proxy, Secret};
 
 /// Error type of the russh callbacks.
 #[derive(Debug)]
@@ -257,6 +258,7 @@ pub(crate) struct Session {
     options: NetOptions,
     prompter: Arc<dyn Prompter>,
     memory: Memory,
+    proxy: Option<Proxy>,
 }
 
 impl Session {
@@ -270,6 +272,7 @@ impl Session {
             options: options.clone(),
             prompter,
             memory: Memory::default(),
+            proxy: c.proxy.clone(),
         })
     }
 
@@ -277,7 +280,10 @@ impl Session {
     /// behind another jump host, and names may come from the configuration.
     pub fn id(&self, p: Protocol) -> String {
         let hop = |t: &Target| format!("{}@{}:{}", t.user, t.host, t.port);
-        let way: Vec<_> = self.chain.iter().map(hop).collect();
+        let mut way: Vec<_> = self.chain.iter().map(hop).collect();
+        if let Some(p) = &self.proxy {
+            way.insert(0, format!("{}:{}", p.host, p.port()));
+        }
         format!("{}://{}", p.scheme(), way.join(">"))
     }
 
@@ -322,15 +328,7 @@ impl Session {
             let lost = |m: &str| VfsError::new(Kind::Connection, m).at(&t.host);
             let greeted = match via.last() {
                 None => {
-                    let addr = (t.host.as_str(), t.port);
-                    let tcp = tokio::time::timeout(limit, tokio::net::TcpStream::connect(addr))
-                        .await
-                        .map_err(|_| lost("the server does not answer"))?
-                        .map_err(|e| {
-                            let mut e = VfsError::from(e);
-                            e.kind = Kind::Connection;
-                            e.at(&t.host)
-                        })?;
+                    let tcp = way::tcp(self.proxy.as_ref(), &t.host, t.port, limit).await?;
                     let _ = tcp.set_nodelay(true);
                     patient(limit, &asking, client::connect_stream(config, tcp, client)).await
                 }

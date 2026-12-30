@@ -8,12 +8,14 @@ $dist = "$PWD\target\dist"
 $env:RUSTFLAGS = '-C target-feature=+crt-static'
 cargo build --profile dist --locked --target x86_64-pc-windows-msvc --target-dir target\windows -p uc-app
 if ($LASTEXITCODE) { exit 1 }
+& "$PSScriptRoot\plugin-host.ps1"
+if ($LASTEXITCODE) { exit 1 }
 $built = 'target\windows\x86_64-pc-windows-msvc\dist'
 
 $dir = "$dist\Ultimate Commander"
 if (Test-Path $dir) { Remove-Item -Recurse $dir }
 New-Item -ItemType Directory -Force $dir | Out-Null
-Copy-Item "$built\uc.exe", LICENSE, LICENSE-GPL-3.0 $dir
+Copy-Item "$built\uc.exe", target\plugin-host\*.exe, LICENSE, LICENSE-GPL-3.0 $dir
 Copy-Item -Recurse "$built\manual" $dir
 # Through cmd, because PowerShell would write it in another encoding.
 cmd /c "python packaging\third-party.py x86_64-pc-windows-msvc > `"$dir\THIRD-PARTY.txt`""

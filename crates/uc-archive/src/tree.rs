@@ -68,12 +68,16 @@ impl Tree {
         let has_children = self.children.contains_key(&full);
         match self.nodes.get_mut(&full) {
             Some(_) if has_children && !node.meta.is_dir() => {}
-            Some(n) => *n = node,
+            Some(n) => {
+                *n = Node { meta: FileMetadata { hidden: n.meta.hidden, ..node.meta }, ..node }
+            }
             None => self.link_in(&path, last, &full, node),
         }
     }
 
-    fn link_in(&mut self, parent: &str, name: &str, full: &str, node: Node) {
+    fn link_in(&mut self, parent: &str, name: &str, full: &str, mut node: Node) {
+        // As everywhere else but on the disks of Windows.
+        node.meta.hidden |= name.starts_with('.');
         let parent = if parent.is_empty() { "/" } else { parent };
         self.children.entry(parent.into()).or_default().push(name.into());
         self.nodes.insert(full.into(), node);

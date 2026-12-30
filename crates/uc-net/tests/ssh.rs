@@ -325,6 +325,23 @@ fn jump_hosts() {
 }
 
 #[test]
+fn through_a_proxy() {
+    let d = tempfile::tempdir().unwrap();
+    let o = options(d.path());
+    let s = start(pw());
+    let (at, log) = proxy();
+    let mut c = conn(s.port, Protocol::Sftp);
+    for kind in [uc_vault::ProxyKind::Socks5, uc_vault::ProxyKind::Http] {
+        c.proxy = Some(through_proxy(at, kind, "pw"));
+        connect(&c, &o, Script::new(true, &[])).unwrap();
+        assert_eq!(log.lock().unwrap().pop().unwrap(), format!("127.0.0.1:{}", s.port));
+    }
+    c.proxy = Some(uc_vault::Proxy::default());
+    let e = connect(&c, &o, Script::new(true, &[])).err().unwrap();
+    assert_eq!(e.kind, K::InvalidInput);
+}
+
+#[test]
 fn lost_connection_resumes_without_questions() {
     let d = tempfile::tempdir().unwrap();
     let (a, b) = (d.path().join("a"), d.path().join("b"));

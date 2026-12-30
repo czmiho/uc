@@ -88,11 +88,25 @@ impl SyncItem {
         self.rel.iter().map(|n| n.to_string_lossy()).collect::<Vec<_>>().join("/")
     }
 
+    /// The name below the left or the right directory, also where there is
+    /// nothing yet.
+    pub fn target(&self, on_left: bool) -> Vec<OsString> {
+        let (dir, mine, theirs) = match on_left {
+            true => (self.left_dir(), &self.left, &self.right),
+            false => (&self.right_dir[..], &self.right, &self.left),
+        };
+        let name = mine.as_ref().or(theirs.as_ref()).map(|e| e.name.clone());
+        dir.iter().cloned().chain(name).collect()
+    }
+
     /// Is this choice possible at all?
     pub fn allows(&self, a: Action) -> bool {
+        // What is in the directory was not compared.
+        let is_dir = |e: &Option<FileEntry>| e.as_ref().map(|e| e.meta.is_dir());
+        let alike = is_dir(&self.left).zip(is_dir(&self.right)).is_none_or(|(l, r)| l == r);
         match a {
-            Action::ToRight => self.left.is_some(),
-            Action::ToLeft => self.right.is_some(),
+            Action::ToRight => alike && self.left.is_some(),
+            Action::ToLeft => alike && self.right.is_some(),
             Action::DeleteLeft => self.left.is_some() && self.right.is_none(),
             Action::DeleteRight => self.right.is_some() && self.left.is_none(),
             Action::Ignore => true,

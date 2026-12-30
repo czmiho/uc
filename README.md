@@ -30,12 +30,20 @@ APFS or ReFS volume are cloned and done at once.
 
 ### Servers
 
-**SFTP, SCP, FTP and FTPS, WebDAV** (also Nextcloud) **and S3** open in a panel
-like any other directory.
+**SFTP, SCP, FTP and FTPS, WebDAV** (also Nextcloud)**, S3, Google Drive and
+OneDrive** open in a panel like any other directory.
 
 - Keys, agent, `~/.ssh/config`, jump hosts and checking of host keys for SSH
 - Interrupted transfers go on where they stopped
 - Copying from one server to another, synchronisation, a terminal on the server
+- SOCKS5 and HTTP proxies, FTP through an SSH server, certificates of the user,
+  own commands for FTP servers
+- Google Drive and OneDrive work with a client ID that you create for yourself;
+  the manual leads you through it step by step
+
+> [!WARNING]
+> Google Drive and OneDrive have not been tried with a real account yet, only
+> with automated tests. Try them first on files that you have a copy of.
 
 ### Bring your connections with you
 
@@ -56,23 +64,44 @@ An encrypted export takes it to your other computer.
 Masks as in Total Commander (`[N]`, `[N2-5]`, `[C]`, `[Y]-[M]-[D]`…), counters,
 regular expressions and changes of case, with a preview of every name. Conflicts
 are found before the first file is touched, swapped names (`a` ↔ `b`) work, and
-the whole thing can be undone.
+the whole thing can be undone. Names can also be made from what is inside the
+files: when and with which camera a photo was taken, the artist, album and title
+of a song.
 
 ![Multi-rename: photos get names from the date and a counter](docs/screenshots/multi-rename.png)
 
 ### And the rest of a commander
 
 - **Background transfers** with queues, pause, speed limit, verification and
-  questions that wait until you have time for them
+  questions that wait until you have time for them; one copy can go to several
+  directories at once
+- **The clipboard of the system:** copy files here and paste them in the file
+  manager of your desktop, or the other way round
+- **Dragging** with the mouse to panels, directories, tabs and drives, and to other
+  programs and from them, even out of archives and servers; on Linux only with
+  Wayland
 - **Search** by name, content (text, regex, hex), size, date and attributes, also
   inside archives, and for duplicate files; the results can be put into a panel
-- **Archives as directories:** ZIP, 7z, tar and single compressed files, RAR
-  read-only
-- **Viewer** for text, code, hex and images, also of huge files; quick view in the
-  other panel
-- **Comparing** files side by side and **synchronising** directories
-- Tabs, branch view, directory tree, checksums, splitting and combining files,
-  occupied space, permissions and owner of whole trees
+- **Archives as directories:** in ZIP, 7z and tar you can copy, delete, rename and
+  edit files; RAR and single compressed files are read-only. Archives in several
+  parts and self-extracting ones open too, and garbled names from old ZIP files
+  can be put right
+- **Packer plugins of Total Commander** (WCX) open more kinds of archives, for
+  reading; on Linux and macOS they run in Wine, which is an experiment
+- **Viewer** for text, code, hex and images, which can be enlarged and turned, also
+  of huge files; quick view in the other panel
+- **Comparing** files side by side, with differences carried over and edited in
+  place
+- **Synchronising** directories, also with an archive, with settings that can be
+  kept under a name
+- **Panels** that follow what other programs change, with thumbnails, columns and a
+  dividing line that you can move, a directory tree next to them and a branch view
+- Tabs that can be locked and put in order, favourite directories with submenus, also
+  on servers
+- The trash with restoring, new text files, links, *Open with*, and on Windows the
+  system's own menu for files
+- Checksums, splitting and combining files, occupied space, permissions and owner
+  of whole trees
 - Light and dark theme, your own shortcuts, a manual under F1
 - Tells you about a new version, by itself only if you allow it; nothing is
   installed behind your back
@@ -217,9 +246,10 @@ cargo test --workspace
 | `uc-io` | the local disk and what is special on each system |
 | `uc-ops` | copying, moving, deleting, queues, synchronisation |
 | `uc-search`, `uc-mrt` | search, multi-rename |
-| `uc-net` | SFTP, SCP, FTP, WebDAV, S3 |
+| `uc-net` | SFTP, SCP, FTP, WebDAV, S3, Google Drive, OneDrive |
 | `uc-vault`, `uc-import` | the encrypted vault, import from other programs |
 | `uc-archive` | archives as directories |
+| `uc-plugin` | the helper process in which packer plugins of Total Commander run |
 | `uc-i18n`, `uc-manual` | languages, the manual |
 | `uc-ui`, `uc-app` | windows, the program itself |
 

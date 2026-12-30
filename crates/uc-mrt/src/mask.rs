@@ -1,6 +1,9 @@
 //! Rename masks: `[N]`, `[E2-5]`, `[C10+2:4]`, `[YMD]`…
 
-use crate::spec::{Counter, Item};
+use crate::{
+    data::Field,
+    spec::{Counter, Item},
+};
 use std::fmt;
 
 #[derive(Debug, Clone, PartialEq)]
@@ -56,6 +59,8 @@ enum Part {
         upper: bool,
     },
     Date(&'static str),
+    /// From inside of the file, dates in this format.
+    Data(Field, String),
     Case(Case),
 }
 
@@ -90,6 +95,11 @@ impl Mask {
         Ok(Self(parts))
     }
 
+    /// Files have to be read for it.
+    pub(crate) fn needs_data(&self) -> bool {
+        self.0.iter().any(|p| matches!(p, Part::Data(..)))
+    }
+
     pub(crate) fn apply(&self, item: &Item, index: usize, counter: &Counter) -> String {
         let mut out = String::new();
         let mut case = Case::Keep;
@@ -115,6 +125,7 @@ impl Mask {
                     let by = step.unwrap_or(counter.step).saturating_mul(index as i64);
                     letters(start.saturating_add_signed(by), *width, *upper)
                 }
+                Part::Data(f, format) => item.data.text(*f, format),
                 Part::Date(f) => {
                     item.modified.map(|t| uc_core::format::local_time(t, f)).unwrap_or_default()
                 }
@@ -156,24 +167,50 @@ fn letters(mut n: u64, width: usize, upper: bool) -> String {
     s.iter().rev().collect()
 }
 
+fn date(c: char) -> Option<&'static str> {
+    Some(match c {
+        'Y' => "%Y",
+        'y' => "%y",
+        'M' => "%m",
+        'D' => "%d",
+        'h' => "%H",
+        'm' => "%M",
+        's' => "%S",
+        'd' => "%Y-%m-%d",
+        't' => "%H-%M-%S",
+        _ => return None,
+    })
+}
+
+fn separator(c: char) -> Option<char> {
+    matches!(c, '-' | '_' | '.' | ' ').then_some(c)
+}
+
 fn placeholder(s: &str, out: &mut Vec<Part>) -> Option<()> {
     let first = s.chars().next()?;
     let rest = &s[first.len_utf8()..];
-    if "YyMDhmsdt".contains(first) {
+    if let Some(s) = s.strip_prefix('=') {
+        let (name, format) = s.split_once(':').map_or((s, None), |(n, f)| (n, Some(f)));
+        let field = Field::ALL.iter().find(|f| f.0 == name)?.1;
+        if format.is_some() && field != Field::Taken {
+            return None;
+        }
+        let mut parts = String::new();
+        for c in format.unwrap_or("Y-M-D").chars() {
+            match date(c) {
+                Some(f) => parts += f,
+                None => parts.push(separator(c)?),
+            }
+        }
+        out.push(Part::Data(field, parts));
+        return Some(());
+    }
+    if date(first).is_some() {
         // Several may share one bracket: [YMD], [Y-M-D].
         for c in s.chars() {
-            out.push(match c {
-                'Y' => Part::Date("%Y"),
-                'y' => Part::Date("%y"),
-                'M' => Part::Date("%m"),
-                'D' => Part::Date("%d"),
-                'h' => Part::Date("%H"),
-                'm' => Part::Date("%M"),
-                's' => Part::Date("%S"),
-                'd' => Part::Date("%Y-%m-%d"),
-                't' => Part::Date("%H-%M-%S"),
-                '-' | '_' | '.' | ' ' => Part::Text(c.into()),
-                _ => return None,
+            out.push(match date(c) {
+                Some(f) => Part::Date(f),
+                None => Part::Text(separator(c)?.into()),
             });
         }
         return Some(());
@@ -277,6 +314,7 @@ mod tests {
             parent: "Photos".into(),
             grandparent: "home".into(),
             modified: Some(SystemTime::UNIX_EPOCH + Duration::from_secs(1_600_000_000)),
+            data: Default::default(),
         }
     }
     fn at(mask: &str, i: usize) -> String {

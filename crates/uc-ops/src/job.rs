@@ -278,6 +278,9 @@ pub struct JobCtx {
     /// Scripted answers instead of a person.
     auto: Option<Box<dyn Fn(&Question) -> Answer + Send + Sync>>,
     throttle: Mutex<(Instant, u64)>,
+    /// The job is given up behind so many bytes.
+    enough: AtomicU64,
+    exceeded: AtomicBool,
 }
 
 impl JobCtx {
@@ -287,6 +290,8 @@ impl JobCtx {
             job: Arc::new(Job::new(0, String::new(), String::new())),
             auto: Some(Box::new(answer)),
             throttle: Mutex::new((Instant::now(), 0)),
+            enough: AtomicU64::new(u64::MAX),
+            exceeded: AtomicBool::new(false),
         }
     }
 
@@ -303,10 +308,30 @@ impl JobCtx {
         if self.is_cancelled() { Err(VfsError::cancelled()) } else { Ok(()) }
     }
 
+    /// For files whose size only their end tells.
+    pub fn give_up_after(&self, bytes: u64) {
+        self.enough.store(bytes, Relaxed);
+    }
+
+    /// More than that has come, even if it was taken back.
+    pub fn has_enough(&self) -> bool {
+        self.exceeded.load(Relaxed)
+    }
+
     /// Account for transferred bytes and keep to the speed limit.
     pub fn advance(&self, bytes: u64) -> VfsResult<()> {
-        self.job.bytes_done.fetch_add(bytes, Relaxed);
+        let before = self.job.bytes_done.fetch_add(bytes, Relaxed);
+        if before.saturating_add(bytes) > self.enough.load(Relaxed) {
+            self.exceeded.store(true, Relaxed);
+            return Err(VfsError::cancelled());
+        }
         self.job.moved.fetch_add(bytes, Relaxed);
+        self.pace(bytes)
+    }
+
+    /// Only keep to the speed limit, when bytes that were counted already go
+    /// on to a server.
+    pub fn pace(&self, bytes: u64) -> VfsResult<()> {
         self.check()?;
         let mut t = self.throttle.lock();
         let mut s = self.job.shared.lock();
@@ -444,6 +469,8 @@ impl JobManager {
                     job: job.clone(),
                     auto: None,
                     throttle: Mutex::new((Instant::now(), 0)),
+                    enough: AtomicU64::new(u64::MAX),
+                    exceeded: AtomicBool::new(false),
                 };
                 let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                     ctx.check()?;
@@ -632,6 +659,13 @@ mod tests {
             j.cancel();
             assert_eq!(j.wait(), JobState::Cancelled);
         }
+        // The attempt that was too much is taken back, but not forgotten.
+        let c = JobCtx::detached(|_| Answer::Skip);
+        c.give_up_after(5);
+        assert!(c.advance(5).is_ok() && !c.has_enough());
+        assert!(c.advance(1).is_err());
+        c.retract(6);
+        assert!(c.has_enough());
         let asking = m.submit("a", "q", Start::Now, |c| {
             c.ask(Question::Error { error: VfsError::io("x") });
             c.check()

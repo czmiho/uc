@@ -99,7 +99,7 @@
 </tbody>
 </table>
 <p>Les fichiers ordinaires s’ouvrent dans le programme que votre système leur associe. Un chemin saisi peut commencer par <code>~</code>, votre répertoire personnel, et peut aussi être celui d’un fichier : le curseur s’y place alors.</p>
-<p>Les répertoires locaux sont relus quand vous revenez à la fenêtre. Pour le reste, ou quand vous le souhaitez, appuyez sur {{key1:refresh}}.</p>
+<p>Les panneaux suivent ce que d’autres programmes changent dans les répertoires locaux. Pour les serveurs, ou quand vous voulez, appuyez sur {{key1:refresh}}.</p>
 
 <h3 id="quick-search">Recherche rapide</h3>
 <p>Commencez simplement à taper le nom. Le curseur saute au prochain fichier qui commence par ces lettres ; une lettre qui ne mènerait nulle part est refusée. <kbd>Backspace</kbd> efface une lettre et <kbd>Esc</kbd> termine la recherche.</p>
@@ -108,7 +108,7 @@
 <p>{{key:quick-filter}} ouvre un champ sous le panneau, et seuls les fichiers qui contiennent le texte restent visibles. Les masques fonctionnent aussi : <code>*.jpg</code>. <kbd>Enter</kbd> revient à la liste et garde le filtre, <kbd>Esc</kbd> le supprime. Les fichiers filtrés perdent leur marquage : vous ne travaillez donc jamais avec quelque chose que vous ne voyez pas.</p>
 
 <h3 id="drives"><span data-os="linux mac">Disques et volumes</span><span data-os="windows">Lecteurs et partages</span></h3>
-<p>{{key:volumes-left}} et {{key:volumes-right}} ouvrent la liste des lecteurs du panneau de gauche et de droite ; la première lettre en choisit un. Les mêmes emplacements figurent dans la barre au-dessus de chaque panneau, y compris les serveurs connectés.</p>
+<p>{{key:volumes-left}} et {{key:volumes-right}} ouvrent la liste des lecteurs du panneau de gauche et de droite ; la première lettre en choisit un. Les mêmes emplacements figurent dans la barre au-dessus de chaque panneau, y compris les serveurs connectés. La liste mène aussi à <b>{{place-desktop}}</b>, <b>{{place-documents}}</b>, <b>{{place-downloads}}</b> et à la <a href="#trash">corbeille</a>.</p>
 <p data-os="linux">Il n’y a pas de lettres de lecteur sous Linux. La barre montre la racine <code>/</code>, votre répertoire personnel <code>~</code>, ainsi que les disques et partages réseau montés sous <code>/media</code>, <code>/run/media</code> et <code>/mnt</code>. Le montage est l’affaire de votre environnement de bureau, ou la vôtre ; un clic droit propose ensuite <b>{{volume-eject}}</b>, ou <b>{{volume-disconnect}}</b> pour un partage réseau.</p>
 <p data-os="mac">Il n’y a pas de lettres de lecteur sous macOS. La barre montre la racine <code>/</code>, votre répertoire personnel <code>~</code> et tout ce qui se trouve dans <code>/Volumes</code>. Un clic droit sur un volume propose <b>{{volume-eject}}</b>.</p>
 <p data-os="mac">macOS présente les programmes et certains documents comme un seul fichier, alors que ce sont des répertoires. {{key1:open}} les ouvre comme le Finder ; <b>{{cmd-package-contents}}</b> dans le menu contextuel ou {{key:package-contents}} permet d’y entrer.</p>
@@ -118,11 +118,12 @@
 <h3 id="tabs">Onglets</h3>
 <p>{{key:new-tab}} ouvre le répertoire courant dans un nouvel onglet, {{key:close-tab}} le ferme, {{key:next-tab}} et {{key:prev-tab}} passent de l’un à l’autre. Le bouton central de la souris ferme un onglet, le bouton droit ouvre un menu.</p>
 <p>Un onglet verrouillé avec <b>{{tab-lock}}</b> garde son répertoire. Si vous allez ailleurs, un nouvel onglet s’ouvre, et il ne peut pas être fermé tant que vous ne l’avez pas déverrouillé.</p>
+<p>Avec <b>{{tab-lock-roams}}</b>, vous pouvez vous déplacer dans un onglet verrouillé, et <b>{{tab-home}}</b> vous ramène. {{key:open-in-new-tab}} ouvre le répertoire sous le curseur dans un nouvel onglet, {{key:tab-list}} liste tous les onglets, et les onglets peuvent être glissés ailleurs.</p>
 <p>Le programme démarre avec les onglets de la dernière fois, ou avec deux répertoires de votre choix. Les serveurs et les archives ne sont pas rouverts ; un tel onglet revient au répertoire à partir duquel ils ont été ouverts.</p>
 
 <h3 id="hotlist">Les endroits où vous revenez</h3>
 <ul>
-<li><b>{{cmd-hotlist}}</b> ({{key:hotlist}}) : un menu des répertoires que vous utilisez le plus. <b>{{hotlist-add|plain}}</b> y place celui où vous êtes. Une barre oblique dans le nom crée un sous-menu : <code>Travail/Factures</code>. Seuls les répertoires de cet ordinateur peuvent être ajoutés.</li>
+<li><b>{{cmd-hotlist}}</b> ({{key:hotlist}}) : un menu des répertoires que vous utilisez le plus. <b>{{hotlist-add|plain}}</b> y place celui où vous êtes. Une barre oblique dans le nom crée un sous-menu : <code>Travail/Factures</code>. Les répertoires des serveurs enregistrés peuvent aussi être ajoutés. <b>{{hotlist-edit|plain}}</b> permet de les renommer et de les ordonner.</li>
 <li><b>{{cmd-dir-history}}</b> ({{key:dir-history}}) : la liste des endroits où vous êtes passé dernièrement, serveurs compris.</li>
 <li><b>{{cmd-dir-tree|plain}}</b> ({{key:dir-tree}}) : tous les répertoires, emboîtés les uns dans les autres. Tapez une partie d’un nom pour la chercher partout ; les flèches ouvrent et ferment les branches.</li>
 </ul>
@@ -130,9 +131,10 @@
 <h3 id="views">Vues et tri</h3>
 <p><b>{{cmd-view-full}}</b> ({{key:view-full}}) affiche toutes les colonnes, <b>{{cmd-view-brief}}</b> ({{key:view-brief}}) seulement les noms, sur autant de colonnes qu’il en tient. Triez en cliquant sur un en-tête ou avec {{key:sort-name}}, {{key:sort-ext}}, {{key:sort-date}} et {{key:sort-size}} ; la même commande une seconde fois inverse l’ordre. Les répertoires viennent toujours en premier, et les nombres contenus dans les noms sont triés selon leur valeur : <code>photo 9</code> vient avant <code>photo 10</code>.</p>
 <p>{{key:toggle-hidden}} montre et masque les fichiers cachés. <b>{{cmd-dir-sizes}}</b> ({{key:dir-sizes}}) détermine la place que prend chaque répertoire et l’affiche dans la colonne <b>{{column-size}}</b>.</p>
+<p>{{key:view-thumbs}} montre les images en miniatures et {{key:tree-panel}} une arborescence à côté des panneaux. Faites glisser les bords des en-têtes pour changer la largeur des colonnes, et la ligne entre les panneaux pour donner plus de place à l’un d’eux. Avec <b>{{cmd-sync-browsing}}</b>, les deux panneaux changent de répertoire ensemble.</p>
 
 <h3 id="branch-view">Vue avec les sous-répertoires</h3>
-<p>{{key:branch-view}} affiche tous les fichiers du répertoire courant et de tout ce qu’il contient dans une seule liste, comme s’il n’y avait pas de sous-répertoires. C’est pratique pour trouver les plus gros fichiers d’un projet ou rassembler les photos de nombreux répertoires. Le même raccourci ramène à la vue normale.</p>
+<p>{{key:branch-view}} affiche tous les fichiers du répertoire courant et de tout ce qu’il contient dans une seule liste, comme s’il n’y avait pas de sous-répertoires. C’est pratique pour trouver les plus gros fichiers d’un projet ou rassembler les photos de nombreux répertoires. Le même raccourci ramène à la vue normale. {{key:branch-marked}} ne le fait qu’avec les répertoires marqués.</p>
 
 <h3 id="command-line">{{cmd-command-line}}</h3>
 <p>{{key:command-line}} va au champ du bas. Ce que vous y tapez est exécuté dans le répertoire du panneau actif. {{key:insert-name}} y insère le nom sous le curseur, {{key:insert-path}} le chemin complet. <kbd>↑</kbd> et <kbd>↓</kbd> parcourent les commandes précédentes, <kbd>Esc</kbd> revient aux fichiers. <code>cd</code> suivi d’un répertoire déplace le panneau, même sur un serveur. Les autres commandes ne s’exécutent que dans les répertoires de cet ordinateur ; si le panneau affiche un serveur ou une archive, rien n’est exécuté et votre texte reste dans le champ.</p>
@@ -160,7 +162,7 @@
 
 <h3 id="mouse">À la souris</h3>
 <p>Avec les raccourcis de Total Commander, <strong>c’est le bouton droit qui marque</strong> : cliquez sur un fichier, ou glissez sur plusieurs. Maintenez le bouton une demi-seconde pour obtenir le menu contextuel. Avec les raccourcis natifs, le bouton droit ouvre aussitôt le menu, un clic avec <kbd data-os="linux windows">Ctrl</kbd><kbd data-os="mac">⌘</kbd> marque un fichier et un clic avec <kbd data-os="linux windows">Shift</kbd><kbd data-os="mac">⇧</kbd> une plage. Vous pouvez choisir l’une ou l’autre manière à la page <a href="#settings-control">{{page-control}}</a>.</p>
-<p>Les fichiers glissés vers l’autre panneau sont copiés, tout comme les fichiers déposés ici depuis un autre programme. Déposez-les sur un dossier pour les copier dedans. Les fichiers d’un disque peuvent aussi être glissés vers d’autres programmes ; sous Linux, seulement avec Wayland.</p>
+<p>Les fichiers glissés vers l’autre panneau sont copiés ; avec <kbd data-os="linux windows">Shift</kbd><kbd data-os="mac">⇧</kbd>, ils sont déplacés. Vous pouvez aussi les déposer sur un répertoire, un onglet, un lecteur ou le chemin au-dessus d’un panneau, et sur le bouton de suppression. Les fichiers peuvent être glissés vers d’autres programmes et depuis eux, même hors d’archives ; sous Linux, seulement avec Wayland.</p>
 
 <h3 id="masks">Masques</h3>
 <p>Un masque décrit des noms. <code>*</code> remplace n’importe quoi et <code>?</code> exactement un caractère. Les majuscules et les minuscules ne comptent pas. Les mêmes règles valent pour les filtres, les recherches et partout où un masque est demandé.</p>
@@ -182,13 +184,14 @@
 <li><b>{{cmd-only-marked}}</b> masque tout le reste jusqu’à ce que vous choisissiez de nouveau la commande.</li>
 <li><b>{{cmd-compare-dirs}}</b> marque dans les deux panneaux ce qui est plus récent ou qui manque de l’autre côté. Pour des arborescences entières, utilisez <a href="#sync">{{cmd-sync-dirs|plain}}</a>.</li>
 <li>{{key:copy-names}} place les noms dans le presse-papiers, un par ligne. <b>{{cmd-copy-paths}}</b> fait de même avec les chemins complets.</li>
+<li><b>{{cmd-selection-to-file|plain}}</b> et <b>{{cmd-selection-from-file|plain}}</b> conservent les noms dans un fichier texte. {{key:next-marked}} et {{key:prev-marked}} passent d’un fichier marqué à l’autre.</li>
 </ul>
 </section>
 
 <section id="copy">
 <h2>Copier et déplacer</h2>
-<p>{{key:copy}} copie et {{key:move}} déplace. La boîte de dialogue propose le répertoire de l’autre panneau ; vous pouvez le changer. Un nom sans chemin crée une copie à côté de l’original : saisissez <code>letter-2.odt</code> pour obtenir une seconde lettre. Pour plusieurs fichiers, terminez le chemin par une barre oblique si le répertoire n’existe pas encore. Si le dossier cible lui-même a disparu, par exemple parce qu’un disque manque, le programme demande avant de le créer.</p>
-<p>Pour plusieurs fichiers ou un répertoire, la boîte de dialogue calcule aussi le total, et <b>{{only-files|plain}}</b> accepte un <a href="#masks">masque</a> : dans toute une arborescence, ne copiez que <code>*.pdf</code>. Dans la vue avec les sous-répertoires et dans les résultats de recherche, <b>{{keep-structure}}</b> recrée les mêmes sous-répertoires dans la cible.</p>
+<p>{{key:copy}} copie et {{key:move}} déplace. La boîte de dialogue propose le répertoire de l’autre panneau ; vous pouvez le changer. Un nom sans chemin crée une copie à côté de l’original : saisissez <code>letter-2.odt</code> pour obtenir une seconde lettre. Pour plusieurs fichiers, terminez le chemin par une barre oblique si le répertoire n’existe pas encore. Si le dossier cible lui-même a disparu, par exemple parce qu’un disque manque, le programme demande avant de le créer. Une cible comme <code>*.bak</code> donne de nouveaux noms aux fichiers. {{key:copy-here}} copie dans le même répertoire.</p>
+<p>Pour plusieurs fichiers ou un répertoire, la boîte de dialogue calcule aussi le total, et <b>{{only-files|plain}}</b> accepte un <a href="#masks">masque</a> : dans toute une arborescence, ne copiez que <code>*.pdf</code>. Dans la vue avec les sous-répertoires et dans les résultats de recherche, <b>{{keep-structure}}</b> recrée les mêmes sous-répertoires dans la cible. <b>{{copy-also-to|plain}}</b> accepte d’autres répertoires de cet ordinateur, et tous reçoivent les fichiers.</p>
 <p>Derrière <b>{{options}}</b> se trouvent :</p>
 <ul>
 <li><b>{{on-conflict|plain}}</b> : décide à l’avance du sort des fichiers déjà présents.</li>
@@ -196,6 +199,9 @@
 <li><b>{{verify-copy}}</b> : relit chaque copie et la compare à l’original. Cela prend environ deux fois plus de temps et en vaut la peine pour un disque ou un câble auquel vous ne vous fiez pas.</li>
 <li data-os="windows"><b>{{copy-security}}</b> : emporte le propriétaire et les droits d’accès, entre disques locaux et partages. Sinon, une copie reçoit les droits du répertoire où elle arrive.</li>
 </ul>
+
+<h3 id="clipboard">Avec le presse-papiers</h3>
+<p>{{key:clip-copy}} ou {{key:clip-cut}} met les fichiers marqués dans le presse-papiers, et {{key:clip-paste}} les copie ou les déplace dans le répertoire où vous êtes. Le presse-papiers est celui du système : les fichiers copiés dans <span data-os="linux">Dolphin ou Fichiers</span><span data-os="windows">l’Explorateur</span><span data-os="mac">le Finder</span> peuvent être collés ici, et inversement.</p>
 
 <h3 id="conflicts">Quand le fichier existe déjà</h3>
 <p>Le programme demande. Il montre les deux fichiers avec leur taille et leur date, dit lequel est le plus récent et lequel est le plus grand, et ajoute un aperçu pour les images et les textes locaux.</p>
@@ -244,9 +250,10 @@
 <h2>Créer et supprimer</h2>
 <h3 id="make-dir">{{cmd-make-dir}}</h3>
 <p>{{key:make-dir}} demande un nom. <code>2026/spring</code> crée un répertoire dans un autre, <code>draft|final</code> en crée deux côte à côte.</p>
+<p>{{key:new-file}} crée un fichier texte vide et l’ouvre dans l’éditeur. <b>{{cmd-create-link|plain}}</b> crée un <span data-os="linux mac">lien symbolique</span><span data-os="windows">raccourci</span> dans l’autre panneau.</p>
 <h3 id="trash">{{cmd-delete}}</h3>
 <p>{{key:delete}} met les fichiers à la <span data-os="linux mac">corbeille</span><span data-os="windows">Corbeille</span>. {{key:delete-permanent}} les supprime pour de bon. Dans les deux cas, une confirmation est demandée, sauf si vous désactivez <b>{{confirm-delete}}</b> dans les réglages. Supprimer un lien ne touche jamais à ce vers quoi il mène. Si un autre disque est monté dans un dossier que vous supprimez définitivement, le programme demande avant de supprimer son contenu.</p>
-<p>Pour récupérer un fichier de la <span data-os="linux mac">corbeille</span><span data-os="windows">Corbeille</span>, utilisez les outils de votre système ; le programme lui-même n’a pas de commande pour cela.</p>
+<p><b>{{menu-commands}} › {{cmd-trash-can|plain}}</b> <span data-os="linux windows">liste ce qui a été supprimé. <b>{{trash-restore}}</b> remet les fichiers choisis à leur place, mais jamais par-dessus quelque chose qui s’y trouve maintenant.</span><span data-os="mac">ouvre la corbeille dans le Finder, où les fichiers peuvent être remis en place.</span></p>
 <aside class="warn"><p>Les serveurs et les archives n’ont pas de corbeille : {{key:delete}} y supprime donc définitivement. <span data-os="windows">Les partages réseau et les disques amovibles, comme les clés USB, n’en ont pas non plus. Pour ceux-là, le programme demande toujours, même si la confirmation est désactivée.</span> La boîte de dialogue dit laquelle des deux choses va se produire.</p></aside>
 </section>
 
@@ -290,6 +297,9 @@
 <tr><td><code>[h]</code> <code>[m]</code> <code>[s]</code></td><td>heures, minutes, secondes</td><td>18 05 09</td></tr>
 <tr><td><code>[Y-M-D]</code></td><td>plusieurs à la fois, aussi <code>[YMD]</code></td><td>2026-07-14</td></tr>
 <tr><td><code>[d]</code> <code>[t]</code></td><td>la date entière, l’heure entière</td><td>2026-07-14 18-05-09</td></tr>
+<tr><td><code>[=taken]</code> <code>[=taken:Y-M-D_h-m]</code></td><td>quand une photo a été prise ; les parties comme ci-dessus</td><td>2026-07-14 2026-07-14_18-05</td></tr>
+<tr><td><code>[=camera]</code> <code>[=width]</code> <code>[=height]</code></td><td>l’appareil et les dimensions d’une photo</td><td>Pixel 8 4080 3072</td></tr>
+<tr><td><code>[=artist]</code> <code>[=title]</code> <code>[=album]</code> <code>[=track]</code> <code>[=year]</code></td><td>artiste, titre, album, numéro et année d’un morceau</td><td>Nina Sky – Blue – Rain – 07 – 2019</td></tr>
 <tr><td><code>[U]</code> <code>[L]</code></td><td>majuscules, minuscules à partir d’ici</td><td><code>[U][N]</code>: SUMMER PARTY</td></tr>
 <tr><td><code>[F]</code></td><td>première lettre de chaque mot en majuscule à partir d’ici</td><td><code>[F][N]</code>: Summer Party</td></tr>
 <tr><td><code>[n]</code></td><td>lettres inchangées à partir d’ici</td><td><code>[U][N1-6][n][N7-]</code>: SUMMER party</td></tr>
@@ -335,6 +345,8 @@
 <tr><td><kbd>F7</kbd>, <kbd>F3</kbd></td><td>{{find}}, {{find-next}} ; aussi des octets hexadécimaux</td></tr>
 <tr><td><kbd data-os="linux windows">Ctrl+G</kbd><kbd data-os="mac">⌘G</kbd></td><td>{{go-to-place}} une position en pourcentage ou un octet</td></tr>
 <tr><td><kbd data-os="linux windows">Ctrl+A</kbd><kbd data-os="mac">⌘A</kbd> <kbd data-os="linux windows">Ctrl+C</kbd><kbd data-os="mac">⌘C</kbd></td><td>tout sélectionner, copier ; la souris permet de sélectionner des lignes entières</td></tr>
+<tr><td><kbd>+</kbd> <kbd>-</kbd> <kbd>0</kbd> <kbd>F</kbd></td><td>agrandir ou réduire une image, l’afficher en taille réelle, l’ajuster à la fenêtre</td></tr>
+<tr><td><kbd>R</kbd>, <kbd>L</kbd></td><td>faire pivoter une image à droite, à gauche</td></tr>
 <tr><td><kbd>N</kbd>, <kbd>P</kbd></td><td>fichier suivant et précédent du répertoire</td></tr>
 <tr><td><kbd>F4</kbd></td><td>modifier le fichier</td></tr>
 <tr><td><kbd>Esc</kbd></td><td>fermer</td></tr>
@@ -347,7 +359,7 @@
 
 <h3 id="edit">{{cmd-edit}}</h3>
 <p>{{key:edit}} ouvre le fichier dans votre éditeur. Vous pouvez en choisir un dans les <a href="#settings-operations">réglages</a> ; sinon, c’est celui des variables <code>VISUAL</code> ou <code>EDITOR</code>, ou le programme par défaut pour ce fichier.</p>
-<p>Un fichier sur un serveur est d’abord copié sur cet ordinateur. Quand vous l’enregistrez dans l’éditeur, le programme s’en aperçoit et propose <b>{{upload}}</b>. Un fichier d’une archive ne peut pas être réenregistré ainsi ; un message indique où se trouve la copie modifiée, pour que vous puissiez la copier vous-même dans l’archive. Si quelqu’un d’autre a modifié le fichier sur le serveur entre-temps, le programme demande avant de le remplacer. Au moment de quitter, il vous rappelle les modifications qui n’ont pas été renvoyées.</p>
+<p>Un fichier d’un serveur ou d’une archive est d’abord copié sur cet ordinateur. Quand vous l’enregistrez dans l’éditeur, le programme le remarque et propose de le remettre en place. Si quelqu’un d’autre l’a modifié entre-temps, le programme demande avant de le remplacer, et à la fermeture il rappelle les modifications qui n’ont pas été remises.</p>
 
 <h3 id="compare-files">{{cmd-compare-content|plain}}</h3>
 <p>Marquez deux fichiers dans un panneau, ou placez le curseur sur un fichier dans chacun, et appuyez sur {{key:compare-content}}. Les textes s’affichent côte à côte, les mots modifiés étant mis en évidence ; les autres fichiers et les textes de plus de 32 Mo sont comparés octet par octet.</p>
@@ -358,7 +370,7 @@
 <li><kbd data-os="linux windows">Ctrl+F</kbd><kbd data-os="mac">⌘F</kbd> cherche un texte dans les deux fichiers, <kbd>F3</kbd> trouve l’occurrence suivante.</li>
 <li><kbd>F2</kbd> relit les fichiers, par exemple après que vous en avez modifié un.</li>
 </ul>
-<p>La fenêtre ne fait que montrer les différences. Pour changer quelque chose, modifiez les fichiers.</p>
+<p>Les flèches de la barre, ou <kbd data-os="linux windows">Alt+←</kbd><kbd data-os="mac">⌥←</kbd> et <kbd data-os="linux windows">Alt+→</kbd><kbd data-os="mac">⌥→</kbd>, copient la différence actuelle dans l’autre fichier. Double-cliquez sur une ligne pour la modifier. <kbd data-os="linux windows">Ctrl+Z</kbd><kbd data-os="mac">⌘Z</kbd> annule une modification et <kbd data-os="linux windows">Ctrl+S</kbd><kbd data-os="mac">⌘S</kbd> enregistre les deux fichiers.</p>
 </section>
 
 <section id="search">
@@ -421,6 +433,7 @@
 <li><b>{{mask}}</b> : certains fichiers seulement, par exemple <code>* | *.tmp; cache\</code>.</li>
 </ul>
 <p>Les dates peuvent différer de deux secondes, car certains disques ne les enregistrent pas plus précisément. Les fichiers supprimés vont à la corbeille tant que <b>{{sync-trash}}</b> reste coché. Un fichier modifié depuis la comparaison n’est pas touché. Le programme ne se souvient pas de l’état précédent : si un fichier manque d’un côté, il ne peut pas savoir si vous l’avez supprimé là ou ajouté ici. Si un côté est vide et que des fichiers de l’autre seraient supprimés, la question avant le départ vous en avertit.</p>
+<p>Chaque côté peut aussi être une archive que le programme sait modifier. <b>{{sync-presets}}</b> conserve les répertoires et les options sous un nom, et <b>{{pause}}</b> suspend un moment la comparaison ou le transfert.</p>
 </section>
 
 <section id="archives">
@@ -430,24 +443,24 @@
 <thead><tr><th>Format</th><th>Ouvrir et extraire</th><th>Créer</th><th>Modifier</th><th>Mot de passe</th></tr></thead>
 <tbody>
 <tr><td>ZIP</td><td>oui</td><td>oui</td><td>oui</td><td>oui</td></tr>
-<tr><td>7z</td><td>oui</td><td>oui</td><td>non</td><td>oui, masque aussi les noms</td></tr>
-<tr><td>tar, tar.gz, tar.bz2, tar.xz, tar.zst</td><td>oui</td><td>oui</td><td>non</td><td>non</td></tr>
+<tr><td>7z</td><td>oui</td><td>oui</td><td>oui</td><td>oui, masque aussi les noms</td></tr>
+<tr><td>tar, tar.gz, tar.bz2, tar.xz, tar.zst</td><td>oui</td><td>oui</td><td>oui</td><td>non</td></tr>
 <tr><td>gz, bz2, xz, zst (un seul fichier)</td><td>oui</td><td>non</td><td>non</td><td>non</td></tr>
 <tr><td>RAR</td><td>oui</td><td>non</td><td>non</td><td>oui, pour ouvrir</td></tr>
 </tbody>
 </table>
-<p>Les archives sont reconnues à leur extension. Les documents qui sont en réalité des fichiers ZIP, comme <code>.docx</code>, s’ouvrent dans leur propre programme.</p>
+<p>Les archives sont reconnues à leur extension. Les documents qui sont en réalité des fichiers ZIP, comme <code>.docx</code>, s’ouvrent dans leur propre programme. {{key:package-contents}} les ouvre comme des archives, tout comme les programmes auto-extractibles. D’une archive en plusieurs parties, ouvrez la première (<code>.001</code>, <code>.part1.rar</code>) ; d’un ZIP divisé, la dernière, <code>.zip</code>.</p>
 
 <h3 id="pack">{{cmd-pack|plain}}</h3>
-<p>{{key:pack}} compresse les fichiers marqués vers l’autre panneau. Choisissez le format, la compression, de <b>{{level-store}}</b> à <b>{{level-best}}</b>, et, pour ZIP et 7z, un mot de passe (AES-256). <b>{{pack-each}}</b> crée une archive par élément. <b>{{pack-move}}</b> retire les originaux une fois l’archive complète. Les originaux qui ont changé entre-temps ou qui n’ont pas pu être compressés restent en place.</p>
+<p>{{key:pack}} compresse les fichiers marqués vers l’autre panneau. Choisissez le format, la compression, de <b>{{level-store}}</b> à <b>{{level-best}}</b>, et, pour ZIP et 7z, un mot de passe (AES-256). <b>{{pack-each}}</b> crée une archive par élément. <b>{{pack-move}}</b> retire les originaux une fois l’archive complète. Les originaux qui ont changé entre-temps ou qui n’ont pas pu être compressés restent en place. <b>{{pack-volume|plain}}</b> crée plusieurs fichiers de taille limitée.</p>
 <aside class="warn"><p>Dans un ZIP avec mot de passe, seul le contenu est protégé ; tout le monde peut lire les noms des fichiers. Si les noms sont secrets eux aussi, choisissez 7z.</p></aside>
 
-<h3 id="zip-change">Modifier un ZIP</h3>
-<p>Copiez des fichiers dans un ZIP ouvert avec {{key:copy}}, ou supprimez-les-y avec {{key:delete}}. L’archive est réécrite à chaque fois et ne remplace l’ancienne qu’une fois complète ; il faut donc de la place pour les deux.</p>
+<h3 id="zip-change">Modifier une archive</h3>
+<p>Dans un ZIP, un 7z ou un tar ouvert, vous travaillez comme dans un répertoire : copiez-y des fichiers avec {{key:copy}}, supprimez avec {{key:delete}}, renommez, créez des répertoires et modifiez des fichiers. L’archive est réécrite à chaque fois et ne remplace l’ancienne qu’une fois complète ; il faut donc de la place pour les deux.</p>
 
 <h3 id="unpack">{{cmd-unpack|plain}}</h3>
 <p>{{key:unpack}} extrait des archives entières sans les ouvrir, plusieurs à la fois si vous les marquez. <b>{{unpack-own-dir}}</b> évite de mélanger leurs contenus. {{key:test-archive}} vérifie seulement que les archives sont intactes.</p>
-<p>Si les noms d’un vieux ZIP sont illisibles, c’est qu’il a été créé avec le jeu de caractères d’un autre pays. Le programme suppose celui qui est habituel pour sa propre langue ; changer de langue peut donc aider.</p>
+<p>Si les noms d’un ancien ZIP sont illisibles, ils ont été compressés avec l’alphabet d’un autre pays. Ouvrez l’archive et choisissez le bon avec <b>{{menu-files}} › {{cmd-archive-names|plain}}</b>.</p>
 </section>
 
 <section id="tools">
@@ -501,6 +514,7 @@
 <li><b>{{host|plain}}</b> accepte aussi une adresse complète, telle que <code>sftp://joe@files.example.com:2222/srv</code>. Elle est répartie dans les bons champs.</li>
 <li><b>{{connection-folder|plain}}</b> range les connexions dans des dossiers et sous-dossiers.</li>
 <li><b>{{remote-dir|plain}}</b> et <b>{{local-dir|plain}}</b> s’ouvrent après la connexion, le second dans l’autre panneau.</li>
+<li><b>{{proxy|plain}}</b> fait passer une connexion par un proxy SOCKS5 ou HTTP. Certains serveurs vous reconnaissent à un certificat : <b>{{tls-certificate|plain}}</b> accepte un fichier PEM contenant le certificat et sa clé privée.</li>
 </ul>
 
 <h3 id="protocols">Quel protocole ?</h3>
@@ -514,9 +528,11 @@
 <tr><td>FTP</td><td><strong>non</strong></td><td>si le serveur en est capable</td><td>reprend si le serveur en est capable</td></tr>
 <tr><td>WebDAV</td><td>oui, sauf WebDAV (HTTP)</td><td>seulement Nextcloud et ownCloud</td><td>les téléchargements reprennent ; les envois recommencent</td></tr>
 <tr><td>S3</td><td>oui, sauf S3 (HTTP)</td><td>non, les fichiers envoyés prennent l’heure actuelle</td><td>les téléchargements reprennent ; les envois recommencent</td></tr>
+<tr><td>Google Drive</td><td>oui</td><td>oui</td><td>les téléchargements reprennent ; les envois recommencent</td></tr>
+<tr><td>OneDrive</td><td>oui</td><td>oui</td><td>les téléchargements reprennent ; les envois recommencent</td></tr>
 </tbody>
 </table>
-<p>Vers S3 et Nextcloud, les gros fichiers sont envoyés par parties. Une brève panne ne coûte alors qu’une partie, pas tout le fichier.</p>
+<p>Vers S3, Nextcloud, Google Drive et OneDrive, les gros fichiers sont envoyés par parties. Une brève panne ne coûte alors qu’une partie, pas tout le fichier.</p>
 
 <h3 id="ssh">SFTP et SCP</h3>
 <p>Les deux passent par SSH, le moyen habituel d’administrer des serveurs Linux. SCP est destiné aux serveurs qui permettent de se connecter mais n’ont pas SFTP.</p>
@@ -535,6 +551,7 @@
 <h3 id="ftp">FTP et FTPS</h3>
 <p>Le FTP simple envoie votre mot de passe et vos fichiers de façon lisible pour quiconque se trouve sur le trajet. Ne l’utilisez que s’il n’y a rien d’autre. La variante explicite de FTPS est la plus courante ; l’implicite appartient à des serveurs plus anciens et utilise le port 990.</p>
 <p>Laissez <b>{{ftp-passive}}</b> activé, sauf si les répertoires ne peuvent pas être affichés. <b>{{ftp-ascii}}</b> convertit les fins de ligne de fichiers tels que <code>.txt</code>, <code>.html</code> et <code>.php</code> ; en général, ce n’est pas souhaitable.</p>
+<p>FTP peut aussi passer par un serveur SSH ; remplissez <b>{{jump-host|plain}}</b>. <b>{{menu-net}} › {{cmd-server-command|plain}}</b> envoie au serveur n’importe quelle commande, comme <code>SITE HELP</code>, et montre la réponse.</p>
 
 <h3 id="webdav">WebDAV et Nextcloud</h3>
 <p>Outre le serveur, il faut le chemin sur celui-ci. Pour Nextcloud, c’est <code>remote.php/dav/files/</code> suivi de votre nom d’utilisateur. Le plus simple est de copier l’adresse WebDAV depuis les paramètres de sa page de fichiers dans le champ <b>{{host|plain}}</b>.</p>
@@ -543,6 +560,87 @@
 <h3 id="s3">S3 et stockages compatibles</h3>
 <p>L’utilisateur est l’ID de la clé d’accès et le mot de passe est la clé secrète. Avec le champ <b>{{s3-bucket|plain}}</b> vide, vous voyez tous les compartiments ; une clé qui n’a droit qu’à l’un d’eux a besoin de son nom ici. Pour d’autres services qu’Amazon, indiquez leur adresse comme serveur. Si le compartiment est introuvable, essayez l’autre position de <b>{{s3-bucket-in-host}}</b>.</p>
 <p>S3 n’a pas de vrais répertoires, seulement des noms contenant des barres obliques. Renommer un répertoire copie et supprime donc chaque fichier qu’il contient, ce qui prend un moment. Il n’est pas possible ici de créer ou de supprimer des compartiments.</p>
+
+<h3 id="google-drive">Google Drive</h3>
+<p>Google ne laisse un programme accéder à vos fichiers que s’il est enregistré. Cet enregistrement s’appelle un client. Vous créez le vôtre, pour vous seul : c’est gratuit et à faire une seule fois. Ensuite vous vous identifiez sur une page de Google dans le navigateur. Ultimate Commander ne voit jamais votre mot de passe Google.</p>
+<p>Les pages de Google s’affichent dans la langue de votre compte. Voici les noms anglais ; pour les voir, ajoutez <code>?hl=en</code> à la fin de l’adresse. Google modifie ces pages de temps en temps, l’aspect peut donc différer un peu.</p>
+<p><b>Première partie : créer le client et activer l’accès aux fichiers</b></p>
+<ol>
+<li>Ouvrez <a href="https://console.cloud.google.com/auth/overview/personal">console.cloud.google.com/auth/overview/personal</a> dans le navigateur. Vous configurez ainsi le mode personnel, prévu exactement pour cela. Vérifiez l’image du compte en haut à droite : ce doit être le compte dont vous voulez voir les fichiers. Aucun autre ne pourra s’identifier ensuite.</li>
+<li>Lors d’une première visite, Google demande votre pays et votre accord aux conditions de Google Cloud. Aucune carte de paiement n’est nécessaire.</li>
+<li>Dans le champ <b>Personal mode project</b>, choisissez <b>Create a new project</b>. Vous pouvez l’appeler <code>Ultimate Commander</code>.</li>
+<li>Comme <b>Application type</b>, choisissez <b>Desktop app</b>. Laissez <b>Use this client for an AI-powered agent</b> désactivé.</li>
+<li>Acceptez les conditions et appuyez sur <b>Continue</b>. La fenêtre <b>OAuth client created</b> affiche le <b>Client ID</b> et le <b>Client secret</b>. Copiez les deux, ou appuyez sur <b>Download JSON</b> et retrouvez-les dans ce fichier. Le code secret ne sera plus jamais affiché en entier.</li>
+<li>Ouvrez <a href="https://console.cloud.google.com/apis/library/drive.googleapis.com">console.cloud.google.com/apis/library/drive.googleapis.com</a>. C’est la page de la <b>Google Drive API</b>. En haut, le projet de la troisième étape doit être sélectionné ; si c’en est un autre, cliquez sur son nom et changez-le.</li>
+<li>Appuyez sur <b>Enable</b>. Si vous voyez <b>Manage</b> à la place, l’accès est déjà activé. Sans cette étape, vous pouvez vous identifier, mais aucun fichier n’apparaît.</li>
+</ol>
+<p><b>Deuxième partie : se connecter</b></p>
+<ol>
+<li>Dans Ultimate Commander, appuyez sur {{key:connections}}, puis sur <b>{{connection-new|plain}}</b>. Comme protocole, choisissez <b>Google Drive</b>.</li>
+<li>Collez l’ID client dans <b>{{cloud-client-id|plain}}</b> ; il se termine par <code>.apps.googleusercontent.com</code>. Collez le code secret dans <b>{{cloud-client-secret|plain}}</b>. Appuyez sur <b>{{save}}</b>, puis sur <b>{{connect}}</b>.</li>
+<li>Votre navigateur s’ouvre. Choisissez le même compte que précédemment et autorisez Ultimate Commander à voir, modifier, créer et supprimer vos fichiers. S’il y a une case à côté, cochez-la.</li>
+<li>La page indique que vous êtes identifié et le panneau affiche vos fichiers. La prochaine fois, rien ne vous sera demandé.</li>
+</ol>
+<aside class="tip"><p>L’autorisation d’utiliser vos fichiers est conservée dans le fichier chiffré avec vos connexions. Vous pouvez la retirer à tout moment sur <a href="https://myaccount.google.com/connections">myaccount.google.com/connections</a>.</p></aside>
+<p><b>Un autre chemin : pour plusieurs comptes, ou si le mode personnel n’est pas proposé</b></p>
+<ol>
+<li>Ouvrez <a href="https://console.cloud.google.com/auth/overview">console.cloud.google.com/auth/overview</a>, créez un nouveau projet dans la liste des projets en haut et appuyez sur <b>Get started</b>.</li>
+<li>Remplissez <b>App name</b> et <b>User support email</b>. Sous <b>Audience</b>, choisissez <b>External</b>. Saisissez votre adresse e-mail sous <b>Contact Information</b>, acceptez les règles et appuyez sur <b>Create</b>.</li>
+<li>Sur la page <b>Audience</b>, appuyez sur <b>Publish app</b> et confirmez. Le <b>Publishing status</b> doit être <b>In production</b>. Tant qu’il est <b>Testing</b>, il faudrait vous identifier de nouveau tous les sept jours.</li>
+<li>Sur la page <b>Clients</b>, appuyez sur <b>Create client</b>, choisissez <b>Desktop app</b> et appuyez sur <b>Create</b>. Copiez l’ID client et le code secret.</li>
+<li>Activez la <b>Google Drive API</b> pour ce projet, comme dans les deux dernières étapes de la première partie.</li>
+<li>Continuez avec la deuxième partie. Lors de l’identification, Google avertit qu’il n’a pas validé l’application. C’est celle que vous venez de créer, vous pouvez donc continuer : <b>Advanced</b>, puis <b>Go to Ultimate Commander (unsafe)</b>.</li>
+</ol>
+<p>Si le compte appartient à une entreprise ou à une école, son administrateur devra peut-être d’abord autoriser l’accès.</p>
+<p><b>Ce qui est différent sur Google Drive</b></p>
+<ul>
+<li>Les documents, feuilles de calcul et présentations de Google n’ont pas de fichier propre. Ils apparaissent en <code>.docx</code>, <code>.xlsx</code> et <code>.pptx</code>, les dessins en <code>.pdf</code>, et Google fabrique ce fichier quand vous les copiez ou les affichez, jusqu’à 10 Mo. Un fichier ne peut pas les remplacer. Les formulaires et autres types ne s’ouvrent que dans le navigateur.</li>
+<li>Un répertoire peut contenir plusieurs fichiers du même nom. Une marque entre accolades les distingue alors, par exemple <code>rapport {1a2b3c4d}.txt</code>. Une barre oblique dans un nom apparaît comme le caractère semblable <code>∕</code>.</li>
+<li>Tout ce que vous supprimez va dans la corbeille de Google Drive, même avec {{key:delete-permanent}}. Cela occupe de la place jusqu’à ce que vous vidiez la corbeille sur le web.</li>
+<li>Vous voyez <b>Mon Drive</b>. Les Drive partagés et les fichiers de <b>Partagés avec moi</b> ne sont pas encore affichés, mais sur le web vous pouvez en ajouter un raccourci à Mon Drive et l’ouvrir.</li>
+<li>Les droits et propriétaires ne sont pas affichés, et le partage se règle sur le web. Un fichier que vous remplacez reste partagé et garde ses anciennes versions.</li>
+</ul>
+<p><b>Si quelque chose ne va pas</b></p>
+<ul>
+<li><b>« Google Drive API has not been used in project … or it is disabled »</b> : faites les deux dernières étapes de la première partie. Après l’activation, attendez quelques minutes.</li>
+<li><b>client_user_mismatch</b> : vous vous êtes identifié avec un autre compte que celui qui a créé le client.</li>
+<li><b>invalid_client</b>, ou un message sur le client secret : copiez de nouveau l’ID et le code secret. Si vous n’avez plus le code secret, ouvrez la page <b>Clients</b>, cliquez sur le client et appuyez sur <b>Add secret</b>.</li>
+<li>Il faut vous identifier chaque semaine : le client a été créé par l’autre chemin et son état est toujours <b>Testing</b>. Appuyez sur <b>Publish app</b> et identifiez-vous encore une fois.</li>
+</ul>
+
+<h3 id="onedrive">OneDrive</h3>
+<p>Microsoft exige aussi que chaque programme soit enregistré. Vous créez une fois votre propre enregistrement, puis vous vous identifiez dans le navigateur. Ultimate Commander ne voit jamais votre mot de passe Microsoft.</p>
+<p>Un <b>compte professionnel ou scolaire</b> convient souvent tel quel, mais l’administrateur a pu interdire les enregistrements ; demandez-lui-en alors un. Un <b>compte personnel</b> a d’abord besoin d’un annuaire (directory). Vous l’obtenez avec un compte Azure gratuit sur <a href="https://azure.microsoft.com/free">azure.microsoft.com/free</a>. Microsoft demande un numéro de téléphone et une carte de paiement pour vérifier votre identité ; l’enregistrement lui-même ne coûte rien.</p>
+<p><b>Première partie : enregistrer le programme</b></p>
+<ol>
+<li>Identifiez-vous sur <a href="https://entra.microsoft.com">entra.microsoft.com</a>. Dans le menu de gauche, ouvrez <b>Entra ID</b> › <b>App registrations</b> et appuyez sur <b>New registration</b>. Si la page dit que les applications ne peuvent plus être créées en dehors d’un annuaire, il vous manque encore le compte Azure du paragraphe ci-dessus.</li>
+<li>Comme <b>Name</b>, saisissez <code>Ultimate Commander</code>.</li>
+<li>Sous <b>Supported account types</b>, choisissez <b>Any Entra ID Tenant + Personal Microsoft accounts</b>. Laissez le Redirect URI vide et appuyez sur <b>Register</b>.</li>
+<li>La page <b>Overview</b> apparaît. Copiez l’<b>Application (client) ID</b>. Le programme n’a besoin de rien d’autre ; ne créez aucun code secret.</li>
+<li>Dans le menu de l’enregistrement, ouvrez <b>Manage</b> › <b>Authentication</b> et appuyez sur <b>Add Redirect URI</b>, ou <b>Add a platform</b> dans l’ancienne présentation. Choisissez <b>Mobile and desktop applications</b>, pas <b>Web</b>.</li>
+<li>Sous <b>Custom redirect URIs</b>, saisissez exactement <code>http://localhost</code>, sans port et sans barre oblique à la fin. Appuyez sur <b>Configure</b>.</li>
+<li>Aucune autorisation n’est à ajouter. Le programme demande l’accès à vos fichiers quand vous vous identifiez.</li>
+</ol>
+<p><b>Deuxième partie : se connecter</b></p>
+<ol>
+<li>Dans Ultimate Commander, appuyez sur {{key:connections}}, puis sur <b>{{connection-new|plain}}</b>. Comme protocole, choisissez <b>OneDrive</b>.</li>
+<li>Collez l’ID dans <b>{{cloud-client-id|plain}}</b> et laissez <b>{{cloud-tenant|plain}}</b> vide. Ne le remplissez que si vous avez choisi d’autres types de comptes : pour <b>Single tenant only</b>, le <b>Directory (tenant) ID</b> de la page <b>Overview</b> ; pour <b>Personal accounts only</b>, le mot <code>consumers</code>.</li>
+<li>Appuyez sur <b>{{save}}</b>, puis sur <b>{{connect}}</b>. Dans le navigateur, choisissez votre compte et appuyez sur <b>Accept</b>. Le panneau affiche alors vos fichiers, et la prochaine fois rien ne vous sera demandé.</li>
+</ol>
+<p><b>Ce qui est différent sur OneDrive</b></p>
+<ul>
+<li>Les noms ne peuvent contenir aucun des caractères <code>" * : &lt; &gt; ? / \ |</code>, et majuscules et minuscules sont équivalentes.</li>
+<li>Tout ce que vous supprimez va dans la corbeille de OneDrive, même avec {{key:delete-permanent}}.</li>
+<li>Les répertoires que quelqu’un partage avec vous et les blocs-notes OneNote figurent dans la liste, mais ne s’ouvrent que sur le web.</li>
+<li>Vous pouvez retirer l’autorisation sur <a href="https://account.microsoft.com/privacy/app-access">account.microsoft.com/privacy/app-access</a> ; pour un compte professionnel, sur <a href="https://myapps.microsoft.com">myapps.microsoft.com</a>.</li>
+</ul>
+<p><b>Si quelque chose ne va pas</b></p>
+<ul>
+<li>Un message sur <b>redirect_uri</b>, ou <b>AADSTS7000218</b> sur un code secret manquant : vérifiez que <code>http://localhost</code> figure sous <b>Mobile and desktop applications</b> et qu’il est écrit exactement ainsi.</li>
+<li><b>AADSTS50194</b>, l’application n’est pas multilocataire : saisissez le <b>Directory (tenant) ID</b> dans la connexion.</li>
+<li><b>unauthorized_client</b>, le client n’est pas activé pour les particuliers (consumers) : l’enregistrement n’admet pas les comptes personnels. Le plus simple est d’en créer un nouveau avec les bons types de comptes.</li>
+<li><b>Need admin approval</b> : dans votre organisation, seul l’administrateur peut autoriser de nouveaux programmes. Envoyez-lui l’ID de l’application.</li>
+</ul>
 
 <h3 id="import">Importer et exporter</h3>
 <p><b>{{menu-net}} › {{cmd-import|plain}}</b> reprend les connexions d’autres programmes :</p>
@@ -570,7 +668,6 @@
 <table>
 <thead><tr><th>Commande</th><th>{{profile-native}}</th></tr></thead>
 <tbody>
-<tr><td>{{cmd-copy}}, {{cmd-move}}</td><td><kbd data-os="linux windows">Ctrl+C</kbd><kbd data-os="mac">⌘C</kbd>, <kbd data-os="linux windows">Ctrl+X</kbd><kbd data-os="mac">⌘X</kbd> (ils ouvrent aussitôt la boîte de dialogue, on ne colle rien)</td></tr>
 <tr><td>{{cmd-rename-inline}}, {{cmd-refresh}}</td><td><kbd>F2</kbd>, <kbd>F5</kbd></td></tr>
 <tr><td>{{cmd-search|plain}}</td><td><kbd data-os="linux windows">Ctrl+F</kbd><kbd data-os="mac">⌘F</kbd></td></tr>
 <tr><td>{{cmd-make-dir}}</td><td><kbd data-os="linux windows">Ctrl+Shift+N</kbd><kbd data-os="mac">⇧⌘N</kbd></td></tr>
@@ -599,6 +696,11 @@
 
 <h3 id="settings-connections">{{page-connections}}</h3>
 <p>Quand verrouiller les connexions, combien de secondes attendre un serveur, et combien de fois réessayer après une perte de connexion.</p>
+
+<h3 id="settings-plugins">{{page-plugins}}</h3>
+<p>{{plugins-help}}</p>
+<p>Décompressez le module à un emplacement permanent, choisissez son fichier <code>.wcx</code> ou <code>.wcx64</code> avec <b>{{plugin-add}}</b> et vérifiez les extensions qu’il doit ouvrir. Les fichiers portant une autre extension sont proposés aux modules par {{key1:package-contents}}.</p>
+<p data-os="linux mac">{{plugins-wine}}</p>
 
 <h3 id="settings-updates">{{cmd-check-updates}}</h3>
 <p><b>{{menu-help}} › {{cmd-check-updates}}</b> interroge GitHub et montre ce qui a changé dans toutes les versions depuis la vôtre. Rien n’est téléchargé ni installé ; un bouton ouvre la page où se trouve la nouvelle version.</p>
@@ -636,18 +738,24 @@
 <tr><td>{{cmd-go-root}}</td><td>{{key:go-root}}</td></tr>
 <tr><td>{{cmd-open-in-left}}</td><td>{{key:open-in-left}}</td></tr>
 <tr><td>{{cmd-open-in-right}}</td><td>{{key:open-in-right}}</td></tr>
+<tr><td>{{cmd-open-in-new-tab}}</td><td>{{key:open-in-new-tab}}</td></tr>
 <tr><td>{{cmd-volumes-left}}</td><td>{{key:volumes-left}}</td></tr>
 <tr><td>{{cmd-volumes-right}}</td><td>{{key:volumes-right}}</td></tr>
 <tr><td>{{cmd-toggle-select}}</td><td>{{key:toggle-select}}</td></tr>
 <tr><td>{{cmd-toggle-select-size}}</td><td>{{key:toggle-select-size}}</td></tr>
 <tr><td>{{cmd-select-up}}</td><td>{{key:select-up}}</td></tr>
 <tr><td>{{cmd-select-down}}</td><td>{{key:select-down}}</td></tr>
+<tr><td>{{cmd-select-page-up}}</td><td>{{key:select-page-up}}</td></tr>
+<tr><td>{{cmd-select-page-down}}</td><td>{{key:select-page-down}}</td></tr>
+<tr><td>{{cmd-select-home}}</td><td>{{key:select-home}}</td></tr>
+<tr><td>{{cmd-select-end}}</td><td>{{key:select-end}}</td></tr>
 <tr><td>{{cmd-next-tab}}</td><td>{{key:next-tab}}</td></tr>
 <tr><td>{{cmd-prev-tab}}</td><td>{{key:prev-tab}}</td></tr>
 <tr><td>{{cmd-command-line}}</td><td>{{key:command-line}}</td></tr>
 <tr><td>{{cmd-insert-name}}</td><td>{{key:insert-name}}</td></tr>
 <tr><td>{{cmd-insert-path}}</td><td>{{key:insert-path}}</td></tr>
 <tr><td>{{cmd-main-menu}}</td><td>{{key:main-menu}}</td></tr>
+<tr><td>{{cmd-context-menu}}</td><td>{{key:context-menu}}</td></tr>
 </tbody>
 </table>
 
@@ -657,12 +765,19 @@
 <tbody>
 <tr><td>{{cmd-view}}</td><td>{{key:view}}</td></tr>
 <tr><td>{{cmd-edit}}</td><td>{{key:edit}}</td></tr>
+<tr><td>{{cmd-new-file}}</td><td>{{key:new-file}}</td></tr>
 <tr><td>{{cmd-copy}}</td><td>{{key:copy}}</td></tr>
 <tr><td>{{cmd-move}}</td><td>{{key:move}}</td></tr>
 <tr><td>{{cmd-rename-inline}}</td><td>{{key:rename-inline}}</td></tr>
 <tr><td>{{cmd-make-dir}}</td><td>{{key:make-dir}}</td></tr>
 <tr><td>{{cmd-delete}}</td><td>{{key:delete}}</td></tr>
 <tr><td>{{cmd-delete-permanent}}</td><td>{{key:delete-permanent}}</td></tr>
+<tr><td>{{cmd-clip-copy}}</td><td>{{key:clip-copy}}</td></tr>
+<tr><td>{{cmd-clip-cut}}</td><td>{{key:clip-cut}}</td></tr>
+<tr><td>{{cmd-clip-paste}}</td><td>{{key:clip-paste}}</td></tr>
+<tr><td>{{cmd-copy-here}}</td><td>{{key:copy-here}}</td></tr>
+<tr><td>{{cmd-create-link|plain}}</td><td>{{key:create-link}}</td></tr>
+<tr><td>{{cmd-open-with|plain}}</td><td>{{key:open-with}}</td></tr>
 <tr data-os="linux mac"><td>{{cmd-permissions|plain}}</td><td>{{key:properties}}</td></tr>
 <tr data-os="windows"><td>{{cmd-attributes|plain}}</td><td>{{key:permissions}}</td></tr>
 <tr data-os="windows"><td>{{cmd-properties|plain}}</td><td>{{key:properties}}</td></tr>
@@ -671,6 +786,7 @@
 <tr><td>{{cmd-pack|plain}}</td><td>{{key:pack}}</td></tr>
 <tr><td>{{cmd-unpack|plain}}</td><td>{{key:unpack}}</td></tr>
 <tr><td>{{cmd-test-archive}}</td><td>{{key:test-archive}}</td></tr>
+<tr><td>{{cmd-archive-names}}</td><td>{{key:archive-names}}</td></tr>
 <tr><td>{{cmd-split-file|plain}}</td><td>{{key:split-file}}</td></tr>
 <tr><td>{{cmd-combine-files|plain}}</td><td>{{key:combine-files}}</td></tr>
 <tr><td>{{cmd-checksum|plain}}</td><td>{{key:checksum}}</td></tr>
@@ -690,8 +806,17 @@
 <tr><td>{{cmd-unselect-all}}</td><td>{{key:unselect-all}}</td></tr>
 <tr><td>{{cmd-invert-selection}}</td><td>{{key:invert-selection}}</td></tr>
 <tr><td>{{cmd-select-same-ext}}</td><td>{{key:select-same-ext}}</td></tr>
+<tr><td>{{cmd-unselect-same-ext}}</td><td>{{key:unselect-same-ext}}</td></tr>
+<tr><td>{{cmd-select-same-name}}</td><td>{{key:select-same-name}}</td></tr>
+<tr><td>{{cmd-select-files}}</td><td>{{key:select-files}}</td></tr>
+<tr><td>{{cmd-select-dirs}}</td><td>{{key:select-dirs}}</td></tr>
+<tr><td>{{cmd-next-marked}}</td><td>{{key:next-marked}}</td></tr>
+<tr><td>{{cmd-prev-marked}}</td><td>{{key:prev-marked}}</td></tr>
 <tr><td>{{cmd-save-selection}}</td><td>{{key:save-selection}}</td></tr>
 <tr><td>{{cmd-restore-selection}}</td><td>{{key:restore-selection}}</td></tr>
+<tr><td>{{cmd-selection-to-file|plain}}</td><td>{{key:selection-to-file}}</td></tr>
+<tr><td>{{cmd-selection-from-file|plain}}</td><td>{{key:selection-from-file}}</td></tr>
+<tr><td>{{cmd-selection-from-clip}}</td><td>{{key:selection-from-clip}}</td></tr>
 <tr><td>{{cmd-compare-dirs}}</td><td>{{key:compare-dirs}}</td></tr>
 <tr><td>{{cmd-copy-names}}</td><td>{{key:copy-names}}</td></tr>
 <tr><td>{{cmd-copy-paths}}</td><td>{{key:copy-paths}}</td></tr>
@@ -713,8 +838,10 @@
 <tr><td>{{cmd-history-back}}</td><td>{{key:history-back}}</td></tr>
 <tr><td>{{cmd-history-forward}}</td><td>{{key:history-forward}}</td></tr>
 <tr><td>{{cmd-edit-path}}</td><td>{{key:edit-path}}</td></tr>
+<tr><td>{{cmd-trash-can|plain}}</td><td>{{key:trash-can}}</td></tr>
 <tr><td>{{cmd-swap-panels}}</td><td>{{key:swap-panels}}</td></tr>
 <tr><td>{{cmd-same-path}}</td><td>{{key:same-path}}</td></tr>
+<tr><td>{{cmd-sync-browsing}}</td><td>{{key:sync-browsing}}</td></tr>
 </tbody>
 </table>
 
@@ -724,6 +851,7 @@
 <tbody>
 <tr><td>{{cmd-connections|plain}}</td><td>{{key:connections}}</td></tr>
 <tr><td>{{cmd-disconnect}}</td><td>{{key:disconnect}}</td></tr>
+<tr><td>{{cmd-server-command|plain}}</td><td>{{key:server-command}}</td></tr>
 <tr data-os="windows"><td>{{cmd-map-drive|plain}}</td><td>{{key:map-drive}}</td></tr>
 <tr><td>{{cmd-import|plain}}</td><td>{{key:import}}</td></tr>
 </tbody>
@@ -735,8 +863,11 @@
 <tbody>
 <tr><td>{{cmd-view-brief}}</td><td>{{key:view-brief}}</td></tr>
 <tr><td>{{cmd-view-full}}</td><td>{{key:view-full}}</td></tr>
+<tr><td>{{cmd-view-thumbs}}</td><td>{{key:view-thumbs}}</td></tr>
+<tr><td>{{cmd-tree-panel}}</td><td>{{key:tree-panel}}</td></tr>
 <tr><td>{{cmd-quick-view}}</td><td>{{key:quick-view}}</td></tr>
 <tr><td>{{cmd-branch-view}}</td><td>{{key:branch-view}}</td></tr>
+<tr><td>{{cmd-branch-marked}}</td><td>{{key:branch-marked}}</td></tr>
 <tr><td>{{cmd-toggle-hidden}}</td><td>{{key:toggle-hidden}}</td></tr>
 <tr><td>{{cmd-only-marked}}</td><td>{{key:only-marked}}</td></tr>
 <tr><td>{{cmd-quick-filter}}</td><td>{{key:quick-filter}}</td></tr>
@@ -748,6 +879,8 @@
 <tr><td>{{cmd-sort-reverse}}</td><td>{{key:sort-reverse}}</td></tr>
 <tr><td>{{cmd-new-tab}}</td><td>{{key:new-tab}}</td></tr>
 <tr><td>{{cmd-close-tab}}</td><td>{{key:close-tab}}</td></tr>
+<tr><td>{{cmd-close-all-tabs}}</td><td>{{key:close-all-tabs}}</td></tr>
+<tr><td>{{cmd-tab-list}}</td><td>{{key:tab-list}}</td></tr>
 <tr><td>{{cmd-refresh}}</td><td>{{key:refresh}}</td></tr>
 </tbody>
 </table>
@@ -772,8 +905,7 @@
 <ul>
 <li><strong>Les plugins</strong> ne fonctionnent pas. Beaucoup de choses pour lesquelles on les installe sont intégrées : SFTP, WebDAV, S3, 7z et les sommes de contrôle.</li>
 <li>Il n’y a <strong>pas de barre de boutons modifiable</strong>, pas de menu utilisateur ni de colonnes personnalisées.</li>
-<li>Il n’y a <strong>pas de vue en vignettes</strong> ; pour les images, utilisez {{key:quick-view}}.</li>
-<li>Seules les archives ZIP peuvent être modifiées. Pour les autres formats, extrayez puis compressez de nouveau.</li>
+<li>Les archives RAR ne peuvent qu’être lues. ZIP, 7z et tar peuvent être modifiés.</li>
 <li>{{key:edit-path}} modifie le chemin. La place prise par les fichiers est indiquée par <b>{{cmd-occupied-space|plain}}</b>, ou par {{key:toggle-select-size}} sur un répertoire.</li>
 <li>La ligne de commande n’affiche pas la sortie ; {{key:terminal}} ouvre un terminal.</li>
 <li>S3, WebDAV et tous les autres serveurs sont dans une seule liste, {{key:connections}}.</li>

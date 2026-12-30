@@ -68,10 +68,16 @@ pub struct Panel {
     pub show_hidden: bool,
     /// Flat listing of all files below `path`.
     pub branch: bool,
+    /// Only from these files and directories.
+    pub branch_of: Option<Vec<VfsPath>>,
     /// Prevents the tab from being closed.
     pub locked: bool,
+    /// A locked tab that may show other directories, and where it returns.
+    pub home: Option<(VfsRef, VfsPath)>,
     /// Only names, in several columns.
     pub brief: bool,
+    /// The brief view with pictures.
+    pub thumbs: bool,
     filter: String,
     entries: Vec<FileEntry>,
     /// All `entries` in the chosen order, as indices.
@@ -108,8 +114,11 @@ impl Panel {
             sort: Sort::default(),
             show_hidden: false,
             branch: false,
+            branch_of: None,
             locked: false,
+            home: None,
             brief: false,
+            thumbs: false,
             filter: String::new(),
             entries: Vec::new(),
             sorted: Vec::new(),
@@ -132,7 +141,7 @@ impl Panel {
         let mut p = Self::new(self.vfs.clone(), self.path.clone());
         p.sort = self.sort;
         p.show_hidden = self.show_hidden;
-        p.brief = self.brief;
+        (p.brief, p.thumbs) = (self.brief, self.thumbs);
         p.set_entries(self.entries.clone(), None);
         p.cursor = self.cursor.min(p.len().saturating_sub(1));
         p
@@ -174,7 +183,7 @@ impl Panel {
         self.only = None;
         self.clear_selection();
         self.forget_dir_sizes();
-        self.branch = false;
+        (self.branch, self.branch_of) = (false, None);
         self.cursor = 0;
         self.set_entries(entries, focus);
     }
@@ -192,7 +201,8 @@ impl Panel {
     /// history.
     pub fn renew(&mut self, new: &VfsRef) {
         let id = new.id();
-        let places = self.back.iter_mut().chain(&mut self.forward).map(|(v, _)| v);
+        let places = self.back.iter_mut().chain(&mut self.forward).chain(&mut self.home);
+        let places = places.map(|(v, _)| v);
         places.filter(|v| v.id() == id).for_each(|v| *v = new.clone());
         if self.vfs.id() == id && !Arc::ptr_eq(&self.vfs, new) {
             self.newer = Some(new.clone());
@@ -217,6 +227,7 @@ impl Panel {
     pub fn forget_places(&mut self, gone: &dyn Fn(&VfsRef) -> bool) {
         self.back.retain(|(v, _)| !gone(v));
         self.forward.retain(|(v, _)| !gone(v));
+        self.home.take_if(|(v, _)| gone(v));
     }
 
     /// Complete a history step after its directory was read.
@@ -476,23 +487,76 @@ impl Panel {
             .filter(|e| mask.matches(&e.name.to_string_lossy()))
             .map(|e| e.path.clone())
             .collect();
+        self.set_selected(hit, on);
+    }
+
+    /// Mark or unmark all that is like the entry under the cursor.
+    fn select_like(&mut self, on: bool, part: impl Fn(&FileEntry) -> String) {
+        let Some(like) = self.current().map(&part) else { return };
+        let files = |e: &&FileEntry| !e.meta.kind.is_dir_like() && part(e) == like;
+        let hit: Vec<_> = self.visible().filter(files).map(|e| e.path.clone()).collect();
+        self.set_selected(hit, on);
+    }
+
+    pub fn select_same_extension(&mut self, on: bool) {
+        self.select_like(on, |e| fold(&e.split_name().1));
+    }
+
+    /// The name counts without its extension.
+    pub fn select_same_name(&mut self) {
+        self.select_like(true, |e| fold(&e.split_name().0));
+    }
+
+    /// Mark all files or all directories, and nothing else.
+    pub fn select_kind(&mut self, dirs: bool) {
+        let hit = self.visible().filter(|e| e.meta.kind.is_dir_like() == dirs);
+        let hit: HashSet<_> = hit.map(|e| e.path.clone()).collect();
+        self.clear_selection();
+        *self.selection() = hit;
+    }
+
+    /// Mark files from a list of names or paths. Returns how many there are.
+    pub fn mark_names<'a>(&mut self, names: impl Iterator<Item = &'a str>) -> usize {
+        let names: HashSet<String> = names.map(|n| nfc(n).into_owned()).collect();
+        // In lists from elsewhere there may be whole paths.
+        let last = |n: &String| n.rsplit(['/', '\\']).next().unwrap_or(n).to_string();
+        let lasts: HashSet<String> = names.iter().map(last).collect();
+        let hit = self.visible().filter(|e| match &e.label {
+            Some(l) => names.contains(nfc(l).as_ref()),
+            None => {
+                let name = e.name.to_string_lossy();
+                names.contains(nfc(&name).as_ref()) || lasts.contains(nfc(&name).as_ref())
+            }
+        });
+        let hit: Vec<_> = hit.map(|e| e.path.clone()).collect();
+        let count = hit.len();
+        self.set_selected(hit, true);
+        count
+    }
+
+    fn set_selected(&mut self, hit: Vec<VfsPath>, on: bool) {
+        let selection = self.selection();
         for p in hit {
             if on {
-                self.selection().insert(p);
+                selection.insert(p);
             } else {
-                self.selection().remove(&p);
+                selection.remove(&p);
             }
         }
     }
 
-    pub fn select_same_extension(&mut self) {
-        let Some(ext) = self.current().map(|e| fold(&e.split_name().1)) else { return };
-        let hit: Vec<_> = self
-            .visible()
-            .filter(|e| !e.meta.kind.is_dir_like() && fold(&e.split_name().1) == ext)
-            .map(|e| e.path.clone())
-            .collect();
-        self.selection().extend(hit);
+    /// The cursor goes to the nearest marked file in this direction.
+    pub fn to_marked(&mut self, down: bool) -> bool {
+        let marked = |i: &usize| match self.row(*i) {
+            Some(Row::Entry(e)) => self.is_selected(e),
+            _ => false,
+        };
+        let to = match down {
+            true => (self.cursor + 1..self.len()).find(marked),
+            false => (0..self.cursor).rev().find(marked),
+        };
+        self.cursor = to.unwrap_or(self.cursor);
+        to.is_some()
     }
 
     pub fn invert_selection(&mut self) {
@@ -575,6 +639,11 @@ impl Panel {
         *self.selection() = mine;
         *other.selection() = theirs;
         count
+    }
+
+    /// What it shows comes from many directories.
+    pub fn is_far(&self) -> bool {
+        self.branch || self.vfs.capabilities().virtual_list
     }
 
     /// Files an operation works on: the selection, or the entry at the cursor.
@@ -668,15 +737,36 @@ impl Tabs {
         self.active += 1;
         self.items.insert(self.active, p);
     }
+    /// All that are not locked, but one always stays.
+    pub fn close_all(&mut self, but: Option<usize>) {
+        for i in (0..self.items.len()).rev().filter(|i| Some(*i) != but) {
+            self.close(i);
+        }
+    }
     pub fn close(&mut self, i: usize) -> bool {
         if self.items.len() < 2 || self.items.get(i).is_none_or(|p| p.locked) {
             return false;
         }
-        self.items.remove(i);
+        self.take(i).is_some()
+    }
+    /// Take a tab away; the last one stays.
+    pub fn take(&mut self, i: usize) -> Option<Panel> {
+        if self.items.len() < 2 || i >= self.items.len() {
+            return None;
+        }
+        let p = self.items.remove(i);
         if self.active > i || self.active == self.items.len() {
             self.active -= 1;
         }
-        true
+        Some(p)
+    }
+    /// Put a tab to the place of another one; it stays or gets in front.
+    pub fn move_to(&mut self, from: usize, to: usize) {
+        if from < self.items.len() {
+            let p = self.items.remove(from);
+            self.active = to.min(self.items.len());
+            self.items.insert(self.active, p);
+        }
     }
     pub fn cycle(&mut self, back: bool) {
         let n = self.items.len();
@@ -892,7 +982,7 @@ mod tests {
         assert!(p.quick_search("B"));
         assert_eq!(p.current().unwrap().name, "b9.txt");
         assert!(!p.quick_search("nope"));
-        p.select_same_extension();
+        p.select_same_extension(true);
         assert_eq!(p.totals(true), Totals { files: 2, dirs: 0, bytes: 6, partial: false });
     }
 
@@ -903,7 +993,7 @@ mod tests {
             |p| p.toggle_row(2),
             |p| p.select_range(1, 4, true),
             |p| p.invert_selection(),
-            |p| p.select_same_extension(),
+            |p| p.select_same_extension(true),
             |p| p.set_filter("b"),
             |p| p.set_filter(""),
             |p| p.set_show_hidden(!p.show_hidden),

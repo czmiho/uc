@@ -51,7 +51,12 @@ pub fn plan(previews: &[Preview], case_insensitive: bool) -> VfsResult<Vec<Step>
             let to = dir.join(&p.new);
             if wanted.contains(&key(&p.old)) {
                 n += 1;
-                let tmp = dir.join(format!(".uc-mrt-{stamp:x}-{n:x}"));
+                // Documents of Google cannot be without their extension.
+                let ext = match uc_core::vfs::split_extension(&p.old).1 {
+                    e if e.is_empty() => e,
+                    e => format!(".{e}"),
+                };
+                let tmp = dir.join(format!(".uc-mrt-{stamp:x}-{n:x}{ext}"));
                 first.push(Step { from: p.path.clone(), to: tmp.clone() });
                 second.push(Step { from: tmp, to });
             } else {

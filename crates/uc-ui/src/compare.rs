@@ -1,11 +1,17 @@
 //! Shift+F3: two files side by side, as text or as bytes.
 
-use crate::{commander::Commander, prelude::*};
+use crate::{
+    commander::Commander,
+    form::{self, Form},
+    prelude::*,
+};
 use parking_lot::Mutex;
 use std::{io::Read, ops::Range, sync::Arc};
 use uc_core::{
-    FileEntry, FileKind, VfsError, VfsPath, VfsRef, VfsResult, format,
-    text::{TextEncoding, looks_binary},
+    CreateOptions, FileEntry, FileKind, FileMetadata, VfsError, VfsPath, VfsRef, VfsResult, format,
+    path::behind_links,
+    text::{TextEncoding, TextFile, looks_binary},
+    vfs::{temp_name, write_file},
     viewer::{HEX_WIDTH, hex_line},
 };
 use uc_ops::{
@@ -20,6 +26,41 @@ const MAX_TEXT: u64 = 32 << 20;
 const AROUND: usize = 3;
 
 pub type File = (VfsRef, FileEntry);
+
+/// One of the files as it is in the window.
+#[derive(Clone)]
+struct Doc {
+    content: Arc<Content>,
+    /// The version on the disk that this was made from.
+    version: Option<FileMetadata>,
+    changed: bool,
+}
+
+struct Content {
+    text: String,
+    /// `None` when it cannot be changed.
+    file: Option<TextFile>,
+}
+
+type Docs = [Doc; 2];
+
+/// All that can be taken back may have this many characters.
+const MAX_UNDO: usize = 256 << 20;
+
+/// Why the files were not stored.
+enum Unsaved {
+    /// Somebody else has changed the one on this side meanwhile, to that.
+    Newer(usize, FileMetadata),
+    Failed(String),
+}
+
+/// What comes when everything is stored.
+#[derive(Clone, Copy)]
+enum Then {
+    Stay,
+    Close,
+    Reload,
+}
 
 enum Diff {
     Text(TextDiff),
@@ -44,6 +85,8 @@ struct Compare {
     options: TextOptions,
     bytes: bool,
     state: State,
+    /// The texts with all changes. `state` may still show older ones.
+    docs: Option<Docs>,
     request: u64,
     work: Work,
     /// Only rows with differences and what is around them.
@@ -55,6 +98,12 @@ struct Compare {
     /// The row where the text was found last.
     found: Option<usize>,
     not_found: bool,
+    /// Compared again after a change; what is on the screen is the old state.
+    busy: bool,
+    saving: bool,
+    undo: Vec<Docs>,
+    /// The line being typed, on which side it is, and what ends that.
+    line: Option<(usize, usize, Entity<InputState>, Subscription)>,
     scroll: UniformListScrollHandle,
     focus: FocusHandle,
     _find: Subscription,
@@ -107,6 +156,7 @@ pub fn open_files(files: [File; 2], cx: &mut App) {
                 options: TextOptions::default(),
                 bytes: false,
                 state: State::Loading,
+                docs: None,
                 request: 0,
                 work: Work::default(),
                 brief: false,
@@ -115,18 +165,32 @@ pub fn open_files(files: [File; 2], cx: &mut App) {
                 find,
                 found: None,
                 not_found: false,
+                busy: false,
+                saving: false,
+                undo: Vec::new(),
+                line: None,
                 _find: sub,
                 scroll: UniformListScrollHandle::new(),
                 focus: cx.focus_handle(),
             };
             c.focus.focus(window, cx);
-            c.load(window, cx);
+            c.load(None, window, cx);
+            window.on_window_should_close(cx, {
+                let this = cx.weak_entity();
+                move |window, cx| this.update(cx, |v, cx| v.may_close(window, cx)).unwrap_or(true)
+            });
             c
         })
     });
 }
 
-fn read_text((vfs, e): &File) -> VfsResult<Option<String>> {
+/// `from` is where it comes from, when this is a copy, and `version` what it was
+/// before that.
+fn read_text(
+    (vfs, e): &File,
+    from: &File,
+    version: Option<FileMetadata>,
+) -> VfsResult<Option<Doc>> {
     if vfs.metadata(&e.path)?.size > MAX_TEXT {
         return Ok(None);
     }
@@ -137,17 +201,78 @@ fn read_text((vfs, e): &File) -> VfsResult<Option<String>> {
         return Ok(None);
     }
     let sample = &b[..b.len().min(8192)];
-    Ok((!looks_binary(sample)).then(|| {
-        TextEncoding::detect(sample).decode(&b).trim_start_matches('\u{feff}').to_string()
-    }))
+    if looks_binary(sample) {
+        return Ok(None);
+    }
+    let encoding = TextEncoding::detect(sample);
+    let file = TextFile::new(&b, encoding).filter(|_| from.0.capabilities().write);
+    let text = match &file {
+        Some(f) => f.text(),
+        None => encoding.decode(&b).trim_start_matches('\u{feff}').to_string(),
+    };
+    Ok(Some(Doc { content: Arc::new(Content { text, file }), version, changed: false }))
+}
+
+fn version_of((vfs, e): &File) -> VfsResult<FileMetadata> {
+    vfs.symlink_metadata(&behind_links(&**vfs, &e.path)?)
+}
+
+/// The error is another version that somebody else has made meanwhile.
+fn store(file: &File, doc: &Doc) -> VfsResult<Result<FileMetadata, FileMetadata>> {
+    let to = behind_links(&*file.0, &file.1.path)?;
+    let same = |now: &FileMetadata| doc.version.as_ref().is_some_and(|v| now.is_same_version(v));
+    let old = version_of(file)?;
+    if !same(&old) {
+        return Ok(Err(old));
+    }
+    let bytes = doc.content.file.as_ref().and_then(TextFile::bytes);
+    let bytes = bytes.ok_or_else(|| VfsError::io(t!("compare-encoding")))?;
+    let mut o = CreateOptions::default();
+    (o.overwrite, o.size_hint, o.mode) = (true, Some(bytes.len() as u64), old.mode);
+    let Some(old) = file.0.local_path(&to) else {
+        write_file(&*file.0, &to, o, |w| Ok(w.write_all(&bytes)?))?;
+        return version_of(file).map(Ok);
+    };
+    // The old file goes away only when the new one is on the disk. Whoever may
+    // read it may do so again.
+    let new = temp_name(old.parent().unwrap_or(&old));
+    let (mut o, part) = (std::fs::File::options(), VfsPath::local(&new));
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut o, 0o600);
+    let made = (|| {
+        let mut f = o.write(true).create_new(true).open(&new)?;
+        std::io::Write::write_all(&mut f, &bytes)?;
+        f.sync_all()?;
+        drop(f);
+        uc_io::copy::keep_access(&old, &new);
+        let now = version_of(file)?;
+        if !same(&now) {
+            return Ok(Err(now));
+        }
+        file.0.rename(&part, &to, true)?;
+        version_of(file).map(Ok)
+    })();
+    if !matches!(made, Ok(Ok(_))) {
+        let _ = std::fs::remove_file(&new);
+    }
+    made
 }
 
 fn compare(
     ctx: &JobCtx,
     mut files: [File; 2],
+    docs: Option<Docs>,
     options: TextOptions,
     bytes: bool,
-) -> VfsResult<Diff> {
+) -> VfsResult<(Diff, Option<Docs>)> {
+    if let Some(d) = docs {
+        let diff = TextDiff::new(&d[0].content.text, &d[1].content.text, options);
+        return Ok((Diff::Text(diff), Some(d)));
+    }
+    let own = files.clone();
+    // Before the content: a change made meanwhile is found out then.
+    let versions = own.each_ref().map(|f| version_of(f).ok());
+    let [v1, v2] = versions;
     let mut copies = Vec::new();
     for (v, e) in &mut files {
         // A pipe would block forever.
@@ -162,8 +287,12 @@ fn compare(
             copies.push(c);
         }
     }
-    if !bytes && let (Some(a), Some(b)) = (read_text(&files[0])?, read_text(&files[1])?) {
-        return Ok(Diff::Text(TextDiff::new(&a, &b, options)));
+    if !bytes
+        && let Some(a) = read_text(&files[0], &own[0], v1)?
+        && let Some(b) = read_text(&files[1], &own[1], v2)?
+    {
+        let diff = TextDiff::new(&a.content.text, &b.content.text, options);
+        return Ok((Diff::Text(diff), Some([a, b])));
     }
     let [l, r] = &files;
     let d = binary(ctx, (&*l.0, &l.1.path), (&*r.0, &r.1.path))?;
@@ -176,28 +305,43 @@ fn compare(
     }
     let open = |f: &File| f.0.open_seek(&f.1.path).map(|s| Arc::new(Mutex::new(s)));
     let sources = [open(l)?, open(r)?];
-    Ok(Diff::Bytes { rows, count: d.count + tail.end - tail.start, sources, _copies: copies })
+    let count = d.count + tail.end - tail.start;
+    Ok((Diff::Bytes { rows, count, sources, _copies: copies }, None))
 }
 
 impl Compare {
-    fn load(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    /// The files, or what is in the window of them.
+    fn load(&mut self, docs: Option<Docs>, window: &mut Window, cx: &mut Context<Self>) {
         self.request += 1;
-        self.state = State::Loading;
-        (self.block, self.found, self.not_found) = (None, None, false);
+        self.busy = docs.is_some();
+        // At once: closing the window has to ask about a change just made.
+        self.docs = docs.clone();
+        if !self.busy {
+            self.state = State::Loading;
+            self.block = None;
+            self.undo.clear();
+        }
+        (self.line, self.found, self.not_found) = (None, None, false);
         cx.notify();
         let (files, options, bytes, request) =
             (self.files.clone(), self.options, self.bytes, self.request);
         self.work = Work::default();
         let ctx = self.work.ctx();
-        let work = blocking(move || compare(&ctx, files, options, bytes));
+        let work = blocking(move || compare(&ctx, files, docs, options, bytes));
         cx.spawn_in(window, async move |this, cx| {
             let r = work.await;
             let _ = this.update(cx, |this, cx| {
                 if this.request != request {
                     return;
                 }
+                this.busy = false;
                 this.state = match r {
-                    Ok(d) => State::Ready(d),
+                    Ok((d, docs)) => {
+                        if this.docs.is_none() {
+                            this.docs = docs;
+                        }
+                        State::Ready(d)
+                    }
                     Err(e) => State::Failed(e.to_string()),
                 };
                 this.excerpt = match &this.state {
@@ -210,11 +354,253 @@ impl Compare {
         .detach();
     }
 
-    fn jump(&mut self, forward: bool, cx: &mut Context<Self>) {
-        if let State::Ready(Diff::Text(d)) = &self.state
-            && !d.blocks.is_empty()
+    fn is_changed(&self) -> bool {
+        self.docs.as_ref().is_some_and(|d| d.iter().any(|d| d.changed))
+    }
+
+    fn can_change(&self, side: usize) -> bool {
+        !self.busy
+            && !self.saving
+            && self.docs.as_ref().is_some_and(|d| d[side].content.file.is_some())
+    }
+
+    /// With the same files, but another way to compare them.
+    fn again(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let docs = self.docs.clone().filter(|_| !self.bytes);
+        // They are other ones then.
+        self.block = None;
+        self.load(docs, window, cx);
+    }
+
+    fn replace(
+        &mut self,
+        side: usize,
+        lines: Range<usize>,
+        new: &[String],
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(mut docs) = self.docs.clone().filter(|_| !self.busy && !self.saving) else {
+            return;
+        };
+        let Some(mut file) = docs[side].content.file.clone() else { return };
+        self.undo.push(docs.clone());
+        let size = |d: &Docs| d.iter().map(|d| d.content.text.len()).sum::<usize>();
+        while self.undo.len() > 1 && self.undo.iter().map(size).sum::<usize>() > MAX_UNDO {
+            self.undo.remove(0);
+        }
+        file.replace(lines, new);
+        docs[side].content = Arc::new(Content { text: file.text(), file: Some(file) });
+        docs[side].changed = true;
+        self.load(Some(docs), window, cx);
+    }
+
+    /// The current difference: that side gets what the other one has.
+    fn carry(&mut self, to: usize, window: &mut Window, cx: &mut Context<Self>) {
+        // What is on the screen belongs to the texts only when nothing goes on.
+        if !self.can_change(to) {
+            return;
+        }
+        let (Some(b), State::Ready(Diff::Text(d)), Some(docs)) =
+            (self.block, &self.state, &self.docs)
+        else {
+            return;
+        };
+        let [l, r] = d.block(b);
+        let (from, range) = if to == 0 { (r, l) } else { (l, r) };
+        // The other one may be a file that cannot be changed.
+        let new: Vec<_> = match &docs[1 - to].content.file {
+            Some(f) => f.lines(from).to_vec(),
+            None => {
+                let all = docs[1 - to].content.text.split_inclusive('\n');
+                all.skip(from.start).take(from.len()).map(str::to_string).collect()
+            }
+        };
+        // This one will be gone, the next one takes its place.
+        self.block = b.checked_sub(1);
+        self.replace(to, range, &new, window, cx);
+    }
+
+    fn undo(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.busy
+            && !self.saving
+            && let Some(docs) = self.undo.pop()
         {
-            let last = d.blocks.len() - 1;
+            self.block = self.block.and_then(|b| b.checked_sub(1));
+            self.load(Some(docs), window, cx);
+        }
+    }
+
+    fn edit_line(&mut self, side: usize, line: usize, window: &mut Window, cx: &mut Context<Self>) {
+        let State::Ready(Diff::Text(d)) = &self.state else { return };
+        if !self.can_change(side) {
+            return info(t!("compare-fixed"), window, cx);
+        }
+        let old = [&d.left, &d.right][side][line].clone();
+        let input = cx.new(|cx| InputState::new(window, cx).default_value(old.clone()));
+        let sub = cx.subscribe_in(&input, window, move |v, i, e, window, cx| match e {
+            InputEvent::PressEnter { .. } => {
+                let new = i.read(cx).value().to_string();
+                v.line = None;
+                v.focus.focus(window, cx);
+                let file = v.docs.as_ref().and_then(|d| d[side].content.file.as_ref());
+                let end = file.map(|f| &f.lines(line..line + 1)[0][old.len()..]);
+                if let Some(end) = end.map(str::to_string)
+                    && new != old
+                {
+                    v.block = v.block.and_then(|b| b.checked_sub(1));
+                    v.replace(side, line..line + 1, &[new + &end], window, cx);
+                }
+                cx.notify();
+            }
+            InputEvent::Blur => {
+                v.line = None;
+                cx.notify();
+            }
+            _ => {}
+        });
+        input.update(cx, |i, cx| i.focus(window, cx));
+        self.line = Some((side, line, input, sub));
+        cx.notify();
+    }
+
+    fn save(&mut self, then: Then, window: &mut Window, cx: &mut Context<Self>) {
+        if self.saving || !self.is_changed() {
+            return;
+        }
+        let Some(mut docs) = self.docs.clone() else { return };
+        self.saving = true;
+        cx.notify();
+        let files = self.files.clone();
+        let work = blocking(move || {
+            for side in 0..2 {
+                let doc = &mut docs[side];
+                if !doc.changed {
+                    continue;
+                }
+                match store(&files[side], doc) {
+                    Ok(Ok(v)) => {
+                        (doc.changed, doc.version) = (false, Some(v));
+                        crate::clip::changed();
+                    }
+                    Ok(Err(v)) => return Ok((docs, Some(Unsaved::Newer(side, v)))),
+                    Err(e) => return Ok((docs, Some(Unsaved::Failed(e.to_string())))),
+                }
+            }
+            Ok((docs, None))
+        });
+        cx.spawn_in(window, async move |this, cx| {
+            let r = work.await;
+            let _ = this.update_in(cx, |v, window, cx| {
+                v.saving = false;
+                cx.notify();
+                let (docs, problem) = match r {
+                    Ok(r) => r,
+                    Err(e) => return notify_error(e, window, cx),
+                };
+                // What can be taken back is no longer what is on the disk.
+                for old in &mut v.undo {
+                    for (old, new) in old.iter_mut().zip(&docs).filter(|(_, d)| !d.changed) {
+                        old.changed |= !Arc::ptr_eq(&old.content, &new.content);
+                        old.version = new.version.clone();
+                    }
+                }
+                v.docs = Some(docs);
+                match problem {
+                    None => match then {
+                        Then::Stay => {}
+                        Then::Close => window.remove_window(),
+                        Then::Reload => v.load(None, window, cx),
+                    },
+                    Some(Unsaved::Failed(e)) => notify_error(e, window, cx),
+                    Some(Unsaved::Newer(side, version)) => {
+                        let this = cx.entity();
+                        let path = v.files[side].1.path.to_string();
+                        Form::new(t!("save"))
+                            .field(form::note(t!("compare-newer", path = path)))
+                            .danger("overwrite", t!("overwrite"))
+                            .open(window, cx, move |_, _, window, cx| {
+                                this.update(cx, |v, cx| {
+                                    // Exactly this one, not the other file and
+                                    // not what may come later.
+                                    if let Some(d) = &mut v.docs {
+                                        d[side].version = Some(version.clone());
+                                    }
+                                    v.save(then, window, cx)
+                                });
+                                Ok(())
+                            });
+                    }
+                }
+            });
+        })
+        .detach();
+    }
+
+    /// Asks what to do with changes; true when there are none.
+    fn may_close(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        if !self.is_changed() {
+            return true;
+        }
+        self.ask(window, cx, |window, _| window.remove_window(), Then::Close);
+        false
+    }
+
+    /// The files are read again, and changes made here would be gone.
+    fn reload(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.is_changed() {
+            return self.load(None, window, cx);
+        }
+        let this = cx.entity();
+        let again = move |window: &mut Window, cx: &mut App| {
+            this.update(cx, |v, cx| v.load(None, window, cx))
+        };
+        self.ask(window, cx, again, Then::Reload);
+    }
+
+    fn ask(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+        drop: impl Fn(&mut Window, &mut App) + 'static,
+        then: Then,
+    ) {
+        if self.saving || window.has_active_dialog(cx) {
+            return;
+        }
+        let this = cx.entity();
+        Form::new(t!("cmd-compare-content"))
+            .field(form::note(format!("{}\n{}", t!("compare-unsaved"), self.unsaved().join("\n"))))
+            .button("save", t!("save"))
+            .danger("drop", t!("dont-save"))
+            .open(window, cx, move |id, _, window, cx| {
+                match id {
+                    "drop" => drop(window, cx),
+                    _ => this.update(cx, |v, cx| v.save(then, window, cx)),
+                }
+                Ok(())
+            });
+    }
+
+    fn unsaved(&self) -> Vec<String> {
+        let Some(docs) = &self.docs else { return Vec::new() };
+        let changed = self.files.iter().zip(docs).filter(|(_, d)| d.changed);
+        changed.map(|(f, _)| format!("{}{}", f.0.label(), f.1.path)).collect()
+    }
+
+    fn jump(&mut self, forward: bool, cx: &mut Context<Self>) {
+        // Another way to compare may have left none.
+        let count = match &self.state {
+            State::Ready(Diff::Text(d)) => d.blocks.len(),
+            _ => 0,
+        };
+        if count == 0 {
+            self.block = None;
+        }
+        if let State::Ready(Diff::Text(d)) = &self.state
+            && count > 0
+        {
+            let last = count - 1;
             let i = match self.block {
                 None => 0,
                 Some(i) if forward => (i + 1).min(last),
@@ -278,6 +664,8 @@ impl Compare {
     fn rows(&mut self, range: Range<usize>, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let c = colors(cx);
         let State::Ready(d) = &self.state else { return Vec::new() };
+        let line = self.line.as_ref().map(|(side, n, input, _)| (*side, *n, input.clone()));
+        let this = cx.entity();
         let half = |text: String, marks: Vec<Range<usize>>, bg: Option<Hsla>, number: String| {
             let style = HighlightStyle { background_color: Some(c.mark), ..Default::default() };
             h_flex()
@@ -329,7 +717,42 @@ impl Compare {
                         };
                         let n = |n: Option<usize>| n.map_or(String::new(), |n| (n + 1).to_string());
                         let s = |s: Option<&String>| s.cloned().unwrap_or_default();
-                        (half(s(a), ma, ba, n(row.left)), half(s(b), mb, bb, n(row.right)))
+                        let mine = d.block_of(at);
+                        let here = mine.is_some() && mine == self.block;
+                        let half = |side: usize, text, marks, bg, at: Option<usize>| {
+                            let this = this.clone();
+                            let typed =
+                                line.as_ref().filter(|l| Some((l.0, l.1)) == at.map(|n| (side, n)));
+                            if let Some((.., input)) = typed {
+                                return div().flex_1().min_w_0().h(LINE).bg(c.cursor).child(
+                                    Input::new(input)
+                                        .id("line-text")
+                                        .appearance(false)
+                                        .small()
+                                        .h(LINE),
+                                );
+                            }
+                            half(text, marks, bg, n(at))
+                                .border_l_4()
+                                .border_color(if here {
+                                    c.active
+                                } else {
+                                    gpui_kit::transparent_black()
+                                })
+                                .on_mouse_down(MouseButton::Left, move |e, window, cx| {
+                                    this.update(cx, |v, cx| {
+                                        if e.click_count == 2
+                                            && let Some(n) = at
+                                        {
+                                            v.edit_line(side, n, window, cx);
+                                        } else if mine.is_some() {
+                                            v.block = mine;
+                                            cx.notify();
+                                        }
+                                    })
+                                })
+                        };
+                        (half(0, s(a), ma, ba, row.left), half(1, s(b), mb, bb, row.right))
                     }
                     Diff::Bytes { rows, sources, .. } => {
                         let at = rows.get(i)? * HEX_WIDTH;
@@ -376,7 +799,7 @@ impl Compare {
 impl Render for Compare {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let c = colors(cx);
-        let text = matches!(self.state, State::Ready(Diff::Text(_)));
+        let text = matches!(self.state, State::Ready(Diff::Text(..)));
         let (mut count, status) = match &self.state {
             State::Loading => (0, t!("loading")),
             State::Failed(e) => (0, e.clone()),
@@ -392,9 +815,14 @@ impl Render for Compare {
         if text && self.brief {
             count = self.excerpt.len();
         }
-        let head = |f: &File| {
+        let changed = self.is_changed();
+        let into = |side: usize| self.block.is_some() && self.can_change(side);
+        let into = [into(0), into(1)];
+        let head = |side: usize| {
+            let f = &self.files[side];
+            let star = if self.docs.as_ref().is_some_and(|d| d[side].changed) { "* " } else { "" };
             div().flex_1().min_w_0().px_2().truncate().font_weight(FontWeight::BOLD).child(format!(
-                "{}{}   {} B   {}",
+                "{star}{}{}   {} B   {}",
                 f.0.label(),
                 f.1.path,
                 format::grouped(f.1.meta.size),
@@ -406,10 +834,10 @@ impl Render for Compare {
                     on: bool,
                     cx: &mut Context<Self>,
                     set: fn(&mut Self, bool)| {
-            Checkbox::new(id).label(label).checked(on).on_click(cx.listener(
+            Checkbox::new(id).label(label).checked(on).disabled(self.saving).on_click(cx.listener(
                 move |v, on: &bool, window, cx| {
                     set(v, *on);
-                    v.load(window, cx);
+                    v.again(window, cx);
                 },
             ))
         };
@@ -422,14 +850,26 @@ impl Render for Compare {
             .on_key_down(cx.listener(|v, e: &KeyDownEvent, window, cx| {
                 let k = &e.keystroke;
                 let typing = !v.focus.is_focused(window);
+                let main = k.modifiers.secondary(cx);
                 match k.key.as_str() {
-                    "escape" if typing => v.focus.focus(window, cx),
-                    "escape" => window.remove_window(),
-                    "f" if k.modifiers.secondary(cx) => {
-                        v.find.read(cx).focus_handle(cx).focus(window, cx)
+                    "escape" if v.line.is_some() => {
+                        v.line = None;
+                        v.focus.focus(window, cx);
+                        cx.notify();
                     }
+                    "s" if main => v.save(Then::Stay, window, cx),
+                    "z" if main && !typing => v.undo(window, cx),
+                    "left" if k.modifiers.alt && !typing => v.carry(0, window, cx),
+                    "right" if k.modifiers.alt && !typing => v.carry(1, window, cx),
+                    "escape" if typing => v.focus.focus(window, cx),
+                    "escape" => {
+                        if v.may_close(window, cx) {
+                            window.remove_window();
+                        }
+                    }
+                    "f" if main => v.find.read(cx).focus_handle(cx).focus(window, cx),
                     "f3" => v.find(!k.modifiers.shift, cx),
-                    "f2" => v.load(window, cx),
+                    "f2" => v.reload(window, cx),
                     "f8" => v.jump(true, cx),
                     "f7" => v.jump(false, cx),
                     "n" if !typing => v.jump(true, cx),
@@ -454,6 +894,26 @@ impl Render for Compare {
                             .label(format!("F7 {}", t!("previous-difference")))
                             .on_click(cx.listener(|v, _, _, cx| v.jump(false, cx))),
                     )
+                    .child(
+                        icon_button("to-left", IconName::ArrowLeft, t!("compare-to-left"))
+                            .disabled(!into[0])
+                            .on_click(cx.listener(|v, _, w, cx| v.carry(0, w, cx))),
+                    )
+                    .child(
+                        icon_button("to-right", IconName::ArrowRight, t!("compare-to-right"))
+                            .disabled(!into[1])
+                            .on_click(cx.listener(|v, _, w, cx| v.carry(1, w, cx))),
+                    )
+                    .child(
+                        icon_button("undo", IconName::Undo2, format!("{} (Ctrl+Z)", t!("undo")))
+                            .disabled(self.undo.is_empty() || self.busy || self.saving)
+                            .on_click(cx.listener(|v, _, w, cx| v.undo(w, cx))),
+                    )
+                    .child(
+                        icon_button("save", IconName::Save, format!("{} (Ctrl+S)", t!("save")))
+                            .disabled(!changed || self.saving)
+                            .on_click(cx.listener(|v, _, w, cx| v.save(Then::Stay, w, cx))),
+                    )
                     .child(flag(
                         "blanks",
                         t!("ignore-blanks"),
@@ -468,9 +928,11 @@ impl Render for Compare {
                         cx,
                         |v, on| v.options.ignore_case = on,
                     ))
-                    .child(flag("binary", t!("compare-binary"), self.bytes, cx, |v, on| {
-                        v.bytes = on
-                    }))
+                    .child(
+                        flag("binary", t!("compare-binary"), self.bytes, cx, |v, on| v.bytes = on)
+                            // That one reads the files on the disk.
+                            .disabled(changed),
+                    )
                     .child(
                         Checkbox::new("brief")
                             .label(t!("only-differences"))
@@ -480,7 +942,7 @@ impl Render for Compare {
                                 v.brief = *on;
                                 if let (Some(b), State::Ready(Diff::Text(d))) = (v.block, &v.state)
                                 {
-                                    v.show_row(d.blocks[b]);
+                                    v.show_row(d.blocks[b.min(d.blocks.len() - 1)]);
                                 }
                                 cx.notify();
                             })),
@@ -502,15 +964,23 @@ impl Render for Compare {
                     .child(
                         icon_button("swap", IconName::ArrowLeftRight, t!("swap-sides")).on_click(
                             cx.listener(|v, _, window, cx| {
+                                if v.busy || v.saving {
+                                    return;
+                                }
                                 v.files.reverse();
-                                v.load(window, cx);
+                                v.undo.iter_mut().for_each(|d| d.reverse());
+                                let mut docs = v.docs.clone();
+                                docs.iter_mut().for_each(|d| d.reverse());
+                                let undo = std::mem::take(&mut v.undo);
+                                v.load(docs, window, cx);
+                                v.undo = undo;
                             }),
                         ),
                     )
                     .child(div().flex_1())
                     .child(div().id("compare-status").child(status)),
             )
-            .child(h_flex().h(px(22.)).child(head(&self.files[0])).child(head(&self.files[1])))
+            .child(h_flex().h(px(22.)).child(head(0)).child(head(1)))
             .child(
                 div()
                     .id("lines")
@@ -530,9 +1000,20 @@ impl Render for Compare {
     }
 }
 
+/// Files with changes that were not stored, in all windows of this kind.
+pub fn unsaved(cx: &App) -> Vec<String> {
+    let views = cx.windows().into_iter().filter_map(|w| {
+        let root = w.downcast::<gpui_kit::base::Root>()?.read(cx).ok()?;
+        root.view().clone().downcast::<Compare>().ok()
+    });
+    views.flat_map(|v| v.read(cx).unsaved()).collect()
+}
+
 /// What a window of this kind shows, for the tests.
 #[cfg(test)]
 pub struct Shown {
+    pub blocks: usize,
+    pub busy: bool,
     pub sides: [String; 2],
     pub lines: usize,
     pub found: Option<usize>,
@@ -545,11 +1026,17 @@ pub fn shown(window: AnyWindowHandle, cx: &App) -> Shown {
     let view = root.view().clone().downcast::<Compare>().unwrap();
     let v = view.read(cx);
     let lines = match &v.state {
-        State::Ready(Diff::Text(_)) if v.brief => v.excerpt.len(),
+        State::Ready(Diff::Text(..)) if v.brief => v.excerpt.len(),
         State::Ready(Diff::Text(d)) => d.rows.len(),
         _ => 0,
     };
+    let blocks = match &v.state {
+        State::Ready(Diff::Text(d)) => d.blocks.len(),
+        _ => 0,
+    };
     Shown {
+        blocks,
+        busy: v.busy || v.saving,
         sides: [0, 1].map(|i| v.files[i].1.path.to_string()),
         lines,
         found: v.found,
@@ -574,16 +1061,22 @@ mod tests {
             (Arc::new(LocalVfs), FileEntry::new(p, m))
         };
         let (a, b) = (file("a", b"one\ntwo\n"), file("b", b"one\n2\n"));
-        let r = compare(&Work::default().ctx(), [a.clone(), b.clone()], Default::default(), false)
-            .unwrap();
-        assert!(matches!(r, Diff::Text(t) if t.blocks == [1]));
+        let r = compare(
+            &Work::default().ctx(),
+            [a.clone(), b.clone()],
+            None,
+            Default::default(),
+            false,
+        )
+        .unwrap();
+        assert!(matches!(r.0, Diff::Text(t) if t.blocks == [1]));
         let mut long = vec![0; 100];
         let x = file("x", &long);
         long[20] = 1;
         long.extend([5; 30]);
         let y = file("y", &long);
-        let r = compare(&Work::default().ctx(), [x, y], Default::default(), false).unwrap();
-        let Diff::Bytes { rows, count, .. } = r else { panic!() };
+        let r = compare(&Work::default().ctx(), [x, y], None, Default::default(), false).unwrap();
+        let Diff::Bytes { rows, count, .. } = r.0 else { panic!() };
         assert_eq!((rows, count), (vec![1, 6, 7, 8], 31));
     }
 }

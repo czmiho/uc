@@ -2,12 +2,11 @@
 
 use crate::{
     commander::{Commander, Goto, command_name},
-    form::{self, Form},
-    keys,
+    hotlist, keys,
     pane::MENU_BAR,
     prelude::*,
 };
-use std::{ops::Range, path::PathBuf, rc::Rc};
+use std::{ops::Range, rc::Rc};
 use uc_archive::ArchiveKind;
 use uc_core::{
     FileEntry, VfsCapabilities,
@@ -57,9 +56,17 @@ const MAIN: &[(&str, &[Option<Command>])] = &[
             Some(Move),
             Some(RenameInline),
             Some(MakeDir),
+            Some(NewFile),
             Some(Delete),
             Some(DeletePermanent),
             None,
+            Some(ClipCopy),
+            Some(ClipCut),
+            Some(ClipPaste),
+            Some(CopyHere),
+            Some(CreateLink),
+            None,
+            Some(OpenWith),
             Some(Permissions),
             Some(Properties),
             Some(MultiRename),
@@ -68,6 +75,7 @@ const MAIN: &[(&str, &[Option<Command>])] = &[
             Some(Pack),
             Some(Unpack),
             Some(TestArchive),
+            Some(ArchiveNames),
             None,
             Some(SplitFile),
             Some(CombineFiles),
@@ -87,9 +95,19 @@ const MAIN: &[(&str, &[Option<Command>])] = &[
             Some(UnselectAll),
             Some(InvertSelection),
             Some(SelectSameExt),
+            Some(UnselectSameExt),
+            Some(SelectSameName),
+            Some(SelectFiles),
+            Some(SelectDirs),
+            None,
+            Some(NextMarked),
+            Some(PrevMarked),
             None,
             Some(SaveSelection),
             Some(RestoreSelection),
+            Some(SelectionToFile),
+            Some(SelectionFromFile),
+            Some(SelectionFromClip),
             Some(CompareDirs),
             None,
             Some(CopyNames),
@@ -111,19 +129,27 @@ const MAIN: &[(&str, &[Option<Command>])] = &[
             Some(HistoryBack),
             Some(HistoryForward),
             Some(EditPath),
+            Some(TrashCan),
             None,
             Some(SwapPanels),
             Some(SamePath),
+            Some(SyncBrowsing),
         ],
     ),
-    ("menu-net", &[Some(Connections), Some(Disconnect), Some(MapDrive), Some(Import)]),
+    (
+        "menu-net",
+        &[Some(Connections), Some(Disconnect), Some(ServerCommand), Some(MapDrive), Some(Import)],
+    ),
     (
         "menu-show",
         &[
             Some(ViewBrief),
             Some(ViewFull),
+            Some(ViewThumbs),
+            Some(TreePanel),
             Some(QuickView),
             Some(BranchView),
+            Some(BranchMarked),
             None,
             Some(ToggleHidden),
             Some(OnlyMarked),
@@ -138,6 +164,9 @@ const MAIN: &[(&str, &[Option<Command>])] = &[
             None,
             Some(NewTab),
             Some(CloseTab),
+            Some(CloseAllTabs),
+            Some(TabList),
+            None,
             Some(Refresh),
         ],
     ),
@@ -147,15 +176,22 @@ const MAIN: &[(&str, &[Option<Command>])] = &[
 
 const CONTEXT: &[Option<Command>] = &[
     Some(Open),
+    Some(OpenWith),
     Some(PackageContents),
+    Some(OpenInNewTab),
     Some(View),
     Some(Edit),
     Some(CompareContent),
+    None,
+    Some(ClipCopy),
+    Some(ClipCut),
+    Some(ClipPaste),
     None,
     Some(Copy),
     Some(Move),
     Some(RenameInline),
     Some(MultiRename),
+    Some(CreateLink),
     Some(Delete),
     None,
     Some(Pack),
@@ -173,7 +209,9 @@ const CONTEXT: &[Option<Command>] = &[
 ];
 
 const EMPTY_CONTEXT: &[Option<Command>] = &[
+    Some(ClipPaste),
     Some(MakeDir),
+    Some(NewFile),
     Some(Refresh),
     None,
     Some(SelectAll),
@@ -188,6 +226,8 @@ struct Place {
     here: VfsCapabilities,
     there: VfsCapabilities,
     local: bool,
+    /// A ZIP, where files can be deleted and renamed.
+    zip: bool,
 }
 
 fn makes_sense(c: Command, items: &[FileEntry], at: &Place) -> bool {
@@ -207,10 +247,15 @@ fn makes_sense(c: Command, items: &[FileEntry], at: &Place) -> bool {
         CompareContent => items.len() == 2 && items.iter().all(file),
         Copy => at.there.write || at.here.write,
         Move => at.here.write && (at.there.write || at.here.rename),
-        RenameInline => at.here.rename && one.is_some(),
+        ClipCut => at.here.write,
+        ClipPaste => at.here.write && !at.here.virtual_list || at.zip,
+        OpenWith => one.is_some_and(file),
+        OpenInNewTab => one.is_some_and(|e| e.meta.kind.is_dir_like()),
+        CreateLink => one.is_some() && at.local,
+        RenameInline => (at.here.rename || at.zip) && one.is_some(),
         MultiRename => at.here.rename && items.len() > 1,
-        Delete => at.here.write,
-        MakeDir => at.here.write && !at.here.virtual_list,
+        Delete => at.here.write || at.zip,
+        MakeDir | NewFile => at.here.write && !at.here.virtual_list || at.zip,
         Pack => at.here.write || at.there.write,
         CombineFiles => one.is_some_and(|e| file(e) && uc_ops::split::is_first(&name(e))),
         Unpack | TestArchive => {
@@ -247,7 +292,7 @@ fn without_loose_lines(list: &[Option<Command>]) -> Vec<Option<Command>> {
 /// The buttons of the tool bar, in groups.
 pub const TOOLS: &[&[Command]] = &[
     &[Refresh],
-    &[ViewBrief, ViewFull, QuickView, BranchView],
+    &[ViewBrief, ViewFull, ViewThumbs, QuickView, BranchView],
     &[HistoryBack, HistoryForward, Hotlist],
     &[Pack, Unpack],
     &[Connections],
@@ -268,6 +313,7 @@ pub fn picture(command: Command, cx: &App) -> Option<Picture> {
         ViewFull => (IconName::TableProperties, c.blue),
         QuickView => (IconName::PanelRight, c.blue),
         BranchView => (IconName::ListTree, c.blue),
+        ViewThumbs => (IconName::Images, c.blue),
         SwapPanels => (IconName::ArrowLeftRight, c.blue),
         NewTab => (IconName::Plus, c.blue),
         Open | PackageContents => (IconName::FolderOpen, c.gold),
@@ -291,6 +337,14 @@ pub fn picture(command: Command, cx: &App) -> Option<Picture> {
         UnselectMask | UnselectAll => (IconName::Square, c.error),
         InvertSelection => (IconName::SquareDashed, c.error),
         CopyNames | CopyPaths => (IconName::Clipboard, c.dim),
+        ClipCopy => (IconName::ClipboardCopy, c.blue),
+        ClipCut => (IconName::Scissors, c.blue),
+        ClipPaste => (IconName::ClipboardPaste, c.blue),
+        CopyHere => (IconName::CopyPlus, c.blue),
+        NewFile => (IconName::FilePlus, c.gold),
+        CreateLink => (IconName::Link, c.link),
+        OpenWith => (IconName::AppWindow, c.gold),
+        OpenInNewTab => (IconName::Plus, c.blue),
         CompareDirs => (IconName::Columns2, c.archive),
         SaveSelection => (IconName::Bookmark, c.error),
         RestoreSelection => (IconName::Undo2, c.error),
@@ -409,10 +463,14 @@ impl Commander {
         let sort = self.here().sort;
         match c {
             QuickView => self.quick_view.is_some(),
-            BranchView => self.here().branch,
+            BranchView => self.here().branch && self.here().branch_of.is_none(),
+            BranchMarked => self.here().branch_of.is_some(),
+            SyncBrowsing => self.together,
             ToggleHidden => self.config.show_hidden,
             OnlyMarked => self.here().only_marked(),
-            ViewBrief => self.here().brief,
+            ViewBrief => self.here().brief && !self.here().thumbs,
+            ViewThumbs => self.here().brief && self.here().thumbs,
+            TreePanel => self.tree.is_some(),
             ViewFull => !self.here().brief,
             SortName => sort.key == SortKey::Name,
             SortExt => sort.key == SortKey::Ext,
@@ -573,6 +631,7 @@ impl Commander {
             here: vfs.capabilities(),
             there: self.panel(1 - self.active).vfs.capabilities(),
             local: vfs.local_path(&self.here().path).is_some(),
+            zip: self.archive(vfs).is_some_and(|a| a.can_change()),
         };
         let items = if empty { Vec::new() } else { self.here().targets() };
         let list = if items.is_empty() { EMPTY_CONTEXT } else { CONTEXT };
@@ -581,7 +640,18 @@ impl Commander {
             .copied()
             .filter(|c| c.is_none_or(|c| makes_sense(c, &items, &place)))
             .collect();
-        let entries = self.command_entries(&without_loose_lines(&list), cx);
+        let mut entries = self.command_entries(&without_loose_lines(&list), cx);
+        let paths: Option<Vec<_>> = if items.is_empty() {
+            self.local_dir(self.active).map(|d| vec![d])
+        } else {
+            items.iter().map(|e| self.here().vfs.local_path(&e.path)).collect()
+        };
+        if let Some(paths) = paths.filter(|_| cfg!(windows)) {
+            entries.push(Entry::Separator);
+            entries.push(item(t!("system-menu"), "", false, move |_, w, cx| {
+                crate::volumes::system_menu(paths.clone(), at, w, cx)
+            }));
+        }
         self.show_menu(at, entries, window, cx);
     }
 
@@ -626,30 +696,31 @@ impl Commander {
         }
         let mut entries = Vec::new();
         for h in &self.config.hotlist {
-            let (path, exact) = (h.path.clone(), h.exact());
+            let to = h.clone();
             let last = h.name.rsplit('/').next().unwrap_or(&h.name).to_string();
-            let shown = exact.as_ref().map_or_else(|| h.path.clone(), |p| p.to_string());
-            let e = item(last, shown, false, move |a, w, cx| match exact.clone() {
-                Some(p) => a.go_to_local(side, p, w, cx),
-                None => a.go_local(side, &path, w, cx),
-            });
+            let e =
+                item(last, hotlist::shown(h), false, move |a, w, cx| a.go_hot(side, &to, w, cx));
             insert(&mut entries, &h.name, e);
         }
         if !entries.is_empty() {
             entries.push(Entry::Separator);
         }
-        if let Some(d) = self.local_dir(side) {
-            let text = HotDir::text(&d);
-            if self.config.hotlist.iter().any(|h| h.path == text) {
+        if let Some(place) = self.hot_place(side) {
+            let same = |h: &HotDir| h.path == place.path && h.server == place.server;
+            if self.config.hotlist.iter().any(same) {
                 entries.push(item(t!("hotlist-remove"), "", false, move |a, w, cx| {
-                    a.config.hotlist.retain(|h| h.path != text);
+                    let p = &place;
+                    a.config.hotlist.retain(|h| (&h.path, &h.server) != (&p.path, &p.server));
                     a.save_config(w, cx);
                 }));
             } else {
                 entries.push(item(t!("hotlist-add"), "", false, move |_, w, cx| {
-                    add_hot(d.clone(), w, cx)
+                    hotlist::add(place.clone(), w, cx)
                 }));
             }
+        }
+        if !self.config.hotlist.is_empty() {
+            entries.push(item(t!("hotlist-edit"), "", false, hotlist::edit));
         }
         let at = self.below_header(side, window);
         self.show_menu(at, entries, window, cx);
@@ -663,12 +734,21 @@ impl Commander {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let locked = self.sides[side].tabs.items[i].locked;
-        let entries = vec![
-            item(t!("tab-lock"), "", locked, move |a, w, cx| {
-                a.sides[side].tabs.items[i].locked = !locked;
-                a.tab_changed(side, w, cx);
-            }),
+        let tab = &self.sides[side].tabs.items[i];
+        let (locked, roams) = (tab.locked, tab.home.is_some());
+        let set = move |on: bool, roams: bool| {
+            move |a: &mut Commander, w: &mut Window, cx: &mut Context<Commander>| {
+                let p = &mut a.sides[side].tabs.items[i];
+                p.locked = on;
+                p.home = (on && roams).then(|| (p.vfs.clone(), p.path.clone()));
+                a.save_state(Some(w), cx);
+                cx.notify();
+            }
+        };
+        let fixed = locked && !roams;
+        let mut entries = vec![
+            item(t!("tab-lock"), "", fixed, set(!fixed, false)),
+            item(t!("tab-lock-roams"), "", roams, set(!roams, true)),
             item(command_name(NewTab), self.shortcut(NewTab), false, move |a, w, cx| {
                 a.focus_side(side, w, cx);
                 a.run(NewTab, w, cx);
@@ -677,31 +757,32 @@ impl Commander {
                 a.close_tab(side, i, w, cx)
             }),
             item(t!("tab-close-others"), "", false, move |a, w, cx| {
-                for k in (0..a.sides[side].tabs.items.len()).rev().filter(|k| *k != i) {
-                    a.sides[side].tabs.close(k);
-                }
+                a.sides[side].tabs.close_all(Some(i));
                 a.tab_changed(side, w, cx);
             }),
         ];
+        if roams {
+            let back = item(t!("tab-home"), "", false, move |a, w, cx| a.tab_home(side, i, w, cx));
+            entries.insert(2, back);
+        }
         self.show_menu(at, entries, window, cx);
     }
-}
 
-fn add_hot(dir: PathBuf, window: &mut Window, cx: &mut Context<Commander>) {
-    let this = cx.entity();
-    let name = dir
-        .file_name()
-        .map_or_else(|| dir.display().to_string(), |n| n.to_string_lossy().into_owned());
-    Form::new(t!("hotlist-add"))
-        .field(form::text("name", t!("hotlist-name"), name))
-        .button("ok", t!("ok"))
-        .open(window, cx, move |_, v, window, cx| {
-            this.update(cx, |a, cx| {
-                a.config.hotlist.push(HotDir { name: v.text("name"), path: HotDir::text(&dir) });
-                a.save_config(window, cx);
-            });
-            Ok(())
-        });
+    /// All tabs of the panel, for when there are too many to see.
+    pub fn tab_list(&mut self, side: usize, window: &mut Window, cx: &mut Context<Self>) {
+        let tabs = &self.sides[side].tabs;
+        let entry = |(i, p): (usize, &uc_core::panel::Panel)| {
+            let text = format!("{}{}", p.vfs.label(), p.path);
+            item(text, "", i == tabs.active, move |a, w, cx| {
+                a.sides[side].tabs.active = i;
+                a.focus_side(side, w, cx);
+                a.tab_changed(side, w, cx);
+            })
+        };
+        let entries = tabs.items.iter().enumerate().map(entry).collect();
+        let at = self.below_header(side, window);
+        self.show_menu(at, entries, window, cx);
+    }
 }
 
 #[cfg(test)]
@@ -723,7 +804,7 @@ mod tests {
             chmod: true,
             ..VfsCapabilities::READ_ONLY
         };
-        let at = |here, there| Place { here, there, local: true };
+        let at = |here, there| Place { here, there, local: true, zip: false };
         let offered = |items: &[FileEntry], at: &Place| -> Vec<Command> {
             CONTEXT.iter().flatten().copied().filter(|c| makes_sense(*c, items, at)).collect()
         };

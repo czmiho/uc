@@ -1,7 +1,9 @@
 use crate::{
     ArchiveKind, Codec,
-    codec::{BoxRead, is_tar},
+    codec::{BoxRead, is_empty_tar, is_tar},
     names::{self, OemCodepage},
+    parts,
+    plugins::{self, Plugged},
     source::{Check, Source, copy_checked},
     spool::{Pump, Spool},
     tree::{Data, Node, Tree},
@@ -48,11 +50,22 @@ enum Backend {
         files: Vec<usize>,
         blocks: Mutex<HashMap<usize, Arc<Spool>>>,
     },
+    Plugin(Plugged),
     Rar {
         volumes: Arc<Vec<rars::Archive>>,
         names: Arc<HashMap<Vec<u8>, usize>>,
         solid: Option<Mutex<Option<Arc<Spool>>>>,
     },
+}
+
+/// One file as it lies in a tar.
+pub(crate) struct TarEntry {
+    pub key: Option<String>,
+    /// Of a hard link.
+    pub target: Option<String>,
+    /// With all that belongs to it.
+    pub place: std::ops::Range<u64>,
+    pub header: tar::Header,
 }
 
 /// Read-only view of one archive.
@@ -71,6 +84,8 @@ pub struct ArchiveVfs {
     /// Some file in a tar has holes, which only the reader knows about.
     sparse: bool,
     damage: Vec<String>,
+    /// Neither several files nor, but for ZIP, a program that unpacks it.
+    whole: bool,
     /// Names that are in a ZIP more than once.
     repeated: HashMap<String, Vec<Version>>,
     /// Of the file when it was listed, unless that was a copy.
@@ -171,10 +186,74 @@ impl ArchiveVfs {
     ) -> VfsResult<Self> {
         // Damaged files may trip a decoder in ways it does not expect.
         std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            Self::open_inner(vfs, path, options, check)
+            let name = path.file_name().unwrap_or_default().to_string_lossy().into_owned();
+            let mut fetched = None;
+            // The user has chosen the plugin for such names. The formats known
+            // here do not leave their names to plugins.
+            if ArchiveKind::from_name(&name) == Some(ArchiveKind::Plugin)
+                && let Some(p) = plugins::by_name(&name)
+            {
+                match Self::open_plugin(&p, true, vfs, path, &options, &mut fetched, check) {
+                    Err(e) if e.kind == VfsErrorKind::Unsupported => {}
+                    r => return r,
+                }
+            }
+            let e = match Self::open_inner(vfs, path, options.clone(), check) {
+                Err(e) if e.kind == VfsErrorKind::Unsupported => e,
+                r => return r,
+            };
+            for p in plugins::all() {
+                // One that does not work must not hide what the file is.
+                let a = Self::open_plugin(&p, false, vfs, path, &options, &mut fetched, check);
+                if a.is_ok() {
+                    return a;
+                }
+                check()?;
+            }
+            Err(e)
         }))
         .unwrap_or_else(|_| Err(damaged("the archive is damaged")))
         .map_err(|e| e.at(path))
+    }
+
+    fn open_plugin(
+        plugin: &config::PluginConfig,
+        by_name: bool,
+        vfs: &VfsRef,
+        path: &VfsPath,
+        options: &ArchiveOptions,
+        fetched: &mut plugins::Fetched,
+        check: Check,
+    ) -> VfsResult<Self> {
+        let version = Self::version(vfs, path);
+        let temp = &options.temp_dir;
+        let (p, entries) = Plugged::open(plugin, by_name, vfs, path, temp, fetched, check)?;
+        let mut tree = Tree::new();
+        for e in entries {
+            let is_dir = plugins::is_dir(&e);
+            let time = zip::DateTime::try_from_msdos((e.time >> 16) as u16, e.time as u16);
+            let mut meta = file_meta(is_dir, e.size, None, time.ok().and_then(dos_time));
+            meta.hidden = e.attributes & 2 != 0;
+            let data = if is_dir { Data::None } else { Data::Entry(e.index as usize) };
+            tree.insert(&e.name.replace('\\', "/"), Node { meta, data, link: None });
+        }
+        Ok(Self {
+            id: Self::id_of(vfs, path),
+            label: format!("{}{path}", vfs.label()),
+            file: (vfs.clone(), path.clone()),
+            kind: ArchiveKind::Plugin,
+            tree,
+            backend: Backend::Plugin(p),
+            options: options.clone(),
+            encrypted: false,
+            // Some plugins only guess.
+            size_unknown: true,
+            sparse: false,
+            damage: Vec::new(),
+            repeated: HashMap::new(),
+            version,
+            whole: false,
+        })
     }
 
     fn open_inner(
@@ -187,19 +266,29 @@ impl ArchiveVfs {
         // Look before copying a large remote file for nothing.
         let mut head = Vec::new();
         vfs.open_read(path, 0)?.take(1024).read_to_end(&mut head)?;
-        let kind = ArchiveKind::from_magic(&head)
+        let named = ArchiveKind::from_name(&name);
+        let mut kind = ArchiveKind::from_magic(&head)
+            .or(named.filter(|k| *k == ArchiveKind::Tar(None) && is_empty_tar(&head)))
             // Self-extracting archives start with a program.
             .or((head.starts_with(b"MZ") || head.starts_with(b"\x7fELF"))
                 .then_some(ArchiveKind::Zip))
+            // The last part of a divided one starts anywhere.
+            .or(name.to_lowercase().ends_with(".zip").then_some(ArchiveKind::Zip))
             .ok_or_else(|| VfsError::new(VfsErrorKind::Unsupported, "not an archive"))?;
         let version = Self::version(vfs, path);
-        let source = Source::open(vfs, path, &options.temp_dir, check)?;
+        let (mut source, mut files) = parts::numbered(vfs, path, &options.temp_dir, check)?;
+        if kind == ArchiveKind::Zip
+            && let Some((all, n)) =
+                parts::cut_zip(vfs, path, &mut source, &options.temp_dir, check)?
+        {
+            (source, files) = (all, n);
+        }
         let modified = vfs.symlink_metadata(path).ok().and_then(|m| m.modified);
 
         let mut a = Self {
             // Exact also for names that are not UTF-8: two archives must not
             // be taken for one. No name contains the zero.
-            id: format!("archive:{}\0{}", vfs.id(), path.encode()),
+            id: Self::id_of(vfs, path),
             label: format!("{}{path}", vfs.label()),
             file: (vfs.clone(), path.clone()),
             kind,
@@ -212,13 +301,42 @@ impl ArchiveVfs {
             damage: Vec::new(),
             repeated: HashMap::new(),
             version,
+            whole: files == 1,
         };
+        if kind == ArchiveKind::Zip
+            && ArchiveKind::from_magic(&head).is_none()
+            && zip::ZipArchive::new(source.clone()).is_err()
+        {
+            // Other kinds of archives behind a program.
+            let is_open = |s: &Source| {
+                let mut h = Vec::new();
+                s.clone().take(1024).read_to_end(&mut h).ok()?;
+                let k = ArchiveKind::from_magic(&h)?;
+                let good = match k {
+                    ArchiveKind::SevenZ => {
+                        // Also when it needs a password.
+                        !matches!(a.load_7z(s.clone()), Err(e) if e.kind != VfsErrorKind::Auth)
+                    }
+                    _ => true,
+                };
+                good.then_some(k)
+            };
+            let mut is_open = is_open;
+            let found = parts::behind_program(&source)?;
+            let found = found.into_iter().find_map(|s| Some((is_open(&s)?, s)));
+            let Some((k, s)) = found else {
+                return Err(VfsError::new(VfsErrorKind::Unsupported, "not an archive"));
+            };
+            (kind, source) = (k, s);
+            (a.kind, a.tree, a.whole) = (kind, Tree::new(), false);
+        }
         match kind {
             ArchiveKind::Zip => a.load_zip(source)?,
             ArchiveKind::SevenZ => a.load_7z(source)?,
             ArchiveKind::Rar => a.load_rar(vfs, path, source, check)?,
             ArchiveKind::Tar(_) => a.load_tar(source, check)?,
             ArchiveKind::Single(c) => a.load_compressed(source, c, &name, modified, check)?,
+            ArchiveKind::Plugin => unreachable!("never found by content here"),
         }
         a.tree.resolve_links();
         Ok(a)
@@ -233,11 +351,87 @@ impl ArchiveVfs {
         let now = Self::version(&self.file.0, &self.file.1);
         self.version.as_ref().zip(now).is_none_or(|(a, b)| a.is_same_version(&b))
     }
+    /// The one that [`uc_core::Vfs::id`] of the opened archive will tell.
+    pub fn id_of(vfs: &VfsRef, path: &VfsPath) -> String {
+        format!("archive:{}\0{}", vfs.id(), path.encode())
+    }
+    /// This program can write such an archive again.
+    pub fn can_change(&self) -> bool {
+        let kind =
+            matches!(self.kind, ArchiveKind::Zip | ArchiveKind::SevenZ | ArchiveKind::Tar(_));
+        kind && self.whole && self.file.0.capabilities().write
+    }
+    pub fn oem(&self) -> OemCodepage {
+        self.options.oem
+    }
     pub fn file(&self) -> &(VfsRef, VfsPath) {
         &self.file
     }
     pub fn password(&self) -> Option<String> {
         self.options.password.clone()
+    }
+    /// The file as it is now.
+    pub fn again(&self, check: Check) -> VfsResult<Self> {
+        Self::open(&self.file.0, &self.file.1, self.options.clone(), check)
+    }
+
+    /// All files and directories in it.
+    pub(crate) fn entries(&self) -> impl Iterator<Item = FileEntry> {
+        let all = self.tree.files().filter(|(k, _)| *k != "/");
+        all.map(|(k, n)| FileEntry::new(VfsPath::Posix(k.clone()), n.meta.clone()))
+    }
+
+    /// The tar, without its compression.
+    pub(crate) fn tar(&self) -> Option<Source> {
+        match &self.backend {
+            Backend::Tar(s) => Some(s.clone()),
+            _ => None,
+        }
+    }
+
+    pub(crate) fn tar_entries(&self, check: Check) -> VfsResult<Vec<TarEntry>> {
+        let Some(source) = self.tar() else { return Ok(Vec::new()) };
+        let (mut a, mut raw) = (tar::Archive::new(source.clone()), source);
+        let mut out = Vec::new();
+        let mut start = 0;
+        for e in a.entries_with_seek()? {
+            check()?;
+            let e = e?;
+            let (kind, header) = (e.header().entry_type(), e.header().clone());
+            let sparse = kind.is_gnu_sparse();
+            let mut data = e.raw_header_position() + 512;
+            // More places with data than fit into the header.
+            let mut more = sparse && header.as_gnu().is_some_and(|h| h.is_extended());
+            while more {
+                let mut b = [0; 512];
+                raw.seek(SeekFrom::Start(data))?;
+                raw.read_exact(&mut b)?;
+                data += 512;
+                more = b[504] != 0;
+            }
+            // The other one may be too large for the header.
+            let size = if sparse { header.entry_size()? } else { e.size() };
+            let link = kind.is_hard_link() || kind.is_symlink();
+            let end = data + if link { 0 } else { size.next_multiple_of(512) };
+            let key = |b: &[u8]| Tree::key(&names::decode(b, self.options.oem));
+            // Global headers and the like carry no file.
+            let known = link
+                || sparse
+                || kind.is_dir()
+                || kind.is_file()
+                || kind.is_contiguous()
+                || kind.is_fifo()
+                || kind.is_character_special()
+                || kind.is_block_special();
+            out.push(TarEntry {
+                key: known.then(|| key(&e.path_bytes())).flatten(),
+                target: e.link_name_bytes().filter(|_| kind.is_hard_link()).and_then(|l| key(&l)),
+                place: start..end,
+                header,
+            });
+            start = end;
+        }
+        Ok(out)
     }
     pub fn kind(&self) -> ArchiveKind {
         self.kind
@@ -422,7 +616,8 @@ impl ArchiveVfs {
         let mut r = codec.decoder(source.clone())?;
         let mut head = Vec::new();
         (&mut r).take(512).read_to_end(&mut head)?;
-        if is_tar(&head) {
+        let named = matches!(ArchiveKind::from_name(name), Some(ArchiveKind::Tar(_)));
+        if is_tar(&head) || named && is_empty_tar(&head) {
             self.kind = ArchiveKind::Tar(Some(codec));
             let mut t = tempfile::NamedTempFile::new_in(&self.options.temp_dir)?;
             t.write_all(&head)?;
@@ -625,6 +820,7 @@ impl ArchiveVfs {
                 })?))
             }
             Backend::Single(s, c) => Ok(c.decoder(s.clone())?),
+            Backend::Plugin(p) => Ok(Box::new(p.read(index as u32)?)),
             Backend::SevenZ { source, archive, files, blocks } => {
                 let block = archive.stream_map.file_block_index[index]
                     .ok_or_else(|| damaged("the file has no data"))?;

@@ -3,12 +3,12 @@
 use crate::{
     commander::{Commander, Goto, RightDrag, command_name},
     dialogs,
-    menus::{TOOLS, command_icon},
+    menus::{Entry, TOOLS, command_icon, item},
     prelude::*,
 };
-use std::{ops::Range, path::PathBuf, time::Duration};
+use std::{cell::OnceCell, ops::Range, path::PathBuf, rc::Rc, time::Duration};
 use uc_core::{
-    FileEntry, FileKind, VfsPath, format,
+    FileEntry, FileKind, VfsPath, VfsRef, format,
     keymap::{Chord, Command},
     panel::{Panel, Row, SortKey},
 };
@@ -16,6 +16,8 @@ use uc_core::{
 pub const ROW: Pixels = px(20.);
 pub const MENU_BAR: Pixels = px(24.);
 pub const TOOL_BAR: Pixels = px(32.);
+/// Between the panels; it can be moved.
+pub const DIVIDER: Pixels = px(4.);
 /// The lines with the volumes, tabs and the path.
 pub const LINE: Pixels = px(24.);
 const EXT: Pixels = px(64.);
@@ -30,27 +32,64 @@ pub struct DraggedFiles {
     pub label: String,
     /// The one under the mouse when it is not among the marked ones.
     pub single: Option<VfsPath>,
+    /// What it was when the mouse took it. The marks may change on the way, and
+    /// the panel may go elsewhere.
+    pub taken: Rc<OnceCell<Taken>>,
 }
 
+#[derive(Clone)]
+pub struct Taken {
+    pub src: VfsRef,
+    pub base: VfsPath,
+    pub items: Vec<FileEntry>,
+    /// From many directories.
+    pub far: bool,
+}
+
+/// A tab on its way to another place in the row, or to the other panel.
+struct DraggedTab {
+    side: usize,
+    index: usize,
+}
+
+/// Files held with the right button, where that does not mark them.
+pub struct RightHold {
+    side: usize,
+    from: Point<Pixels>,
+    /// Where the mouse is, once it has moved.
+    at: Option<Point<Pixels>>,
+    files: DraggedFiles,
+}
+
+/// Where something was dropped.
+type Place = (VfsRef, VfsPath);
+
 impl DraggedFiles {
-    fn items(&self, p: &Panel) -> Vec<FileEntry> {
-        match &self.single {
-            Some(one) => p.visible().filter(|e| e.path == *one).cloned().collect(),
-            None => p.targets(),
-        }
+    fn new(side: usize, label: String, single: Option<VfsPath>) -> Self {
+        Self { side, label, single, taken: Rc::default() }
+    }
+
+    pub fn taken(&self, a: &Commander) -> &Taken {
+        self.taken.get_or_init(|| {
+            let p = a.panel(self.side);
+            let items = match &self.single {
+                Some(one) => p.visible().filter(|e| e.path == *one).cloned().collect(),
+                None => p.targets(),
+            };
+            let (src, base) = a.place(self.side);
+            Taken { src, base, items, far: p.is_far() }
+        })
     }
 
     /// Of the file that the mouse has taken.
     #[cfg(windows)]
     fn show_picture(&self, a: &Commander) {
         use uc_io::icons::{Icons, show_while_dragging};
-        let p = a.panel(self.side);
-        let e = match &self.single {
-            Some(one) => p.visible().find(|e| e.path == *one),
-            None => p.current(),
-        };
-        if let Some(e) = e {
-            let local = a.place(self.side).0.local_path(&e.path);
+        let t = self.taken(a);
+        let current = a.panel(self.side).current();
+        let e = t.items.iter().find(|e| current.is_some_and(|c| c.path == e.path));
+        if let Some(e) = e.or(t.items.first()) {
+            let local = t.src.local_path(&e.path);
             show_while_dragging(&Icons::load(false).kind(e, local.as_deref()));
         }
     }
@@ -58,9 +97,13 @@ impl DraggedFiles {
     /// For other programs, which take only files that are on a disk. The other
     /// value tells directories.
     pub fn local(&self, a: &Commander) -> Option<Vec<(PathBuf, bool)>> {
-        let vfs = a.place(self.side).0;
-        let one = |e: FileEntry| Some((vfs.local_path(&e.path)?, e.meta.kind.is_dir_like()));
-        let all: Option<Vec<_>> = self.items(a.panel(self.side)).into_iter().map(one).collect();
+        let Taken { src, items, .. } = self.taken(a);
+        // From archives and servers there may be copies.
+        let copy = |e: &FileEntry| a.copies.of(src, e);
+        let one = |e: &FileEntry| {
+            Some((src.local_path(&e.path).or_else(|| copy(e))?, e.meta.kind.is_dir_like()))
+        };
+        let all: Option<Vec<_>> = items.iter().map(one).collect();
         all.filter(|l| !l.is_empty())
     }
 }
@@ -121,6 +164,119 @@ fn kind_char(k: FileKind) -> char {
 
 impl Commander {
     // --- mouse ----------------------------------------------------------------
+
+    /// Files dropped on `el` go to the place that `to` tells.
+    pub fn accept(
+        &self,
+        el: Stateful<Div>,
+        to: impl Fn(&Self) -> Option<Place> + Clone + 'static,
+        cx: &mut Context<Self>,
+    ) -> Stateful<Div> {
+        let c = colors(cx);
+        let (one, two, three) = (to.clone(), to.clone(), to);
+        el.drag_over::<DraggedFiles>(move |s, _, _, _| s.bg(c.active))
+            .drag_over::<ExternalPaths>(move |s, _, _, _| s.bg(c.active))
+            .on_drop(cx.listener(move |a, d: &DraggedFiles, w, cx| {
+                if let Some(to) = one(a) {
+                    a.dropped(d, to, w, cx);
+                }
+            }))
+            .on_drop(cx.listener(move |a, d: &ExternalPaths, w, cx| {
+                if let Some(to) = two(a) {
+                    let moving = w.modifiers().shift;
+                    dialogs::drop_files(a, to, d.paths().to_vec(), moving, w, cx);
+                }
+            }))
+            .on_mouse_up(
+                MouseButton::Right,
+                cx.listener(move |a, e: &MouseUpEvent, w, cx| {
+                    if let Some(to) = three(a) {
+                        a.right_dropped(to, e, w, cx);
+                    }
+                }),
+            )
+    }
+
+    fn dropped(
+        &mut self,
+        d: &DraggedFiles,
+        to: Place,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let t = self.for_place(d, &to);
+        let m = window.modifiers();
+        if m.shift && m.secondary(cx) {
+            return dialogs::link_to(self, t.src, t.items, to, window, cx);
+        }
+        dialogs::transfer_taken(self, d.side, t, to, m.shift, window, cx);
+    }
+
+    /// Without what was let go where it was taken.
+    fn for_place(&mut self, d: &DraggedFiles, to: &Place) -> Taken {
+        self.copies.not_needed();
+        let mut t = d.taken(self).clone();
+        if t.src.id() == to.0.id() {
+            t.items.retain(|e| e.path != to.1 && e.path.parent().as_ref() != Some(&to.1));
+        }
+        t
+    }
+
+    /// As everywhere, the right button asks what to do.
+    fn right_dropped(
+        &mut self,
+        to: Place,
+        e: &MouseUpEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(h) = self.held.take_if(|h| h.at.is_some()) else { return };
+        cx.stop_propagation();
+        cx.notify();
+        let t = self.for_place(&h.files, &to);
+        if t.items.is_empty() {
+            return;
+        }
+        let src = t.src.clone();
+        let entry = |command: Command, moving: Option<bool>| {
+            let (t, to) = (t.clone(), to.clone());
+            item(command_name(command), "", false, move |a, w, cx| {
+                let (t, to) = (t.clone(), to.clone());
+                match moving {
+                    Some(m) => dialogs::transfer_taken(a, h.side, t, to, m, w, cx),
+                    None => dialogs::link_to(a, t.src, t.items, to, w, cx),
+                }
+            })
+        };
+        let mut entries = vec![entry(Command::Copy, Some(false)), entry(Command::Move, Some(true))];
+        if src.id() == to.0.id() {
+            entries.push(entry(Command::CreateLink, None));
+        }
+        entries.push(Entry::Separator);
+        entries.push(item(t!("cancel"), "", false, |_, _, _| {}));
+        self.show_menu(e.position, entries, window, cx);
+    }
+
+    /// The right button is up, but not over a place for files.
+    fn right_up(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.right = None;
+        if let Some(h) = self.held.take() {
+            if h.at.is_none() {
+                self.context_menu(false, h.from, window, cx);
+            }
+            cx.notify();
+        }
+    }
+
+    fn right_moved(&mut self, e: &MouseMoveEvent, cx: &mut Context<Self>) {
+        let Some(h) = &mut self.held else { return };
+        if e.pressed_button != Some(MouseButton::Right) {
+            self.held = None;
+        } else if h.at.is_some() || (e.position - h.from).magnitude() > 4. {
+            h.at = Some(e.position);
+        }
+        cx.notify();
+    }
 
     fn row_down(
         &mut self,
@@ -183,7 +339,16 @@ impl Commander {
         self.focus_side(side, window, cx);
         let at = e.position;
         if self.marks_with_left() {
-            return self.context_menu(false, at, window, cx);
+            let p = self.panel(side);
+            let single = p.current().filter(|e| !p.is_selected(e));
+            let label = match single {
+                Some(e) => e.display_name(),
+                None => t!("files", count = p.selected_count() as i64),
+            };
+            let files = DraggedFiles::new(side, label, single.map(|e| e.path.clone()));
+            files.taken(self);
+            self.held = Some(RightHold { side, from: at, at: None, files });
+            return;
         }
         let p = self.panel_mut(side);
         let on = matches!(p.row(i), Some(Row::Entry(e)) if !p.is_selected(e));
@@ -278,6 +443,8 @@ impl Commander {
         let s = &self.sides[side];
         let p = s.tabs.current();
         let active = self.active == side;
+        let pictures = s.pictures();
+        let picture = self.scaled(crate::thumbs::SIDE);
         let parent = Icon::from(IconName::CornerLeftUp).size(self.scaled(px(14.))).flex_none();
         let (name, ext, size, date, attr, color, icon, selected, edited);
         match p.row(i)? {
@@ -299,7 +466,10 @@ impl Commander {
                 attr = attributes(e);
                 selected = p.is_selected(e);
                 color = if selected { c.selected } else { self.color_of(e, &c) };
-                icon = self.file_icon(&p.vfs, e, cx);
+                icon = match pictures.then(|| self.thumb(&p.vfs, e, picture, cx)).flatten() {
+                    Some(i) => i,
+                    None => self.file_icon(&p.vfs, e, cx),
+                };
                 edited =
                     s.rename.as_ref().filter(|(path, _)| *path == e.path).map(|(_, i)| i.clone());
             }
@@ -325,75 +495,75 @@ impl Commander {
         };
         let dim = if selected { c.selected } else { c.dim };
         let this = cx.weak_entity();
-        Some(
-            h_flex()
-                .id(("row", i))
-                .h(s.row())
-                .w_full()
-                .px_1()
-                .border_1()
-                .border_color(if cursor && !active { c.border } else { transparent_black() })
-                .when(i % 2 == 1, |d| d.bg(c.stripe))
-                .when(cursor && active, |d| d.bg(c.cursor))
-                .text_color(if cursor && active && !selected { c.cursor_text } else { color })
-                .when(selected, |d| d.font_weight(FontWeight::SEMIBOLD))
-                .child(icon)
-                .child(match edited {
-                    Some(input) => div()
-                        .flex_1()
-                        .on_key_down(self.leave_editor(side, cx))
-                        .child(Input::new(&input).xsmall().appearance(false)),
-                    None => div().flex_1().min_w_0().px_1().truncate().child(name),
-                })
-                .when(!p.brief, |d| {
-                    d.child(cell(EXT, false, ext))
-                        .child(cell(SIZE, true, size))
-                        .when(s.room >= 1, |d| {
-                            d.child(cell(date_width(), true, date).text_color(dim))
-                        })
-                        .when(s.room >= 2, |d| d.child(cell(ATTR, true, attr).text_color(dim)))
-                })
-                .on_mouse_down(
-                    MouseButton::Left,
-                    cx.listener(move |a, e: &MouseDownEvent, w, cx| a.row_down(side, i, e, w, cx)),
-                )
-                .on_mouse_down(
-                    MouseButton::Right,
-                    cx.listener(move |a, e: &MouseDownEvent, w, cx| {
-                        a.row_right_down(side, i, e, w, cx)
-                    }),
-                )
-                .on_mouse_move(
-                    cx.listener(move |a, e: &MouseMoveEvent, _, cx| a.row_hover(side, i, e, cx)),
-                )
-                .on_drag(DraggedFiles { side, label: drag_label, single }, |d, _, _, cx| {
-                    let l = d.label.clone();
-                    cx.new(|_| DragLabel(l))
-                })
-                .external_drag_payload(move |d: &DraggedFiles, _, cx| {
-                    let files = this.read_with(cx, |a, _| d.local(a)).ok()??;
-                    #[cfg(windows)]
-                    let _ = this.read_with(cx, |a, _| d.show_picture(a));
-                    Some(ExternalDragPayload::Files(FileDragPaths::new(files)))
-                })
-                .on_click(cx.listener(move |a, e, _, cx| a.row_click(side, e, cx)))
-                .when_some(into, |d, to| {
-                    let into = to.clone();
-                    d.drag_over::<DraggedFiles>(move |s, _, _, _| s.bg(c.active))
-                        .drag_over::<ExternalPaths>(move |s, _, _, _| s.bg(c.active))
-                        .on_drop(cx.listener(move |a, d: &DraggedFiles, w, cx| {
-                            let mut items = d.items(a.panel(d.side));
-                            // Let go where it was taken.
-                            items.retain(|e| d.side != side || e.path != into);
-                            let to = (a.place(side).0, into.clone());
-                            dialogs::transfer_to(a, d.side, items, to, false, w, cx);
-                        }))
-                        .on_drop(cx.listener(move |a, d: &ExternalPaths, w, cx| {
-                            let place = (a.place(side).0, to.clone());
-                            dialogs::drop_files(a, place, d.paths().to_vec(), w, cx);
-                        }))
+        let far = this.clone();
+        let row = h_flex()
+            .id(("row", i))
+            .h(s.row())
+            .w_full()
+            .px_1()
+            .border_1()
+            .border_color(if cursor && !active { c.border } else { transparent_black() })
+            .when(i % 2 == 1 && !pictures, |d| d.bg(c.stripe))
+            .when(cursor && active, |d| d.bg(c.cursor))
+            .text_color(if cursor && active && !selected { c.cursor_text } else { color })
+            .when(selected, |d| d.font_weight(FontWeight::SEMIBOLD))
+            .when(pictures, |d| d.flex_col().py_1())
+            .child(match pictures {
+                true => h_flex().size(picture).flex_none().justify_center().child(icon),
+                false => div().flex_none().child(icon),
+            })
+            .child(match edited {
+                Some(input) => div()
+                    .flex_1()
+                    .on_key_down(self.leave_editor(side, cx))
+                    .child(Input::new(&input).xsmall().appearance(false)),
+                None if pictures => div().w_full().text_center().truncate().child(name),
+                None => div().flex_1().min_w_0().px_1().truncate().child(name),
+            })
+            .when(!p.brief, |d| {
+                let [w_ext, w_size, w_date, w_attr] = self.columns();
+                d.child(cell(w_ext, false, ext))
+                    .child(cell(w_size, true, size))
+                    .when(s.room >= 1, |d| d.child(cell(w_date, true, date).text_color(dim)))
+                    .when(s.room >= 2, |d| d.child(cell(w_attr, true, attr).text_color(dim)))
+            })
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(move |a, e: &MouseDownEvent, w, cx| a.row_down(side, i, e, w, cx)),
+            )
+            .on_mouse_down(
+                MouseButton::Right,
+                cx.listener(move |a, e: &MouseDownEvent, w, cx| {
+                    a.row_right_down(side, i, e, w, cx)
                 }),
-        )
+            )
+            .on_mouse_move(
+                cx.listener(move |a, e: &MouseMoveEvent, _, cx| a.row_hover(side, i, e, cx)),
+            )
+            .on_drag(DraggedFiles::new(side, drag_label, single), move |d, _, w, cx| {
+                let _ = far.update(cx, |a, cx| {
+                    let t = d.taken(a).clone();
+                    crate::clip::prepare(a, t.src, t.items, w, cx)
+                });
+                let l = d.label.clone();
+                cx.new(|_| DragLabel(l))
+            })
+            .external_drag_payload(move |d: &DraggedFiles, w, cx| {
+                let files = this.read_with(cx, |a, _| d.local(a)).ok()?;
+                let Some(files) = files else {
+                    let why = this.read_with(cx, |a, _| a.copies.problem());
+                    info(why.unwrap_or_default(), w, cx);
+                    return None;
+                };
+                #[cfg(windows)]
+                let _ = this.read_with(cx, |a, _| d.show_picture(a));
+                Some(ExternalDragPayload::Files(FileDragPaths::new(files)))
+            })
+            .on_click(cx.listener(move |a, e, _, cx| a.row_click(side, e, cx)));
+        Some(match into {
+            Some(to) => self.accept(row, move |a| Some((a.place(side).0, to.clone())), cx),
+            None => row,
+        })
     }
 
     /// Only names, from top to bottom and then to the right.
@@ -429,13 +599,15 @@ impl Commander {
             }))
             .child(
                 canvas(
-                    move |b, _, cx| {
+                    move |b, w, cx| {
                         let _ = this.update(cx, |a, cx| {
                             let s = &mut a.sides[side];
                             if s.area != b.size {
                                 s.area = b.size;
                                 s.show_cursor();
-                                cx.notify();
+                                // This frame is being drawn already.
+                                let me = cx.entity_id();
+                                w.on_next_frame(move |_, cx| cx.notify(me));
                             }
                         });
                     },
@@ -466,6 +638,34 @@ impl Commander {
                 .child(format!("{label}{mark}"))
                 .on_click(cx.listener(move |a, _, w, cx| a.sort(side, key, w, cx)))
         };
+        // The line in front of a column makes it wider or narrower.
+        let line = |i: usize, id: &'static str, cx: &mut Context<Self>| {
+            div()
+                .id(id)
+                .absolute()
+                .left_0()
+                .top_0()
+                .h_full()
+                .w(px(6.))
+                .border_l_1()
+                .border_color(c.border)
+                .cursor_col_resize()
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(move |a, e: &MouseDownEvent, w, cx| {
+                        cx.stop_propagation();
+                        a.sizing = Some((i, e.position.x));
+                        if e.click_count == 2 {
+                            a.columns = [0.; 4];
+                            a.sizing = None;
+                            a.save_state(Some(w), cx);
+                        }
+                        cx.notify();
+                    }),
+                )
+                .on_click(|_, _, cx| cx.stop_propagation())
+        };
+        let [w_ext, w_size, w_date, w_attr] = self.columns().map(|w| self.scaled(w));
         h_flex()
             .h(self.scaled(px(22.)))
             .px_1()
@@ -473,19 +673,26 @@ impl Commander {
             .border_color(c.border)
             .bg(c.bar)
             .child(col(SortKey::Name, "by-name", t!("column-name"), cx).flex_1())
-            .child(col(SortKey::Ext, "by-ext", t!("column-ext"), cx).w(self.scaled(EXT)))
+            .child(
+                col(SortKey::Ext, "by-ext", t!("column-ext"), cx)
+                    .relative()
+                    .w(w_ext)
+                    .child(line(0, "size-ext", cx)),
+            )
             .child(
                 col(SortKey::Size, "by-size", t!("column-size"), cx)
-                    .w(self.scaled(SIZE))
-                    .text_right(),
+                    .relative()
+                    .w(w_size)
+                    .text_right()
+                    .child(line(1, "size-size", cx)),
             )
             .when(room >= 1, |d| {
                 let date = col(SortKey::Date, "by-date", t!("column-date"), cx);
-                d.child(date.w(self.scaled(date_width())).text_right())
+                d.child(date.relative().w(w_date).text_right().child(line(2, "size-date", cx)))
             })
             .when(room >= 2, |d| {
                 let attr = col(SortKey::Attr, "by-attr", t!("column-attr"), cx);
-                d.child(attr.w(self.scaled(ATTR)).text_right())
+                d.child(attr.relative().w(w_attr).text_right().child(line(3, "size-attr", cx)))
             })
     }
 
@@ -520,16 +727,28 @@ impl Commander {
 
     fn tab_bar(&self, side: usize, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let c = colors(cx);
-        let tabs = &self.sides[side].tabs;
-        h_flex()
-            .h(LINE)
-            .bg(c.bar)
-            .overflow_hidden()
+        let s = &self.sides[side];
+        let tabs = &s.tabs;
+        let now = (tabs.active, tabs.items.len());
+        if s.tab_shown.replace(now) != now {
+            s.tab_scroll.scroll_to_item(tabs.active);
+        }
+        let row = h_flex()
+            .id("tabs")
+            .h_full()
+            .min_w_0()
+            .overflow_x_scroll()
+            .track_scroll(&s.tab_scroll)
             .children(tabs.items.iter().enumerate().map(|(i, p)| {
                 let on = i == tabs.active;
-                h_flex()
+                let title = tab_title(p);
+                // It shows something else than it was locked at.
+                let away =
+                    p.home.as_ref().is_some_and(|(v, h)| v.id() != p.vfs.id() || *h != p.path);
+                let tab = h_flex()
                     .id(("tab", i))
                     .h_full()
+                    .flex_none()
                     .px_2()
                     .gap_1()
                     .max_w(px(200.))
@@ -538,11 +757,15 @@ impl Commander {
                     .cursor_pointer()
                     .when(on, |d| d.bg(c.panel).font_weight(FontWeight::SEMIBOLD))
                     .when(p.locked, |d| d.child(Icon::from(IconName::Lock).size(px(11.))))
-                    .child(div().truncate().child(tab_title(p)))
-                    .on_click(cx.listener(move |a, _, w, cx| {
+                    .when(away, |d| d.child("*"))
+                    .child(div().truncate().child(title.clone()))
+                    .on_click(cx.listener(move |a, e: &ClickEvent, w, cx| {
                         a.sides[side].tabs.active = i;
                         a.focus_side(side, w, cx);
                         a.tab_changed(side, w, cx);
+                        if e.click_count() == 2 {
+                            a.tab_home(side, i, w, cx);
+                        }
                     }))
                     .on_mouse_down(
                         MouseButton::Middle,
@@ -554,13 +777,54 @@ impl Commander {
                             a.tab_menu(side, i, e.position, w, cx)
                         }),
                     )
-            }))
-            .child(icon_button("new-tab", IconName::Plus, command_name(Command::NewTab)).on_click(
-                cx.listener(move |a, _, w, cx| {
+                    .on_drag(DraggedTab { side, index: i }, move |_, _, _, cx| {
+                        cx.new(|_| DragLabel(title.clone()))
+                    })
+                    .drag_over::<DraggedTab>(move |s, _, _, _| s.bg(c.active))
+                    .on_drop(
+                        cx.listener(move |a, d: &DraggedTab, w, cx| a.move_tab(d, side, i, w, cx)),
+                    );
+                self.accept(tab, move |a| a.tab_place(side, i), cx)
+            }));
+        let bar = h_flex().id("tab-bar").h(LINE).bg(c.bar).overflow_hidden();
+        // Behind the last one.
+        let bar = bar.on_drop(
+            cx.listener(move |a, d: &DraggedTab, w, cx| a.move_tab(d, side, usize::MAX, w, cx)),
+        );
+        bar.child(row).child(
+            icon_button("new-tab", IconName::Plus, command_name(Command::NewTab))
+                .flex_none()
+                .on_click(cx.listener(move |a, _, w, cx| {
                     a.focus_side(side, w, cx);
                     a.run(Command::NewTab, w, cx);
-                }),
-            ))
+                })),
+        )
+    }
+
+    fn tab_place(&self, side: usize, i: usize) -> Option<Place> {
+        let p = self.sides[side].tabs.items.get(i)?;
+        let list = p.vfs.capabilities().virtual_list;
+        (!list).then(|| (p.newest().clone(), p.path.clone()))
+    }
+
+    fn move_tab(
+        &mut self,
+        d: &DraggedTab,
+        side: usize,
+        to: usize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if d.side == side {
+            self.sides[side].tabs.move_to(d.index, to);
+        } else if let Some(p) = self.sides[d.side].tabs.take(d.index) {
+            let tabs = &mut self.sides[side].tabs;
+            tabs.active = to.min(tabs.items.len());
+            tabs.items.insert(tabs.active, p);
+            self.tab_changed(d.side, window, cx);
+        }
+        self.focus_side(side, window, cx);
+        self.tab_changed(side, window, cx);
     }
 
     fn path_bar(&self, side: usize, cx: &mut Context<Self>) -> impl IntoElement + use<> {
@@ -591,13 +855,14 @@ impl Commander {
         })
         .children(crumbs.into_iter().enumerate().map(|(i, (name, path))| {
             let text = if i > own as usize { format!("{sep}{name}") } else { name };
-            div().id(("crumb", i)).cursor_pointer().hover(|d| d.underline()).child(text).on_click(
-                cx.listener(move |a, _, w, cx| {
-                    let v = a.panel(side).vfs.clone();
-                    a.focus_side(side, w, cx);
-                    a.go(side, v, path.clone(), Goto::Normal(None), w, cx);
-                }),
-            )
+            let to = path.clone();
+            let crumb = div().id(("crumb", i)).cursor_pointer().hover(|d| d.underline());
+            let crumb = crumb.child(text).on_click(cx.listener(move |a, _, w, cx| {
+                let v = a.panel(side).vfs.clone();
+                a.focus_side(side, w, cx);
+                a.go(side, v, path.clone(), Goto::Normal(None), w, cx);
+            }));
+            self.accept(crumb, move |a| Some((a.place(side).0, to.clone())), cx)
         }))
         .when(p.branch, |d| d.child(div().px_1().child(t!("branch-mark"))))
         .when(!p.filter().is_empty(), |d| d.child(div().px_1().child(format!("[{}]", p.filter()))))
@@ -659,8 +924,7 @@ impl Commander {
         let names = ["left", "right"];
         let bars = &self.config.bars;
         let quick_view = self.quick_view.as_ref().filter(|_| side != self.active);
-        let frame =
-            v_flex().id(names[side]).flex_1().min_w_0().h_full().border_1().border_color(c.border);
+        let frame = v_flex().id(names[side]).size_full().border_1().border_color(c.border);
         if let Some(q) = quick_view {
             return frame.child(q.clone()).into_any_element();
         }
@@ -692,17 +956,20 @@ impl Commander {
                             a.context_menu(true, e.position, w, cx);
                         }),
                     )
-                    .on_mouse_up(MouseButton::Right, cx.listener(|a, _, _, _| a.right = None))
-                    .on_mouse_up_out(MouseButton::Right, cx.listener(|a, _, _, _| a.right = None))
+                    .on_mouse_up(
+                        MouseButton::Right,
+                        cx.listener(move |a, e: &MouseUpEvent, w, cx| {
+                            let to = a.place(side);
+                            a.right_dropped(to, e, w, cx);
+                        }),
+                    )
                     .on_drop(cx.listener(move |a, d: &DraggedFiles, w, cx| {
-                        if d.side != side {
-                            let (items, to) = (d.items(a.panel(d.side)), a.place(side));
-                            dialogs::transfer_to(a, d.side, items, to, false, w, cx);
-                        }
+                        let to = a.place(side);
+                        a.dropped(d, to, w, cx);
                     }))
                     .on_drop(cx.listener(move |a, d: &ExternalPaths, w, cx| {
                         let to = a.place(side);
-                        dialogs::drop_files(a, to, d.paths().to_vec(), w, cx);
+                        dialogs::drop_files(a, to, d.paths().to_vec(), w.modifiers().shift, w, cx);
                     }))
                     .map(|d| {
                         if s.tabs.current().brief {
@@ -737,6 +1004,93 @@ impl Commander {
             }))
             .child(self.status_line(side, cx))
             .into_any_element()
+    }
+
+    /// As in Total Commander, a double click makes the panels equal and the
+    /// right button offers a few other shares.
+    fn divider(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        div()
+            .id("divider")
+            .flex_none()
+            .w(DIVIDER)
+            .h_full()
+            .cursor_col_resize()
+            .hover(|d| d.bg(colors(cx).border))
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|a, e: &MouseDownEvent, w, cx| {
+                    a.splitting = true;
+                    if e.click_count == 2 {
+                        a.share(0.5, w, cx);
+                    }
+                }),
+            )
+            .on_mouse_down(
+                MouseButton::Right,
+                cx.listener(|a, e: &MouseDownEvent, w, cx| {
+                    let entry = |n: u8| {
+                        let on = (a.split * 100.).round() == n as f32;
+                        let text = format!("{n} % / {} %", 100 - n);
+                        item(text, "", on, move |a, w, cx| a.share(n as f32 / 100., w, cx))
+                    };
+                    let entries = [20, 30, 40, 50, 60, 70, 80].map(entry).to_vec();
+                    a.show_menu(e.position, entries, w, cx);
+                }),
+            )
+    }
+
+    fn share(&mut self, split: f32, window: &mut Window, cx: &mut Context<Self>) {
+        self.split = split.clamp(0.1, 0.9);
+        self.splitting = false;
+        self.save_state(Some(window), cx);
+        cx.notify();
+    }
+
+    fn split_moved(&mut self, e: &MouseMoveEvent, window: &mut Window, cx: &mut Context<Self>) {
+        self.column_moved(e, window, cx);
+        if !self.splitting {
+            return;
+        }
+        let tree = self.tree_width(window);
+        let all = window.viewport_size().width - tree - DIVIDER;
+        let split = (e.position.x - tree - DIVIDER / 2.) / all;
+        match e.pressed_button {
+            Some(MouseButton::Left) => self.split = split.clamp(0.1, 0.9),
+            // Let go outside the window.
+            _ => self.share(self.split, window, cx),
+        }
+        cx.notify();
+    }
+
+    /// Widths of extension, size, date and attributes, for the usual font.
+    pub fn columns(&self) -> [Pixels; 4] {
+        let usual = [EXT, SIZE, date_width(), ATTR];
+        std::array::from_fn(|i| match self.columns[i] {
+            0. => usual[i],
+            w => px(w),
+        })
+    }
+
+    /// The line between two columns moves; the name takes what is left.
+    fn column_moved(&mut self, e: &MouseMoveEvent, window: &mut Window, cx: &mut Context<Self>) {
+        let Some((i, from)) = self.sizing else { return };
+        if e.pressed_button != Some(MouseButton::Left) {
+            self.sizing = None;
+            return self.save_state(Some(window), cx);
+        }
+        const LEAST: f32 = 24.;
+        let now = self.columns().map(f32::from);
+        let mut by = f32::from((e.position.x - from) / self.sides[0].scale);
+        by = by.min(now[i] - LEAST);
+        if i > 0 {
+            by = by.max(LEAST - now[i - 1]);
+            self.columns[i - 1] = now[i - 1] + by;
+        } else {
+            by = by.max(now[0] - 600.);
+        }
+        self.columns[i] = now[i] - by;
+        self.sizing = Some((i, from + px(by * self.sides[0].scale)));
+        cx.notify();
     }
 
     // --- the rest ---------------------------------------------------------------
@@ -817,6 +1171,16 @@ impl Commander {
                     .hover(|d| d.bg(c.stripe))
                     .child(div().truncate().child(format!("F{n} {}", command_name(cmd))))
                     .on_click(cx.listener(move |a, _, w, cx| a.run(cmd, w, cx)))
+                    .when(matches!(cmd, Command::Delete | Command::DeletePermanent), |d| {
+                        d.drag_over::<DraggedFiles>(move |s, _, _, _| s.bg(c.active)).on_drop(
+                            cx.listener(move |a, d: &DraggedFiles, w, cx| {
+                                a.copies.not_needed();
+                                let t = d.taken(a).clone();
+                                let forever = cmd == Command::DeletePermanent;
+                                dialogs::delete_from(a, d.side, t.src, t.items, forever, w, cx);
+                            }),
+                        )
+                    })
             }),
         )
     }
@@ -824,9 +1188,9 @@ impl Commander {
 
 /// How many of the columns date and attributes fit into a panel, so that
 /// enough is left for the names. The width is that for the usual font.
-fn room(width: Pixels) -> u8 {
-    let left = width - EXT - SIZE - px(120.);
-    if left >= date_width() + ATTR { 2 } else { (left >= date_width()) as u8 }
+fn room(width: Pixels, [ext, size, date, attr]: [Pixels; 4]) -> u8 {
+    let left = width - ext - size - px(120.);
+    if left >= date + attr { 2 } else { (left >= date) as u8 }
 }
 
 fn tab_title(p: &Panel) -> String {
@@ -847,10 +1211,12 @@ impl Render for Commander {
         let c = colors(cx);
         let (vfs, dir) = self.place(self.active);
         window.set_window_title(&format!("{}{dir} – Ultimate Commander", vfs.label()));
-        let width = window.viewport_size().width / 2.;
-        for s in &mut self.sides {
-            s.room = room(width / s.scale);
+        let widths = [0, 1].map(|side| self.panel_box(side, window).1);
+        let columns = self.columns();
+        for (s, width) in self.sides.iter_mut().zip(widths) {
+            s.room = room(width / s.scale, columns);
         }
+        self.thumbs.frame += 1;
         let prompt = format!("{dir}>");
         let bars = self.config.bars.clone();
         // Hidden, it still comes when it is asked for.
@@ -865,6 +1231,22 @@ impl Render for Commander {
             .text_color(c.text)
             .text_size(px(13.))
             .on_modifiers_changed(cx.listener(|_, _, _, cx| cx.notify()))
+            .on_mouse_up(MouseButton::Right, cx.listener(|a, _, w, cx| a.right_up(w, cx)))
+            .on_mouse_move(cx.listener(|a, e: &MouseMoveEvent, w, cx| {
+                a.right_moved(e, cx);
+                a.split_moved(e, w, cx);
+            }))
+            .on_mouse_up(
+                MouseButton::Left,
+                cx.listener(|a, _, w, cx| {
+                    if a.splitting {
+                        a.share(a.split, w, cx);
+                    }
+                    if a.sizing.take().is_some() {
+                        a.save_state(Some(w), cx);
+                    }
+                }),
+            )
             .on_key_down(cx.listener(|a, e: &KeyDownEvent, w, cx| a.menu_key(e, w, cx)))
             .child(self.menu_bar(cx))
             .when(bars.tools, |d| d.child(self.tool_bar(cx)))
@@ -873,9 +1255,14 @@ impl Render for Commander {
                     .flex_1()
                     .min_h_0()
                     .w_full()
-                    .gap_1()
-                    .child(self.side(0, cx))
-                    .child(self.side(1, cx)),
+                    .children(
+                        self.tree.clone().map(|t| {
+                            div().flex_none().h_full().w(self.tree_width(window)).child(t)
+                        }),
+                    )
+                    .child(div().flex_none().h_full().w(widths[0]).child(self.side(0, cx)))
+                    .child(self.divider(cx))
+                    .child(div().flex_none().h_full().w(widths[1]).child(self.side(1, cx))),
             )
             .when(command_line, |d| {
                 d.child(
@@ -895,6 +1282,12 @@ impl Render for Commander {
                 )
             })
             .when(bars.keys, |d| d.child(self.key_bar(window, cx)))
+            .children(self.held.as_ref().and_then(|h| Some((h.at?, h.files.label.clone()))).map(
+                |(at, label)| {
+                    let label = cx.new(|_| DragLabel(label));
+                    deferred(anchored().position(at + point(px(12.), px(8.))).child(label))
+                },
+            ))
             .children(self.menu.as_ref().map(|m| {
                 deferred(
                     anchored()

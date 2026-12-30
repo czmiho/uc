@@ -1,3 +1,4 @@
+use tokio::sync::oneshot;
 use uc_vault::Secret;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -46,10 +47,26 @@ pub struct Ask {
     pub retry: bool,
 }
 
+/// The user has to sign in on a page of the service.
+#[derive(Debug)]
+pub struct Browse {
+    /// To be opened in the browser.
+    pub url: String,
+    /// Ends when signing in is over, whatever the result.
+    pub done: oneshot::Receiver<()>,
+    /// Dropping it before that gives up.
+    pub cancel: oneshot::Sender<()>,
+}
+
 /// Questions to the user. Called on a background thread and may block.
 pub trait Prompter: Send + Sync {
     /// Trust this server and remember it?
     fn trust(&self, host: &HostCheck) -> bool;
     /// One answer per field; `None` cancels the connection.
     fn ask(&self, ask: &Ask) -> Option<Vec<Secret>>;
+    fn browse(&self, _: Browse) {}
+    /// Remember this for the next time instead of what is there, if that is one
+    /// of the `earlier` ones: the user may have signed in elsewhere meanwhile.
+    /// The name of the account is empty when it has not changed.
+    fn keep(&self, _earlier: &[Secret], _token: &Secret, _account: &str) {}
 }

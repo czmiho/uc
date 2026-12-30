@@ -14,10 +14,47 @@ pub enum OemCodepage {
     Cp866,
     /// Simplified Chinese.
     Gbk,
+    /// Traditional Chinese.
+    Big5,
     ShiftJis,
+    /// Korean.
+    EucKr,
+    Windows1250,
+    Windows1251,
+    Windows1252,
 }
 
 impl OemCodepage {
+    pub const ALL: [Self; 11] = [
+        Self::Cp437,
+        Self::Cp850,
+        Self::Cp852,
+        Self::Cp866,
+        Self::Windows1250,
+        Self::Windows1251,
+        Self::Windows1252,
+        Self::Gbk,
+        Self::Big5,
+        Self::ShiftJis,
+        Self::EucKr,
+    ];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Cp437 => "CP437 (DOS, US)",
+            Self::Cp850 => "CP850 (DOS, Western Europe)",
+            Self::Cp852 => "CP852 (DOS, Central Europe)",
+            Self::Cp866 => "CP866 (DOS, Cyrillic)",
+            Self::Gbk => "GBK (简体中文)",
+            Self::Big5 => "Big5 (繁體中文)",
+            Self::ShiftJis => "Shift_JIS (日本語)",
+            Self::EucKr => "EUC-KR (한국어)",
+            Self::Windows1250 => "Windows-1250 (Central Europe)",
+            Self::Windows1251 => "Windows-1251 (Cyrillic)",
+            Self::Windows1252 => "Windows-1252 (Western Europe)",
+        }
+    }
+
     /// The one that was usual where people speak the language.
     pub fn of_language(tag: &str) -> Self {
         match tag.split('-').next().unwrap_or("") {
@@ -46,6 +83,11 @@ pub fn decode(raw: &[u8], oem: OemCodepage) -> String {
         OemCodepage::Cp866 => (CP437, Some(encoding_rs::IBM866)),
         OemCodepage::Gbk => (CP437, Some(encoding_rs::GBK)),
         OemCodepage::ShiftJis => (CP437, Some(encoding_rs::SHIFT_JIS)),
+        OemCodepage::Big5 => (CP437, Some(encoding_rs::BIG5)),
+        OemCodepage::EucKr => (CP437, Some(encoding_rs::EUC_KR)),
+        OemCodepage::Windows1250 => (CP437, Some(encoding_rs::WINDOWS_1250)),
+        OemCodepage::Windows1251 => (CP437, Some(encoding_rs::WINDOWS_1251)),
+        OemCodepage::Windows1252 => (CP437, Some(encoding_rs::WINDOWS_1252)),
     };
     // A name from elsewhere falls back to the table, where any two different
     // names stay different.

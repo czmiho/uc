@@ -220,6 +220,11 @@ impl<T: Read + Seek + Send> ReadSeek for T {}
 pub trait VfsWrite: Write + Send {
     /// Flush and report errors that a drop would hide.
     fn finish(self: Box<Self>) -> VfsResult<()>;
+    /// The same when it may take long: some servers get the file only now.
+    /// `check` is told how many bytes are to be sent next.
+    fn finish_while(self: Box<Self>, _check: &dyn Fn(u64) -> VfsResult<()>) -> VfsResult<()> {
+        self.finish()
+    }
 }
 
 impl VfsWrite for std::fs::File {
@@ -240,6 +245,12 @@ pub trait Vfs: Send + Sync {
         String::new()
     }
     fn capabilities(&self) -> VfsCapabilities;
+    /// Which file of which server it is, for servers that can be reached in
+    /// more than one way. The same for two different files only when their
+    /// servers call themselves the same.
+    fn address(&self, _path: &VfsPath) -> Option<String> {
+        None
+    }
     fn root(&self) -> VfsPath;
 
     fn read_dir(&self, path: &VfsPath) -> VfsResult<Vec<FileEntry>>;
@@ -298,6 +309,14 @@ pub trait Vfs: Send + Sync {
     }
     fn set_modified(&self, path: &VfsPath, _time: SystemTime) -> VfsResult<()> {
         Err(VfsError::unsupported("changing timestamps").at(path))
+    }
+    /// Has the server a language of its own that the user may speak?
+    fn takes_commands(&self) -> bool {
+        false
+    }
+    /// Its answer, whatever it is.
+    fn command(&self, _dir: &VfsPath, _line: &str) -> VfsResult<String> {
+        Err(VfsError::unsupported("sending commands"))
     }
     /// Not every disk has a trash.
     fn has_trash(&self, _path: &VfsPath) -> bool {
@@ -397,6 +416,10 @@ pub fn write_file<T>(
                 Err(e)
             }
         };
+        // Some servers take no mode when they create a file, or none at all.
+        if let (Ok(_), Some(mode), true) = (&r, options.mode, caps.chmod) {
+            let _ = vfs.set_mode(&part, mode);
+        }
         let r = r.and_then(|x| vfs.rename(&part, to, options.overwrite).map(|()| x));
         return r.inspect_err(|_| drop(vfs.remove_file(&part)));
     }

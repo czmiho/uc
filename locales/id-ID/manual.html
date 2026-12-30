@@ -99,7 +99,7 @@
 </tbody>
 </table>
 <p>Berkas biasa dibuka dalam program yang dipakai sistem Anda untuknya. Jalur yang diketik boleh diawali <code>~</code> untuk direktori beranda Anda, dan boleh juga jalur sebuah berkas: kursor akan menuju ke sana.</p>
-<p>Direktori lokal dibaca ulang saat Anda kembali ke jendela ini. Untuk yang lain, atau kapan pun Anda mau, tekan {{key1:refresh}}.</p>
+<p>Panel mengikuti sendiri perubahan yang dibuat program lain di direktori lokal. Untuk server, atau kapan pun Anda mau, tekan {{key1:refresh}}.</p>
 
 <h3 id="quick-search">Pencarian cepat</h3>
 <p>Langsung saja ketikkan namanya. Kursor melompat ke berkas berikutnya yang diawali huruf-huruf itu; huruf yang tidak mengarah ke mana pun tidak diterima. <kbd>Backspace</kbd> menghapus satu huruf dan <kbd>Esc</kbd> mengakhiri pencarian.</p>
@@ -108,7 +108,7 @@
 <p>{{key:quick-filter}} membuka kolom isian di bawah panel, dan hanya berkas yang memuat teks itu yang tetap terlihat. Pola juga berlaku: <code>*.jpg</code>. <kbd>Enter</kbd> kembali ke daftar dan mempertahankan filter, <kbd>Esc</kbd> menghilangkannya. Berkas yang tersaring kehilangan tandanya, jadi Anda tidak pernah mengolah sesuatu yang tidak terlihat.</p>
 
 <h3 id="drives"><span data-os="linux mac">Disk dan volume</span><span data-os="windows">Drive dan folder berbagi</span></h3>
-<p>{{key:volumes-left}} dan {{key:volumes-right}} membuka daftar drive untuk panel kiri dan kanan; huruf pertama memilih salah satunya. Tempat yang sama ada di bilah di atas setiap panel, termasuk server yang tersambung.</p>
+<p>{{key:volumes-left}} dan {{key:volumes-right}} membuka daftar drive untuk panel kiri dan kanan; huruf pertama memilih salah satunya. Tempat yang sama ada di bilah di atas setiap panel, termasuk server yang tersambung. Daftar itu juga menuju ke <b>{{place-desktop}}</b>, <b>{{place-documents}}</b>, <b>{{place-downloads}}</b> dan ke <a href="#trash">tempat sampah</a>.</p>
 <p data-os="linux">Di Linux tidak ada huruf drive. Bilah menampilkan akar <code>/</code>, direktori beranda Anda <code>~</code>, serta disk dan folder berbagi jaringan yang dikaitkan di bawah <code>/media</code>, <code>/run/media</code>, dan <code>/mnt</code>. Yang mengaitkannya adalah lingkungan desktop Anda, atau Anda sendiri; setelah itu klik kanan menawarkan <b>{{volume-eject}}</b> atau, untuk folder berbagi jaringan, <b>{{volume-disconnect}}</b>.</p>
 <p data-os="mac">Di macOS tidak ada huruf drive. Bilah menampilkan akar <code>/</code>, direktori beranda Anda <code>~</code>, dan semua yang ada di <code>/Volumes</code>. Klik kanan pada volume menawarkan <b>{{volume-eject}}</b>.</p>
 <p data-os="mac">macOS menampilkan program dan sebagian dokumen sebagai satu berkas, padahal itu direktori. {{key1:open}} membukanya seperti Finder; <b>{{cmd-package-contents}}</b> di menu konteks atau {{key:package-contents}} masuk ke dalamnya.</p>
@@ -118,11 +118,12 @@
 <h3 id="tabs">Tab</h3>
 <p>{{key:new-tab}} membuka direktori saat ini di tab baru, {{key:close-tab}} menutupnya, sedangkan {{key:next-tab}} dan {{key:prev-tab}} berpindah antartab. Tombol tengah tetikus menutup tab, tombol kanan membuka menu.</p>
 <p>Tab yang dikunci dengan <b>{{tab-lock}}</b> mempertahankan direktorinya. Jika dari situ Anda pergi ke tempat lain, terbukalah tab baru, dan tab itu tidak dapat ditutup sebelum Anda membuka kuncinya.</p>
+<p>Dengan <b>{{tab-lock-roams}}</b> Anda dapat berpindah direktori di tab yang terkunci, dan <b>{{tab-home}}</b> membawa Anda kembali. {{key:open-in-new-tab}} membuka direktori di bawah kursor di tab baru, {{key:tab-list}} menampilkan daftar semua tab, dan tab dapat diseret ke tempat lain.</p>
 <p>Program dimulai dengan tab dari pemakaian terakhir atau dengan dua direktori pilihan Anda. Server dan arsip tidak dibuka kembali; tab semacam itu kembali ke direktori tempat server atau arsip tersebut dibuka.</p>
 
 <h3 id="hotlist">Tempat yang sering Anda datangi</h3>
 <ul>
-<li><b>{{cmd-hotlist}}</b> ({{key:hotlist}}): menu berisi direktori yang paling sering Anda pakai. <b>{{hotlist-add|plain}}</b> memasukkan direktori tempat Anda berada. Garis miring dalam nama membuat submenu: <code>Kerja/Faktur</code>. Hanya direktori di komputer ini yang dapat ditambahkan.</li>
+<li><b>{{cmd-hotlist}}</b> ({{key:hotlist}}): menu berisi direktori yang paling sering Anda pakai. <b>{{hotlist-add|plain}}</b> memasukkan direktori tempat Anda berada. Garis miring dalam nama membuat submenu: <code>Kerja/Faktur</code>. Direktori di server yang tersimpan juga dapat ditambahkan. <b>{{hotlist-edit|plain}}</b> untuk mengganti nama dan mengurutkannya.</li>
 <li><b>{{cmd-dir-history}}</b> ({{key:dir-history}}): tempat-tempat yang belakangan ini Anda buka, termasuk server.</li>
 <li><b>{{cmd-dir-tree|plain}}</b> ({{key:dir-tree}}): semua direktori, tersusun satu di dalam yang lain. Ketikkan sebagian nama untuk mencarinya di seluruh pohon; tombol panah membuka dan menutup cabang.</li>
 </ul>
@@ -130,9 +131,10 @@
 <h3 id="views">Tampilan dan urutan</h3>
 <p><b>{{cmd-view-full}}</b> ({{key:view-full}}) memuat semua kolom, <b>{{cmd-view-brief}}</b> ({{key:view-brief}}) hanya nama, dalam sebanyak mungkin kolom yang muat. Urutkan dengan mengeklik judul kolom atau dengan {{key:sort-name}}, {{key:sort-ext}}, {{key:sort-date}}, dan {{key:sort-size}}; perintah yang sama sekali lagi membalik urutan. Direktori selalu berada di awal, dan angka dalam nama diurutkan menurut nilainya: <code>photo 9</code> mendahului <code>photo 10</code>.</p>
 <p>{{key:toggle-hidden}} menampilkan dan menyembunyikan berkas tersembunyi. <b>{{cmd-dir-sizes}}</b> ({{key:dir-sizes}}) menghitung berapa ruang yang dipakai setiap direktori dan menampilkannya di kolom <b>{{column-size}}</b>.</p>
+<p>{{key:view-thumbs}} menampilkan gambar sebagai gambar mini dan {{key:tree-panel}} pohon direktori di samping panel. Seret tepi judul kolom untuk mengubah lebarnya, dan garis di antara panel untuk memberi salah satunya lebih banyak ruang. Dengan <b>{{cmd-sync-browsing}}</b> kedua panel berpindah direktori bersama-sama.</p>
 
 <h3 id="branch-view">Semuanya dalam satu daftar</h3>
-<p>{{key:branch-view}} menampilkan semua berkas dari direktori saat ini dan semua yang ada di bawahnya dalam satu daftar, seakan-akan tidak ada subdirektori. Ini praktis untuk menemukan berkas terbesar dalam sebuah proyek atau mengumpulkan foto dari banyak direktori. Pintasan yang sama mengembalikan tampilan biasa.</p>
+<p>{{key:branch-view}} menampilkan semua berkas dari direktori saat ini dan semua yang ada di bawahnya dalam satu daftar, seakan-akan tidak ada subdirektori. Ini praktis untuk menemukan berkas terbesar dalam sebuah proyek atau mengumpulkan foto dari banyak direktori. Pintasan yang sama mengembalikan tampilan biasa. {{key:branch-marked}} melakukannya hanya dengan direktori yang ditandai.</p>
 
 <h3 id="command-line">{{cmd-command-line}}</h3>
 <p>{{key:command-line}} berpindah ke kolom di bagian bawah. Apa yang Anda ketikkan di sana dijalankan di direktori panel yang aktif. {{key:insert-name}} menyisipkan nama di bawah kursor, {{key:insert-path}} seluruh jalurnya. <kbd>↑</kbd> dan <kbd>↓</kbd> menelusuri perintah sebelumnya, <kbd>Esc</kbd> kembali ke berkas. <code>cd</code> dengan sebuah direktori menggantinya di panel, juga di server. Perintah lain hanya dijalankan di direktori komputer ini; jika panel menampilkan server atau arsip, tidak ada yang dijalankan dan teks Anda tetap ada di kolom itu.</p>
@@ -160,7 +162,7 @@
 
 <h3 id="mouse">Dengan tetikus</h3>
 <p>Dengan pintasan Total Commander, <strong>tombol kanan yang menandai</strong>: klik sebuah berkas, atau seret melewati beberapa berkas. Tahan tombol itu setengah detik untuk membuka menu konteks. Dengan pintasan bawaan sistem, tombol kanan langsung membuka menu, klik dengan <kbd data-os="linux windows">Ctrl</kbd><kbd data-os="mac">⌘</kbd> menandai satu berkas, dan klik dengan <kbd data-os="linux windows">Shift</kbd><kbd data-os="mac">⇧</kbd> menandai satu rentang. Anda bebas memilih salah satu cara itu di halaman <a href="#settings-control">{{page-control}}</a>.</p>
-<p>Berkas yang Anda seret ke panel lain akan disalin, begitu pula berkas yang Anda lepaskan di sini dari program lain. Lepaskan di atas sebuah direktori untuk menyalinnya ke dalamnya. Berkas di disk juga dapat diseret ke program lain; di Linux hanya dengan Wayland.</p>
+<p>Berkas yang diseret ke panel lain akan disalin; dengan <kbd data-os="linux windows">Shift</kbd><kbd data-os="mac">⇧</kbd> berkas dipindahkan. Anda juga dapat melepaskannya di atas direktori, tab, drive, atau jalur di atas panel, dan di atas tombol hapus. Berkas dapat diseret ke program lain dan dari program lain, bahkan dari dalam arsip; di Linux hanya dengan Wayland.</p>
 
 <h3 id="masks">Pola</h3>
 <p>Pola menggambarkan nama. <code>*</code> mewakili apa saja dan <code>?</code> tepat satu karakter. Huruf besar dan kecil tidak dibedakan. Aturan yang sama berlaku pada filter, pencarian, dan di mana pun pola diminta.</p>
@@ -182,13 +184,14 @@
 <li><b>{{cmd-only-marked}}</b> menyembunyikan semua yang lain sampai Anda memilih perintah itu lagi.</li>
 <li><b>{{cmd-compare-dirs}}</b> menandai di kedua sisi apa yang lebih baru atau tidak ada di sisi lain. Untuk seluruh pohon, gunakan <a href="#sync">{{cmd-sync-dirs|plain}}</a>.</li>
 <li>{{key:copy-names}} menaruh nama di papan klip, satu per baris. <b>{{cmd-copy-paths}}</b> melakukan hal yang sama dengan jalur lengkap.</li>
+<li><b>{{cmd-selection-to-file|plain}}</b> dan <b>{{cmd-selection-from-file|plain}}</b> menyimpan nama-namanya dalam berkas teks. {{key:next-marked}} dan {{key:prev-marked}} berpindah antarberkas yang ditandai.</li>
 </ul>
 </section>
 
 <section id="copy">
 <h2>Menyalin dan memindahkan</h2>
-<p>{{key:copy}} menyalin dan {{key:move}} memindahkan. Dialog menyarankan direktori panel lain; Anda dapat mengubahnya. Nama tanpa jalur membuat salinan di samping aslinya: ketikkan <code>letter-2.odt</code> untuk mendapatkan surat kedua. Jika berkasnya beberapa, akhiri jalur dengan garis miring bila direktorinya belum ada. Jika direktori tujuan itu sendiri sudah tidak ada, mungkin karena disk tidak terpasang, program bertanya sebelum membuatnya.</p>
-<p>Untuk beberapa berkas atau sebuah direktori, dialog juga menghitung jumlah seluruhnya, dan <b>{{only-files|plain}}</b> menerima <a href="#masks">pola</a>: dari seluruh pohon, salin hanya <code>*.pdf</code>. Dalam tampilan dengan subdirektori dan hasil pencarian, <b>{{keep-structure}}</b> membuat subdirektori yang sama di tujuan.</p>
+<p>{{key:copy}} menyalin dan {{key:move}} memindahkan. Dialog menyarankan direktori panel lain; Anda dapat mengubahnya. Nama tanpa jalur membuat salinan di samping aslinya: ketikkan <code>letter-2.odt</code> untuk mendapatkan surat kedua. Jika berkasnya beberapa, akhiri jalur dengan garis miring bila direktorinya belum ada. Jika direktori tujuan itu sendiri sudah tidak ada, mungkin karena disk tidak terpasang, program bertanya sebelum membuatnya. Tujuan seperti <code>*.bak</code> memberi berkas nama baru. {{key:copy-here}} menyalin di dalam direktori yang sama.</p>
+<p>Untuk beberapa berkas atau sebuah direktori, dialog juga menghitung jumlah seluruhnya, dan <b>{{only-files|plain}}</b> menerima <a href="#masks">pola</a>: dari seluruh pohon, salin hanya <code>*.pdf</code>. Dalam tampilan dengan subdirektori dan hasil pencarian, <b>{{keep-structure}}</b> membuat subdirektori yang sama di tujuan. <b>{{copy-also-to|plain}}</b> menerima direktori lain di komputer ini, dan semuanya mendapat berkas tersebut.</p>
 <p>Di balik <b>{{options}}</b> terdapat:</p>
 <ul>
 <li><b>{{on-conflict|plain}}</b>: menentukan di muka apa yang dilakukan dengan berkas yang sudah ada di sana.</li>
@@ -196,6 +199,9 @@
 <li><b>{{verify-copy}}</b>: membaca kembali setiap salinan dan membandingkannya dengan aslinya. Ini memakan waktu kira-kira dua kali lipat dan layak dilakukan untuk disk atau kabel yang tidak Anda percayai.</li>
 <li data-os="windows"><b>{{copy-security}}</b>: menyertakan pemilik dan hak akses, antara disk lokal dan folder berbagi. Tanpa opsi ini, salinan memperoleh hak dari direktori tempatnya berada.</li>
 </ul>
+
+<h3 id="clipboard">Dengan papan klip</h3>
+<p>{{key:clip-copy}} atau {{key:clip-cut}} menaruh berkas yang ditandai di papan klip, dan {{key:clip-paste}} menyalin atau memindahkannya ke direktori tempat Anda berada. Papan klip ini milik sistem: berkas yang disalin di <span data-os="linux">Dolphin atau Berkas</span><span data-os="windows">File Explorer</span><span data-os="mac">Finder</span> dapat ditempel di sini, begitu pula sebaliknya.</p>
 
 <h3 id="conflicts">Jika berkas sudah ada</h3>
 <p>Program akan bertanya. Kedua berkas ditampilkan beserta ukuran dan tanggalnya, dengan keterangan mana yang lebih baru dan mana yang lebih besar, ditambah pratinjau untuk gambar dan teks lokal.</p>
@@ -244,9 +250,10 @@
 <h2>Membuat dan menghapus</h2>
 <h3 id="make-dir">{{cmd-make-dir}}</h3>
 <p>{{key:make-dir}} meminta nama. <code>2026/spring</code> membuat satu direktori di dalam yang lain, <code>draft|final</code> membuat dua direktori berdampingan.</p>
+<p>{{key:new-file}} membuat berkas teks kosong dan membukanya di editor. <b>{{cmd-create-link|plain}}</b> membuat <span data-os="linux mac">tautan simbolis</span><span data-os="windows">pintasan</span> di panel lain.</p>
 <h3 id="trash">{{cmd-delete}}</h3>
 <p>{{key:delete}} memindahkan berkas ke <span data-os="linux mac">tempat sampah</span><span data-os="windows">Keranjang Sampah</span>. {{key:delete-permanent}} menghapusnya untuk selamanya. Keduanya bertanya dahulu, kecuali jika Anda mematikan <b>{{confirm-delete}}</b> di pengaturan. Menghapus tautan tidak pernah menyentuh apa yang ditujunya. Jika ada disk lain yang terpasang di dalam direktori yang Anda hapus permanen, program bertanya sebelum menghapus isinya.</p>
-<p>Untuk mengambil kembali berkas dari <span data-os="linux mac">tempat sampah</span><span data-os="windows">Keranjang Sampah</span>, gunakan sarana sistem Anda; program ini sendiri tidak mempunyai perintah untuk itu.</p>
+<p><b>{{menu-commands}} › {{cmd-trash-can|plain}}</b> <span data-os="linux windows">menampilkan apa yang telah dihapus. <b>{{trash-restore}}</b> mengembalikan berkas yang dipilih ke tempat asalnya, tetapi tidak pernah menimpa sesuatu yang kini ada di sana.</span><span data-os="mac">membuka tempat sampah di Finder; dari situ berkas dapat dikembalikan.</span></p>
 <aside class="warn"><p>Server dan arsip tidak memiliki tempat sampah, jadi di sana {{key:delete}} menghapus secara permanen. <span data-os="windows">Folder berbagi jaringan dan disk lepasan seperti diska USB juga tidak memilikinya. Untuk yang ini program selalu bertanya, meskipun konfirmasi dimatikan.</span> Dialog menyebutkan mana dari keduanya yang akan terjadi.</p></aside>
 </section>
 
@@ -290,6 +297,9 @@
 <tr><td><code>[h]</code> <code>[m]</code> <code>[s]</code></td><td>jam, menit, detik</td><td>18 05 09</td></tr>
 <tr><td><code>[Y-M-D]</code></td><td>beberapa sekaligus, juga <code>[YMD]</code></td><td>2026-07-14</td></tr>
 <tr><td><code>[d]</code> <code>[t]</code></td><td>tanggal lengkap, waktu lengkap</td><td>2026-07-14 18-05-09</td></tr>
+<tr><td><code>[=taken]</code> <code>[=taken:Y-M-D_h-m]</code></td><td>kapan foto diambil; bagian-bagiannya seperti di atas</td><td>2026-07-14 2026-07-14_18-05</td></tr>
+<tr><td><code>[=camera]</code> <code>[=width]</code> <code>[=height]</code></td><td>kamera dan ukuran foto</td><td>Pixel 8 4080 3072</td></tr>
+<tr><td><code>[=artist]</code> <code>[=title]</code> <code>[=album]</code> <code>[=track]</code> <code>[=year]</code></td><td>artis, judul, album, nomor, dan tahun lagu</td><td>Nina Sky – Blue – Rain – 07 – 2019</td></tr>
 <tr><td><code>[U]</code> <code>[L]</code></td><td>huruf besar, huruf kecil mulai dari sini</td><td><code>[U][N]</code>: SUMMER PARTY</td></tr>
 <tr><td><code>[F]</code></td><td>huruf pertama setiap kata menjadi besar mulai dari sini</td><td><code>[F][N]</code>: Summer Party</td></tr>
 <tr><td><code>[n]</code></td><td>huruf tidak berubah mulai dari sini</td><td><code>[U][N1-6][n][N7-]</code>: SUMMER party</td></tr>
@@ -335,6 +345,8 @@
 <tr><td><kbd>F7</kbd>, <kbd>F3</kbd></td><td>{{find}}, {{find-next}}; juga byte heksadesimal</td></tr>
 <tr><td><kbd data-os="linux windows">Ctrl+G</kbd><kbd data-os="mac">⌘G</kbd></td><td>{{go-to-place}} posisi dalam persen atau nomor byte</td></tr>
 <tr><td><kbd data-os="linux windows">Ctrl+A</kbd><kbd data-os="mac">⌘A</kbd> <kbd data-os="linux windows">Ctrl+C</kbd><kbd data-os="mac">⌘C</kbd></td><td>pilih semua, salin; dengan tetikus Anda dapat memilih baris-baris utuh</td></tr>
+<tr><td><kbd>+</kbd> <kbd>-</kbd> <kbd>0</kbd> <kbd>F</kbd></td><td>memperbesar atau memperkecil gambar, menampilkannya dalam ukuran asli, menyesuaikannya dengan jendela</td></tr>
+<tr><td><kbd>R</kbd>, <kbd>L</kbd></td><td>memutar gambar ke kanan, ke kiri</td></tr>
 <tr><td><kbd>N</kbd>, <kbd>P</kbd></td><td>berkas berikutnya dan sebelumnya di direktori</td></tr>
 <tr><td><kbd>F4</kbd></td><td>edit berkas</td></tr>
 <tr><td><kbd>Esc</kbd></td><td>tutup</td></tr>
@@ -347,7 +359,7 @@
 
 <h3 id="edit">{{cmd-edit}}</h3>
 <p>{{key:edit}} membuka berkas di editor Anda. Anda dapat memilihnya di <a href="#settings-operations">pengaturan</a>; jika tidak, yang dipakai adalah editor dari variabel <code>VISUAL</code> atau <code>EDITOR</code>, atau program bawaan untuk berkas itu.</p>
-<p>Berkas di server disalin dahulu ke komputer ini. Ketika Anda menyimpannya di editor, program mengetahuinya dan menawarkan <b>{{upload}}</b>. Berkas dari arsip tidak dapat disimpan kembali dengan cara ini; sebuah pesan memberi tahu di mana salinan yang diubah berada, sehingga Anda dapat menyalinnya sendiri ke dalam arsip. Jika sementara itu orang lain mengubah berkas di server, program bertanya sebelum menimpanya. Saat Anda keluar, program mengingatkan perubahan yang belum disimpan kembali.</p>
+<p>Berkas di server atau di dalam arsip disalin dahulu ke komputer ini. Saat Anda menyimpannya di editor, program mengetahuinya dan menawarkan untuk mengembalikannya ke tempat asal. Jika sementara itu berkas tersebut diubah orang lain, program bertanya sebelum menggantinya, dan saat Anda keluar, program mengingatkan perubahan yang belum dikembalikan.</p>
 
 <h3 id="compare-files">{{cmd-compare-content|plain}}</h3>
 <p>Tandai dua berkas di satu panel, atau letakkan kursor pada satu berkas di setiap panel, lalu tekan {{key:compare-content}}. Teks muncul berdampingan dengan kata-kata yang berubah disorot; berkas lain dan teks di atas 32 MB dibandingkan byte demi byte.</p>
@@ -358,7 +370,7 @@
 <li><kbd data-os="linux windows">Ctrl+F</kbd><kbd data-os="mac">⌘F</kbd> mencari teks di kedua berkas, <kbd>F3</kbd> menemukan kecocokan berikutnya.</li>
 <li><kbd>F2</kbd> membaca ulang kedua berkas, misalnya setelah Anda mengedit salah satunya.</li>
 </ul>
-<p>Jendela ini hanya menampilkan perbedaan. Untuk mengubah sesuatu, edit berkasnya.</p>
+<p>Panah pada bilah, atau <kbd data-os="linux windows">Alt+←</kbd><kbd data-os="mac">⌥←</kbd> dan <kbd data-os="linux windows">Alt+→</kbd><kbd data-os="mac">⌥→</kbd>, menyalin perbedaan saat ini ke berkas yang lain. Klik ganda sebuah baris untuk menyuntingnya. <kbd data-os="linux windows">Ctrl+Z</kbd><kbd data-os="mac">⌘Z</kbd> membatalkan perubahan dan <kbd data-os="linux windows">Ctrl+S</kbd><kbd data-os="mac">⌘S</kbd> menyimpan kedua berkas.</p>
 </section>
 
 <section id="search">
@@ -421,6 +433,7 @@
 <li><b>{{mask}}</b>: hanya berkas tertentu, misalnya <code>* | *.tmp; cache\</code>.</li>
 </ul>
 <p>Tanggal boleh berbeda dua detik, karena sebagian disk tidak menyimpannya dengan lebih teliti. Berkas yang dihapus masuk ke tempat sampah selama <b>{{sync-trash}}</b> tetap dicentang. Berkas yang berubah sejak perbandingan tidak disentuh. Program tidak mengingat keadaan sebelumnya: jika sebuah berkas tidak ada di satu sisi, program tidak dapat mengetahui apakah Anda menghapusnya di sana atau menambahkannya di sini. Jika satu sisi kosong dan berkas di sisi lain akan dihapus, pertanyaan sebelum mulai memperingatkan Anda.</p>
+<p>Salah satu sisi juga dapat berupa arsip yang dapat diubah oleh program. <b>{{sync-presets}}</b> menyimpan direktori dan pilihan dengan sebuah nama, dan <b>{{pause}}</b> menghentikan sementara perbandingan atau pemindahan.</p>
 </section>
 
 <section id="archives">
@@ -430,24 +443,24 @@
 <thead><tr><th>Format</th><th>Buka dan ekstrak</th><th>Buat</th><th>Ubah</th><th>Kata sandi</th></tr></thead>
 <tbody>
 <tr><td>ZIP</td><td>ya</td><td>ya</td><td>ya</td><td>ya</td></tr>
-<tr><td>7z</td><td>ya</td><td>ya</td><td>tidak</td><td>ya, nama juga disembunyikan</td></tr>
-<tr><td>tar, tar.gz, tar.bz2, tar.xz, tar.zst</td><td>ya</td><td>ya</td><td>tidak</td><td>tidak</td></tr>
+<tr><td>7z</td><td>ya</td><td>ya</td><td>ya</td><td>ya, nama juga disembunyikan</td></tr>
+<tr><td>tar, tar.gz, tar.bz2, tar.xz, tar.zst</td><td>ya</td><td>ya</td><td>ya</td><td>tidak</td></tr>
 <tr><td>gz, bz2, xz, zst (satu berkas)</td><td>ya</td><td>tidak</td><td>tidak</td><td>tidak</td></tr>
 <tr><td>RAR</td><td>ya</td><td>tidak</td><td>tidak</td><td>ya, untuk membuka</td></tr>
 </tbody>
 </table>
-<p>Arsip dikenali dari ekstensinya. Dokumen yang di dalamnya sebenarnya berkas ZIP, seperti <code>.docx</code>, dibuka di programnya sendiri.</p>
+<p>Arsip dikenali dari ekstensinya. Dokumen yang di dalamnya sebenarnya berkas ZIP, seperti <code>.docx</code>, dibuka di programnya sendiri. {{key:package-contents}} membukanya sebagai arsip, begitu pula program yang mengekstrak dirinya sendiri. Untuk arsip yang terdiri atas beberapa bagian, buka bagian pertama (<code>.001</code>, <code>.part1.rar</code>); untuk ZIP yang dibagi, bagian terakhir, <code>.zip</code>.</p>
 
 <h3 id="pack">{{cmd-pack|plain}}</h3>
-<p>{{key:pack}} mengemas berkas yang ditandai ke panel lain. Pilih format, kompresi dari <b>{{level-store}}</b> sampai <b>{{level-best}}</b>, dan untuk ZIP dan 7z sebuah kata sandi (AES-256). <b>{{pack-each}}</b> membuat satu arsip untuk setiap butir. <b>{{pack-move}}</b> menghapus berkas asli setelah arsipnya lengkap. Berkas asli yang berubah sementara itu atau yang tidak dapat dikemas tetap ada.</p>
+<p>{{key:pack}} mengemas berkas yang ditandai ke panel lain. Pilih format, kompresi dari <b>{{level-store}}</b> sampai <b>{{level-best}}</b>, dan untuk ZIP dan 7z sebuah kata sandi (AES-256). <b>{{pack-each}}</b> membuat satu arsip untuk setiap butir. <b>{{pack-move}}</b> menghapus berkas asli setelah arsipnya lengkap. Berkas asli yang berubah sementara itu atau yang tidak dapat dikemas tetap ada. <b>{{pack-volume|plain}}</b> membuat beberapa berkas dengan ukuran terbatas.</p>
 <aside class="warn"><p>Dalam ZIP dengan kata sandi, hanya isinya yang terlindungi; nama berkasnya dapat dibaca siapa saja. Jika namanya juga rahasia, pilih 7z.</p></aside>
 
-<h3 id="zip-change">Mengubah ZIP</h3>
-<p>Salin berkas ke dalam ZIP yang terbuka dengan {{key:copy}}, atau hapus dari sana dengan {{key:delete}}. Arsipnya ditulis ulang setiap kali dan baru menggantikan yang lama setelah lengkap, jadi harus ada ruang untuk keduanya.</p>
+<h3 id="zip-change">Mengubah arsip</h3>
+<p>Di dalam ZIP, 7z, atau tar yang terbuka Anda dapat bekerja seperti di direktori: menyalin berkas ke dalamnya dengan {{key:copy}}, menghapus dengan {{key:delete}}, mengganti nama, membuat direktori, dan menyunting berkas. Arsip ditulis ulang setiap kali dan baru menggantikan yang lama setelah lengkap, jadi harus ada ruang untuk keduanya.</p>
 
 <h3 id="unpack">{{cmd-unpack|plain}}</h3>
 <p>{{key:unpack}} mengekstrak seluruh arsip tanpa membukanya, beberapa sekaligus jika Anda menandainya. <b>{{unpack-own-dir}}</b> menjaga agar isinya tidak bercampur. {{key:test-archive}} hanya memeriksa apakah arsip-arsip itu utuh.</p>
-<p>Jika nama-nama dari ZIP lama tidak terbaca, arsip itu dibuat dengan rangkaian karakter negara lain. Program menganggapnya sama dengan yang lazim untuk bahasanya sendiri, jadi mengganti bahasa mungkin membantu.</p>
+<p>Jika nama-nama dari ZIP lama tidak terbaca, arsip itu dibuat dengan rangkaian karakter negara lain. Buka arsipnya dan pilih yang benar dengan <b>{{menu-files}} › {{cmd-archive-names|plain}}</b>.</p>
 </section>
 
 <section id="tools">
@@ -501,6 +514,7 @@
 <li><b>{{host|plain}}</b> juga menerima alamat lengkap, seperti <code>sftp://joe@files.example.com:2222/srv</code>. Alamat itu dibagi ke kolom-kolom yang sesuai.</li>
 <li><b>{{connection-folder|plain}}</b> mengelompokkan koneksi ke dalam folder dan subfolder.</li>
 <li><b>{{remote-dir|plain}}</b> dan <b>{{local-dir|plain}}</b> dibuka setelah tersambung, yang lokal di panel lain.</li>
+<li><b>{{proxy|plain}}</b> menyalurkan koneksi lewat proksi SOCKS5 atau HTTP. Sebagian server mengenali Anda dari sertifikat: <b>{{tls-certificate|plain}}</b> menerima berkas PEM yang berisi sertifikat dan kunci privatnya.</li>
 </ul>
 
 <h3 id="protocols">Protokol yang mana?</h3>
@@ -514,9 +528,11 @@
 <tr><td>FTP</td><td><strong>tidak</strong></td><td>jika server mampu</td><td>berlanjut jika server mampu</td></tr>
 <tr><td>WebDAV</td><td>ya, kecuali WebDAV (HTTP)</td><td>hanya Nextcloud dan ownCloud</td><td>unduhan berlanjut; unggahan mulai lagi dari awal</td></tr>
 <tr><td>S3</td><td>ya, kecuali S3 (HTTP)</td><td>tidak, berkas yang diunggah mendapat waktu saat ini</td><td>unduhan berlanjut; unggahan mulai lagi dari awal</td></tr>
+<tr><td>Google Drive</td><td>ya</td><td>ya</td><td>unduhan berlanjut; unggahan mulai lagi dari awal</td></tr>
+<tr><td>OneDrive</td><td>ya</td><td>ya</td><td>unduhan berlanjut; unggahan mulai lagi dari awal</td></tr>
 </tbody>
 </table>
-<p>Ke S3 dan Nextcloud, berkas besar dikirim dalam beberapa bagian. Gangguan singkat dengan demikian hanya merugikan satu bagian, bukan seluruh berkas.</p>
+<p>Ke S3, Nextcloud, Google Drive, dan OneDrive, berkas besar dikirim dalam beberapa bagian. Gangguan singkat dengan demikian hanya merugikan satu bagian, bukan seluruh berkas.</p>
 
 <h3 id="ssh">SFTP dan SCP</h3>
 <p>Keduanya berjalan di atas SSH, cara yang lazim untuk mengelola server Linux. SCP dipakai untuk server yang mengizinkan Anda masuk tetapi tidak memiliki SFTP.</p>
@@ -535,6 +551,7 @@
 <h3 id="ftp">FTP dan FTPS</h3>
 <p>FTP biasa mengirim kata sandi dan berkas Anda dalam bentuk yang dapat dibaca siapa pun di sepanjang jalan. Gunakan hanya jika tidak ada yang lain. Varian eksplisit FTPS adalah yang lazim; varian implisit berasal dari server lama dan memakai port 990.</p>
 <p>Biarkan <b>{{ftp-passive}}</b> menyala, kecuali jika isi direktori tidak dapat ditampilkan. <b>{{ftp-ascii}}</b> mengubah akhir baris di berkas seperti <code>.txt</code>, <code>.html</code>, dan <code>.php</code>; biasanya itu tidak diinginkan.</p>
+<p>FTP juga dapat melewati server SSH; isi <b>{{jump-host|plain}}</b>. <b>{{menu-net}} › {{cmd-server-command|plain}}</b> mengirim perintah apa pun ke server, misalnya <code>SITE HELP</code>, dan menampilkan jawabannya.</p>
 
 <h3 id="webdav">WebDAV dan Nextcloud</h3>
 <p>Selain server, Anda memerlukan jalur di dalamnya. Untuk Nextcloud jalurnya <code>remote.php/dav/files/</code> diikuti nama pengguna Anda. Yang paling mudah adalah menyalin alamat WebDAV dari pengaturan halaman berkasnya ke kolom <b>{{host|plain}}</b>.</p>
@@ -543,6 +560,87 @@
 <h3 id="s3">S3 dan penyimpanan yang kompatibel</h3>
 <p>Pengguna adalah ID kunci akses dan kata sandi adalah kunci rahasia. Jika kolom <b>{{s3-bucket|plain}}</b> kosong, Anda melihat semua bucket; kunci yang hanya boleh memakai salah satunya memerlukan nama bucket itu di sini. Untuk layanan selain Amazon, isikan alamatnya sebagai server. Jika bucket tidak ditemukan, coba ubah pilihan <b>{{s3-bucket-in-host}}</b>.</p>
 <p>S3 tidak memiliki direktori sungguhan, hanya nama dengan garis miring. Karena itu mengganti nama direktori berarti menyalin dan menghapus setiap berkas di dalamnya, yang memakan waktu. Bucket tidak dapat dibuat atau dihapus di sini.</p>
+
+<h3 id="google-drive">Google Drive</h3>
+<p>Google hanya mengizinkan sebuah program bekerja dengan berkas Anda jika program itu terdaftar. Pendaftaran ini disebut klien. Anda membuat klien sendiri, hanya untuk Anda: gratis dan cukup sekali. Setelah itu Anda masuk di halaman Google di peramban. Ultimate Commander tidak pernah melihat kata sandi Google Anda.</p>
+<p>Halaman Google muncul dalam bahasa akun Anda. Di sini tertulis nama Inggrisnya; untuk melihatnya, tambahkan <code>?hl=en</code> di akhir alamat. Google sesekali mengubah halaman ini, jadi ada yang mungkin tampak sedikit berbeda.</p>
+<p><b>Bagian pertama: membuat klien dan mengaktifkan akses ke berkas</b></p>
+<ol>
+<li>Buka <a href="https://console.cloud.google.com/auth/overview/personal">console.cloud.google.com/auth/overview/personal</a> di peramban. Ini menyiapkan mode pribadi, yang memang dibuat untuk tujuan ini. Periksa gambar akun di kanan atas: harus akun yang berkasnya ingin Anda lihat. Akun lain tidak akan bisa masuk nanti.</li>
+<li>Pada kunjungan pertama, Google menanyakan negara dan persetujuan Anda atas ketentuan Google Cloud. Anda tidak perlu memasukkan kartu pembayaran.</li>
+<li>Di kolom <b>Personal mode project</b> pilih <b>Create a new project</b>. Anda dapat menamainya <code>Ultimate Commander</code>.</li>
+<li>Sebagai <b>Application type</b> pilih <b>Desktop app</b>. Biarkan <b>Use this client for an AI-powered agent</b> nonaktif.</li>
+<li>Setujui ketentuannya dan tekan <b>Continue</b>. Jendela <b>OAuth client created</b> menampilkan <b>Client ID</b> dan <b>Client secret</b>. Salin keduanya, atau tekan <b>Download JSON</b> dan temukan di berkas itu. Rahasia itu tidak pernah ditampilkan utuh lagi.</li>
+<li>Buka <a href="https://console.cloud.google.com/apis/library/drive.googleapis.com">console.cloud.google.com/apis/library/drive.googleapis.com</a>. Ini halaman <b>Google Drive API</b>. Di bagian atas, proyek dari langkah ketiga harus terpilih; jika yang tampil proyek lain, klik namanya dan ganti.</li>
+<li>Tekan <b>Enable</b>. Jika yang terlihat <b>Manage</b>, akses sudah aktif. Tanpa langkah ini Anda bisa masuk, tetapi tidak ada berkas yang muncul.</li>
+</ol>
+<p><b>Bagian kedua: menghubungkan</b></p>
+<ol>
+<li>Di Ultimate Commander tekan {{key:connections}} lalu <b>{{connection-new|plain}}</b>. Sebagai protokol pilih <b>Google Drive</b>.</li>
+<li>Tempelkan ID klien ke <b>{{cloud-client-id|plain}}</b>; akhirnya <code>.apps.googleusercontent.com</code>. Tempelkan rahasianya ke <b>{{cloud-client-secret|plain}}</b>. Tekan <b>{{save}}</b> lalu <b>{{connect}}</b>.</li>
+<li>Peramban terbuka. Pilih akun yang sama seperti tadi dan izinkan Ultimate Commander melihat, mengedit, membuat, dan menghapus berkas Anda. Jika ada kotak centang di sampingnya, centanglah.</li>
+<li>Halaman itu memberi tahu bahwa Anda sudah masuk, dan panel menampilkan berkas Anda. Lain kali Anda tidak ditanya lagi.</li>
+</ol>
+<aside class="tip"><p>Izin untuk memakai berkas Anda disimpan di berkas terenkripsi bersama koneksi Anda. Anda dapat mencabutnya kapan saja di <a href="https://myaccount.google.com/connections">myaccount.google.com/connections</a>.</p></aside>
+<p><b>Cara lain: untuk beberapa akun, atau jika mode pribadi tidak ditawarkan</b></p>
+<ol>
+<li>Buka <a href="https://console.cloud.google.com/auth/overview">console.cloud.google.com/auth/overview</a>, buat proyek baru lewat daftar proyek di bagian atas, lalu tekan <b>Get started</b>.</li>
+<li>Isi <b>App name</b> dan <b>User support email</b>. Di <b>Audience</b> pilih <b>External</b>. Masukkan alamat email Anda di <b>Contact Information</b>, setujui kebijakannya, lalu tekan <b>Create</b>.</li>
+<li>Di halaman <b>Audience</b> tekan <b>Publish app</b> dan konfirmasikan. <b>Publishing status</b> harus <b>In production</b>. Selama masih <b>Testing</b>, Anda harus masuk lagi setiap tujuh hari.</li>
+<li>Di halaman <b>Clients</b> tekan <b>Create client</b>, pilih <b>Desktop app</b>, lalu tekan <b>Create</b>. Salin ID klien dan rahasianya.</li>
+<li>Aktifkan <b>Google Drive API</b> untuk proyek ini, seperti pada dua langkah terakhir bagian pertama.</li>
+<li>Lanjutkan ke bagian kedua. Saat Anda masuk, Google memperingatkan bahwa aplikasi ini belum diverifikasi. Itu aplikasi yang baru saja Anda buat, jadi Anda dapat melanjutkan: <b>Advanced</b>, lalu <b>Go to Ultimate Commander (unsafe)</b>.</li>
+</ol>
+<p>Jika akun itu milik perusahaan atau sekolah, administratornya mungkin harus mengizinkan akses terlebih dahulu.</p>
+<p><b>Yang berbeda di Google Drive</b></p>
+<ul>
+<li>Dokumen, spreadsheet, dan presentasi Google tidak memiliki berkas sendiri. Semuanya ditampilkan sebagai <code>.docx</code>, <code>.xlsx</code>, dan <code>.pptx</code>, gambar sebagai <code>.pdf</code>, dan Google membuat berkas itu saat Anda menyalin atau melihatnya, hingga 10 MB. Semuanya tidak dapat diganti dengan berkas. Formulir dan jenis lain hanya bisa dibuka di peramban.</li>
+<li>Satu direktori dapat berisi beberapa berkas dengan nama yang sama. Berkas itu dibedakan dengan tanda dalam kurung kurawal, misalnya <code>laporan {1a2b3c4d}.txt</code>. Garis miring dalam nama ditampilkan sebagai karakter serupa <code>∕</code>.</li>
+<li>Semua yang Anda hapus masuk ke sampah Google Drive, juga dengan {{key:delete-permanent}}. Isinya tetap memakan tempat sampai Anda mengosongkan sampah di web.</li>
+<li>Yang terlihat adalah <b>Drive Saya</b>. Drive bersama dan berkas di <b>Dibagikan kepada saya</b> belum ditampilkan, tetapi di web Anda dapat menambahkan pintasannya ke Drive Saya dan membukanya.</li>
+<li>Izin dan pemilik tidak ditampilkan, dan berbagi diatur di web. Berkas yang Anda ganti tetap dibagikan dan menyimpan versi lamanya.</li>
+</ul>
+<p><b>Jika ada yang tidak berhasil</b></p>
+<ul>
+<li><b>“Google Drive API has not been used in project … or it is disabled”</b>: lakukan dua langkah terakhir bagian pertama. Setelah mengaktifkannya, tunggu beberapa menit.</li>
+<li><b>client_user_mismatch</b>: Anda masuk dengan akun selain yang membuat klien.</li>
+<li><b>invalid_client</b>, atau pesan tentang client secret: salin lagi ID dan rahasianya. Jika rahasianya sudah tidak ada, buka halaman <b>Clients</b>, klik kliennya, dan tekan <b>Add secret</b>.</li>
+<li>Anda harus masuk lagi setiap minggu: klien dibuat dengan cara lain itu dan statusnya masih <b>Testing</b>. Tekan <b>Publish app</b> dan masuk sekali lagi.</li>
+</ul>
+
+<h3 id="onedrive">OneDrive</h3>
+<p>Microsoft juga mengharuskan setiap program terdaftar. Anda membuat pendaftaran sendiri sekali, lalu masuk di peramban. Ultimate Commander tidak pernah melihat kata sandi Microsoft Anda.</p>
+<p><b>Akun kerja atau sekolah</b> sering bisa langsung dipakai, tetapi administrator mungkin melarang pendaftaran; mintalah kepadanya. <b>Akun pribadi</b> terlebih dahulu membutuhkan direktori (directory). Anda mendapatkannya dengan akun Azure gratis di <a href="https://azure.microsoft.com/free">azure.microsoft.com/free</a>. Microsoft meminta nomor telepon dan kartu pembayaran untuk memeriksa identitas Anda; pendaftarannya sendiri tidak dikenai biaya.</p>
+<p><b>Bagian pertama: mendaftarkan program</b></p>
+<ol>
+<li>Masuk di <a href="https://entra.microsoft.com">entra.microsoft.com</a>. Di menu kiri buka <b>Entra ID</b> › <b>App registrations</b> dan tekan <b>New registration</b>. Jika halaman itu menyatakan bahwa aplikasi tidak lagi dapat dibuat di luar direktori (directory), Anda masih memerlukan akun Azure dari paragraf di atas.</li>
+<li>Sebagai <b>Name</b> masukkan <code>Ultimate Commander</code>.</li>
+<li>Di <b>Supported account types</b> pilih <b>Any Entra ID Tenant + Personal Microsoft accounts</b>. Biarkan Redirect URI kosong dan tekan <b>Register</b>.</li>
+<li>Halaman <b>Overview</b> muncul. Salin <b>Application (client) ID</b>. Program tidak memerlukan yang lain; jangan membuat rahasia apa pun.</li>
+<li>Di menu pendaftaran buka <b>Manage</b> › <b>Authentication</b> dan tekan <b>Add Redirect URI</b>, atau <b>Add a platform</b> pada tampilan lama. Pilih <b>Mobile and desktop applications</b>, bukan <b>Web</b>.</li>
+<li>Di <b>Custom redirect URIs</b> masukkan persis <code>http://localhost</code>, tanpa port dan tanpa garis miring di akhir. Tekan <b>Configure</b>.</li>
+<li>Anda tidak perlu menambahkan izin apa pun. Program meminta akses ke berkas Anda saat Anda masuk.</li>
+</ol>
+<p><b>Bagian kedua: menghubungkan</b></p>
+<ol>
+<li>Di Ultimate Commander tekan {{key:connections}} lalu <b>{{connection-new|plain}}</b>. Sebagai protokol pilih <b>OneDrive</b>.</li>
+<li>Tempelkan ID ke <b>{{cloud-client-id|plain}}</b> dan biarkan <b>{{cloud-tenant|plain}}</b> kosong. Isi hanya jika Anda memilih jenis akun lain: untuk <b>Single tenant only</b> masukkan <b>Directory (tenant) ID</b> dari halaman <b>Overview</b>, untuk <b>Personal accounts only</b> kata <code>consumers</code>.</li>
+<li>Tekan <b>{{save}}</b> lalu <b>{{connect}}</b>. Di peramban pilih akun Anda dan tekan <b>Accept</b>. Panel lalu menampilkan berkas Anda, dan lain kali Anda tidak ditanya lagi.</li>
+</ol>
+<p><b>Yang berbeda di OneDrive</b></p>
+<ul>
+<li>Nama tidak boleh berisi karakter <code>" * : &lt; &gt; ? / \ |</code>, dan huruf besar serta kecil dianggap sama.</li>
+<li>Semua yang Anda hapus masuk ke keranjang sampah OneDrive, juga dengan {{key:delete-permanent}}.</li>
+<li>Direktori yang dibagikan orang lain kepada Anda dan buku catatan OneNote ada di daftar, tetapi hanya bisa dibuka di web.</li>
+<li>Anda dapat mencabut izin di <a href="https://account.microsoft.com/privacy/app-access">account.microsoft.com/privacy/app-access</a>; untuk akun kerja di <a href="https://myapps.microsoft.com">myapps.microsoft.com</a>.</li>
+</ul>
+<p><b>Jika ada yang tidak berhasil</b></p>
+<ul>
+<li>Pesan tentang <b>redirect_uri</b>, atau <b>AADSTS7000218</b> tentang rahasia yang tidak ada: periksa bahwa <code>http://localhost</code> ada di <b>Mobile and desktop applications</b> dan ditulis persis seperti itu.</li>
+<li><b>AADSTS50194</b>, aplikasi bukan multi-tenant: masukkan <b>Directory (tenant) ID</b> di koneksi.</li>
+<li><b>unauthorized_client</b>, klien tidak diaktifkan untuk pengguna pribadi (consumers): pendaftaran itu tidak mengizinkan akun pribadi. Cara termudah adalah membuat yang baru dengan jenis akun yang benar.</li>
+<li><b>Need admin approval</b>: di organisasi Anda hanya administrator yang dapat mengizinkan program baru. Kirimkan ID aplikasi kepadanya.</li>
+</ul>
 
 <h3 id="import">Impor dan ekspor</h3>
 <p><b>{{menu-net}} › {{cmd-import|plain}}</b> membawa koneksi dari program lain:</p>
@@ -570,7 +668,6 @@
 <table>
 <thead><tr><th>Perintah</th><th>{{profile-native}}</th></tr></thead>
 <tbody>
-<tr><td>{{cmd-copy}}, {{cmd-move}}</td><td><kbd data-os="linux windows">Ctrl+C</kbd><kbd data-os="mac">⌘C</kbd>, <kbd data-os="linux windows">Ctrl+X</kbd><kbd data-os="mac">⌘X</kbd> (langsung membuka dialog, tidak ada penempelan)</td></tr>
 <tr><td>{{cmd-rename-inline}}, {{cmd-refresh}}</td><td><kbd>F2</kbd>, <kbd>F5</kbd></td></tr>
 <tr><td>{{cmd-search|plain}}</td><td><kbd data-os="linux windows">Ctrl+F</kbd><kbd data-os="mac">⌘F</kbd></td></tr>
 <tr><td>{{cmd-make-dir}}</td><td><kbd data-os="linux windows">Ctrl+Shift+N</kbd><kbd data-os="mac">⇧⌘N</kbd></td></tr>
@@ -599,6 +696,11 @@
 
 <h3 id="settings-connections">{{page-connections}}</h3>
 <p>Kapan koneksi dikunci, berapa detik menunggu server, dan berapa kali mencoba lagi setelah koneksi terputus.</p>
+
+<h3 id="settings-plugins">{{page-plugins}}</h3>
+<p>{{plugins-help}}</p>
+<p>Ekstrak plugin ke tempat yang tetap, pilih berkas <code>.wcx</code> atau <code>.wcx64</code> miliknya dengan <b>{{plugin-add}}</b>, lalu periksa ekstensi yang harus dibukanya. Berkas dengan ekstensi lain ditawarkan kepada plugin oleh {{key1:package-contents}}.</p>
+<p data-os="linux mac">{{plugins-wine}}</p>
 
 <h3 id="settings-updates">{{cmd-check-updates}}</h3>
 <p><b>{{menu-help}} › {{cmd-check-updates}}</b> bertanya ke GitHub dan menampilkan apa yang berubah di semua versi setelah versi Anda. Tidak ada yang diunduh atau dipasang; sebuah tombol membuka halaman tempat versi baru tersedia.</p>
@@ -636,18 +738,24 @@
 <tr><td>{{cmd-go-root}}</td><td>{{key:go-root}}</td></tr>
 <tr><td>{{cmd-open-in-left}}</td><td>{{key:open-in-left}}</td></tr>
 <tr><td>{{cmd-open-in-right}}</td><td>{{key:open-in-right}}</td></tr>
+<tr><td>{{cmd-open-in-new-tab}}</td><td>{{key:open-in-new-tab}}</td></tr>
 <tr><td>{{cmd-volumes-left}}</td><td>{{key:volumes-left}}</td></tr>
 <tr><td>{{cmd-volumes-right}}</td><td>{{key:volumes-right}}</td></tr>
 <tr><td>{{cmd-toggle-select}}</td><td>{{key:toggle-select}}</td></tr>
 <tr><td>{{cmd-toggle-select-size}}</td><td>{{key:toggle-select-size}}</td></tr>
 <tr><td>{{cmd-select-up}}</td><td>{{key:select-up}}</td></tr>
 <tr><td>{{cmd-select-down}}</td><td>{{key:select-down}}</td></tr>
+<tr><td>{{cmd-select-page-up}}</td><td>{{key:select-page-up}}</td></tr>
+<tr><td>{{cmd-select-page-down}}</td><td>{{key:select-page-down}}</td></tr>
+<tr><td>{{cmd-select-home}}</td><td>{{key:select-home}}</td></tr>
+<tr><td>{{cmd-select-end}}</td><td>{{key:select-end}}</td></tr>
 <tr><td>{{cmd-next-tab}}</td><td>{{key:next-tab}}</td></tr>
 <tr><td>{{cmd-prev-tab}}</td><td>{{key:prev-tab}}</td></tr>
 <tr><td>{{cmd-command-line}}</td><td>{{key:command-line}}</td></tr>
 <tr><td>{{cmd-insert-name}}</td><td>{{key:insert-name}}</td></tr>
 <tr><td>{{cmd-insert-path}}</td><td>{{key:insert-path}}</td></tr>
 <tr><td>{{cmd-main-menu}}</td><td>{{key:main-menu}}</td></tr>
+<tr><td>{{cmd-context-menu}}</td><td>{{key:context-menu}}</td></tr>
 </tbody>
 </table>
 
@@ -657,12 +765,19 @@
 <tbody>
 <tr><td>{{cmd-view}}</td><td>{{key:view}}</td></tr>
 <tr><td>{{cmd-edit}}</td><td>{{key:edit}}</td></tr>
+<tr><td>{{cmd-new-file}}</td><td>{{key:new-file}}</td></tr>
 <tr><td>{{cmd-copy}}</td><td>{{key:copy}}</td></tr>
 <tr><td>{{cmd-move}}</td><td>{{key:move}}</td></tr>
 <tr><td>{{cmd-rename-inline}}</td><td>{{key:rename-inline}}</td></tr>
 <tr><td>{{cmd-make-dir}}</td><td>{{key:make-dir}}</td></tr>
 <tr><td>{{cmd-delete}}</td><td>{{key:delete}}</td></tr>
 <tr><td>{{cmd-delete-permanent}}</td><td>{{key:delete-permanent}}</td></tr>
+<tr><td>{{cmd-clip-copy}}</td><td>{{key:clip-copy}}</td></tr>
+<tr><td>{{cmd-clip-cut}}</td><td>{{key:clip-cut}}</td></tr>
+<tr><td>{{cmd-clip-paste}}</td><td>{{key:clip-paste}}</td></tr>
+<tr><td>{{cmd-copy-here}}</td><td>{{key:copy-here}}</td></tr>
+<tr><td>{{cmd-create-link|plain}}</td><td>{{key:create-link}}</td></tr>
+<tr><td>{{cmd-open-with|plain}}</td><td>{{key:open-with}}</td></tr>
 <tr data-os="linux mac"><td>{{cmd-permissions|plain}}</td><td>{{key:properties}}</td></tr>
 <tr data-os="windows"><td>{{cmd-attributes|plain}}</td><td>{{key:permissions}}</td></tr>
 <tr data-os="windows"><td>{{cmd-properties|plain}}</td><td>{{key:properties}}</td></tr>
@@ -671,6 +786,7 @@
 <tr><td>{{cmd-pack|plain}}</td><td>{{key:pack}}</td></tr>
 <tr><td>{{cmd-unpack|plain}}</td><td>{{key:unpack}}</td></tr>
 <tr><td>{{cmd-test-archive}}</td><td>{{key:test-archive}}</td></tr>
+<tr><td>{{cmd-archive-names}}</td><td>{{key:archive-names}}</td></tr>
 <tr><td>{{cmd-split-file|plain}}</td><td>{{key:split-file}}</td></tr>
 <tr><td>{{cmd-combine-files|plain}}</td><td>{{key:combine-files}}</td></tr>
 <tr><td>{{cmd-checksum|plain}}</td><td>{{key:checksum}}</td></tr>
@@ -690,8 +806,17 @@
 <tr><td>{{cmd-unselect-all}}</td><td>{{key:unselect-all}}</td></tr>
 <tr><td>{{cmd-invert-selection}}</td><td>{{key:invert-selection}}</td></tr>
 <tr><td>{{cmd-select-same-ext}}</td><td>{{key:select-same-ext}}</td></tr>
+<tr><td>{{cmd-unselect-same-ext}}</td><td>{{key:unselect-same-ext}}</td></tr>
+<tr><td>{{cmd-select-same-name}}</td><td>{{key:select-same-name}}</td></tr>
+<tr><td>{{cmd-select-files}}</td><td>{{key:select-files}}</td></tr>
+<tr><td>{{cmd-select-dirs}}</td><td>{{key:select-dirs}}</td></tr>
+<tr><td>{{cmd-next-marked}}</td><td>{{key:next-marked}}</td></tr>
+<tr><td>{{cmd-prev-marked}}</td><td>{{key:prev-marked}}</td></tr>
 <tr><td>{{cmd-save-selection}}</td><td>{{key:save-selection}}</td></tr>
 <tr><td>{{cmd-restore-selection}}</td><td>{{key:restore-selection}}</td></tr>
+<tr><td>{{cmd-selection-to-file|plain}}</td><td>{{key:selection-to-file}}</td></tr>
+<tr><td>{{cmd-selection-from-file|plain}}</td><td>{{key:selection-from-file}}</td></tr>
+<tr><td>{{cmd-selection-from-clip}}</td><td>{{key:selection-from-clip}}</td></tr>
 <tr><td>{{cmd-compare-dirs}}</td><td>{{key:compare-dirs}}</td></tr>
 <tr><td>{{cmd-copy-names}}</td><td>{{key:copy-names}}</td></tr>
 <tr><td>{{cmd-copy-paths}}</td><td>{{key:copy-paths}}</td></tr>
@@ -713,8 +838,10 @@
 <tr><td>{{cmd-history-back}}</td><td>{{key:history-back}}</td></tr>
 <tr><td>{{cmd-history-forward}}</td><td>{{key:history-forward}}</td></tr>
 <tr><td>{{cmd-edit-path}}</td><td>{{key:edit-path}}</td></tr>
+<tr><td>{{cmd-trash-can|plain}}</td><td>{{key:trash-can}}</td></tr>
 <tr><td>{{cmd-swap-panels}}</td><td>{{key:swap-panels}}</td></tr>
 <tr><td>{{cmd-same-path}}</td><td>{{key:same-path}}</td></tr>
+<tr><td>{{cmd-sync-browsing}}</td><td>{{key:sync-browsing}}</td></tr>
 </tbody>
 </table>
 
@@ -724,6 +851,7 @@
 <tbody>
 <tr><td>{{cmd-connections|plain}}</td><td>{{key:connections}}</td></tr>
 <tr><td>{{cmd-disconnect}}</td><td>{{key:disconnect}}</td></tr>
+<tr><td>{{cmd-server-command|plain}}</td><td>{{key:server-command}}</td></tr>
 <tr data-os="windows"><td>{{cmd-map-drive|plain}}</td><td>{{key:map-drive}}</td></tr>
 <tr><td>{{cmd-import|plain}}</td><td>{{key:import}}</td></tr>
 </tbody>
@@ -735,8 +863,11 @@
 <tbody>
 <tr><td>{{cmd-view-brief}}</td><td>{{key:view-brief}}</td></tr>
 <tr><td>{{cmd-view-full}}</td><td>{{key:view-full}}</td></tr>
+<tr><td>{{cmd-view-thumbs}}</td><td>{{key:view-thumbs}}</td></tr>
+<tr><td>{{cmd-tree-panel}}</td><td>{{key:tree-panel}}</td></tr>
 <tr><td>{{cmd-quick-view}}</td><td>{{key:quick-view}}</td></tr>
 <tr><td>{{cmd-branch-view}}</td><td>{{key:branch-view}}</td></tr>
+<tr><td>{{cmd-branch-marked}}</td><td>{{key:branch-marked}}</td></tr>
 <tr><td>{{cmd-toggle-hidden}}</td><td>{{key:toggle-hidden}}</td></tr>
 <tr><td>{{cmd-only-marked}}</td><td>{{key:only-marked}}</td></tr>
 <tr><td>{{cmd-quick-filter}}</td><td>{{key:quick-filter}}</td></tr>
@@ -748,6 +879,8 @@
 <tr><td>{{cmd-sort-reverse}}</td><td>{{key:sort-reverse}}</td></tr>
 <tr><td>{{cmd-new-tab}}</td><td>{{key:new-tab}}</td></tr>
 <tr><td>{{cmd-close-tab}}</td><td>{{key:close-tab}}</td></tr>
+<tr><td>{{cmd-close-all-tabs}}</td><td>{{key:close-all-tabs}}</td></tr>
+<tr><td>{{cmd-tab-list}}</td><td>{{key:tab-list}}</td></tr>
 <tr><td>{{cmd-refresh}}</td><td>{{key:refresh}}</td></tr>
 </tbody>
 </table>
@@ -772,8 +905,7 @@
 <ul>
 <li><strong>Plugin</strong> tidak dapat dipakai. Banyak hal yang menjadi alasan memasangnya sudah tersedia: SFTP, WebDAV, S3, 7z, dan checksum.</li>
 <li>Tidak ada <strong>bilah tombol yang dapat diubah</strong>, menu pengguna, atau kolom buatan sendiri.</li>
-<li>Tidak ada <strong>tampilan gambar mini</strong>; untuk gambar, gunakan {{key:quick-view}}.</li>
-<li>Hanya arsip ZIP yang dapat diubah. Untuk format lain, ekstrak lalu kemas kembali.</li>
+<li>Arsip RAR hanya dapat dibaca. ZIP, 7z, dan tar dapat diubah.</li>
 <li>{{key:edit-path}} mengedit jalur. Berapa ruang yang dipakai berkas ditunjukkan oleh <b>{{cmd-occupied-space|plain}}</b>, atau {{key:toggle-select-size}} pada direktori.</li>
 <li>Baris perintah tidak menampilkan keluaran; {{key:terminal}} membuka terminal.</li>
 <li>S3, WebDAV, dan semua server lain ada dalam satu daftar, {{key:connections}}.</li>

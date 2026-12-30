@@ -85,6 +85,31 @@ impl TextDiff {
         self.blocks.is_empty()
     }
 
+    /// Lines on the left and on the right that belong to a block. An empty range
+    /// is the place where the lines of the other side are missing.
+    pub fn block(&self, i: usize) -> [Range<usize>; 2] {
+        let first = self.blocks[i];
+        let rows = self.rows[first..].iter().take_while(|r| r.kind != RowKind::Same);
+        let rows: Vec<_> = rows.map(|r| [r.left, r.right]).collect();
+        [0, 1].map(|s| {
+            let mut own = rows.iter().filter_map(|r| r[s]);
+            if let Some(from) = own.next() {
+                return from..own.next_back().unwrap_or(from) + 1;
+            }
+            let before = self.rows[..first].iter().rev().find_map(|r| [r.left, r.right][s]);
+            let at = before.map_or(0, |n| n + 1);
+            at..at
+        })
+    }
+
+    /// The block that a row belongs to.
+    pub fn block_of(&self, row: usize) -> Option<usize> {
+        if self.rows.get(row)?.kind == RowKind::Same {
+            return None;
+        }
+        self.blocks.partition_point(|b| *b <= row).checked_sub(1)
+    }
+
     /// Rows with a difference and so many around them; `None` stands for the
     /// rows left out.
     pub fn excerpt(&self, around: usize) -> Vec<Option<usize>> {
@@ -252,6 +277,19 @@ mod tests {
         let o = TextOptions { ignore_case: true, ignore_whitespace: true };
         assert!(TextDiff::new("a  B", " A b ", o).is_equal());
         assert!(!TextDiff::new("a  B", "A b", TextOptions::default()).is_equal());
+    }
+
+    #[test]
+    fn blocks_know_their_lines() {
+        let d = TextDiff::new("a\nb\nc\nd\n", "a\nB\nc\nx\ny\nd\n", TextOptions::default());
+        assert_eq!(d.blocks.len(), 2);
+        assert_eq!(d.block(0), [1..2, 1..2]);
+        assert_eq!(d.block(1), [3..3, 3..5]);
+        assert_eq!([0, 1, 2, 3, 4, 5, 9].map(|r| d.block_of(r)), {
+            [None, Some(0), None, Some(1), Some(1), None, None]
+        });
+        let d = TextDiff::new("", "x\n", TextOptions::default());
+        assert_eq!(d.block(0), [0..0, 0..1]);
     }
 
     #[test]

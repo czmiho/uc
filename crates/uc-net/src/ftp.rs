@@ -2,6 +2,7 @@ use crate::{
     Ask, AskKind, Field, NetOptions, Prompter,
     listing::{self, Item},
     names, rename_over, tls,
+    way::Way,
 };
 use jiff::Timestamp;
 use parking_lot::Mutex;
@@ -12,7 +13,7 @@ use rustls::{
 use std::{
     collections::{HashMap, HashSet},
     io::{self, Read, Write},
-    net::{Shutdown, SocketAddr, TcpStream, ToSocketAddrs},
+    net::{Shutdown, SocketAddr, TcpStream},
     sync::{
         Arc, OnceLock,
         atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering::Relaxed},
@@ -133,6 +134,7 @@ struct Shared {
     options: NetOptions,
     prompter: Arc<dyn Prompter>,
     tls: Option<tls::Tls>,
+    way: Arc<Way>,
     /// The server gives too few tickets for TLS 1.3, see [`Shared::exhausted`].
     tls12: AtomicBool,
     tls13_only: AtomicBool,
@@ -153,20 +155,9 @@ pub struct FtpVfs(Arc<Shared>);
 
 impl Shared {
     fn tcp(&self) -> VfsResult<TcpStream> {
-        let (host, limit) = (self.c.host.as_str(), self.options.timeout);
-        let lost = |m: String| VfsError::new(Kind::Connection, m).at(host);
-        let addrs = (host, self.c.port()).to_socket_addrs().map_err(|e| lost(e.to_string()))?;
-        let mut last = lost("the server has no address".into());
-        for a in addrs {
-            match TcpStream::connect_timeout(&a, limit) {
-                Ok(s) => {
-                    timeouts(&s, limit).map_err(|e| lost(e.to_string()))?;
-                    return Ok(s);
-                }
-                Err(e) => last = lost(e.to_string()),
-            }
-        }
-        Err(last)
+        let s = self.way.dial(&self.c.host, self.c.port())?;
+        timeouts(&s, self.options.timeout)?;
+        Ok(s)
     }
 
     fn connect(&self) -> VfsResult<Conn> {
@@ -202,7 +193,12 @@ impl Shared {
 
     fn connect_with(&self, tls12: bool) -> VfsResult<Conn> {
         let tcp = self.tcp()?;
-        let v6 = tcp.peer_addr().is_ok_and(|a| a.is_ipv6());
+        let direct = self.way.is_direct();
+        let v6 = match direct {
+            true => tcp.peer_addr().is_ok_and(|a| a.is_ipv6()),
+            // The other end is not the server.
+            false => self.c.host.contains(':'),
+        };
         // Each control connection has its own sessions: the server knows them
         // apart.
         let sessions: Arc<dyn ClientSessionStore> = Arc::new(ClientSessionMemoryCache::new(8));
@@ -221,13 +217,18 @@ impl Shared {
         }
         .map_err(|e| err(e).at(host))?;
         ftp.set_encoding(Names);
-        if self.c.passive {
+        // The server cannot call back the way we came.
+        if self.c.passive || !direct {
             // Servers behind NAT announce an address nobody can reach.
             ftp.set_passive_nat_workaround(true);
             ftp.set_mode(if v6 { Mode::ExtendedPassive } else { Mode::Passive });
-            let limit = self.options.timeout;
+            let (limit, way, host) = (self.options.timeout, self.way.clone(), self.c.host.clone());
             ftp = ftp.passive_stream_builder(move |a| {
-                let s = TcpStream::connect_timeout(&a, limit).map_err(|e| no_data(a, e))?;
+                let s = match way.is_direct() {
+                    true => TcpStream::connect_timeout(&a, limit),
+                    false => way.dial(&host, a.port()).map_err(io::Error::from),
+                }
+                .map_err(|e| no_data(a, e))?;
                 timeouts(&s, limit).map_err(FtpError::ConnectionError)?;
                 Ok(s)
             });
@@ -545,7 +546,7 @@ impl FtpVfs {
     ) -> VfsResult<(Self, String)> {
         let tls = match c.protocol {
             Protocol::Ftp => None,
-            _ => Some(tls::config(&c.host, c.port(), o, prompter.clone())?),
+            _ => Some(tls::config(c, o, prompter.clone())?),
         };
         let s = Shared {
             password: Mutex::new(c.password.clone()),
@@ -554,6 +555,7 @@ impl FtpVfs {
             changes: AtomicU64::new(0),
             c: c.clone(),
             options: o.clone(),
+            way: Arc::new(Way::new(c, o, prompter.clone())?),
             prompter,
             tls,
             tls12: AtomicBool::new(false),
@@ -802,10 +804,13 @@ impl VfsWrite for Writer {
 
 impl Vfs for FtpVfs {
     fn id(&self) -> String {
-        self.0.c.url()
+        self.0.way.id() + &crate::way::owner(&self.0.c) + &self.0.c.url()
     }
     fn label(&self) -> String {
         self.0.c.url()
+    }
+    fn address(&self, path: &VfsPath) -> Option<String> {
+        crate::way::address(&self.0.c, path)
     }
     fn capabilities(&self) -> VfsCapabilities {
         VfsCapabilities {
@@ -825,6 +830,40 @@ impl Vfs for FtpVfs {
     }
     fn converts(&self, path: &VfsPath) -> bool {
         self.0.is_text(path)
+    }
+    fn takes_commands(&self) -> bool {
+        true
+    }
+
+    fn command(&self, dir: &VfsPath, line: &str) -> VfsResult<String> {
+        check(dir)?;
+        let line = line.trim();
+        let word = line.split(' ').next().unwrap_or_default().to_ascii_uppercase();
+        // These need a second connection, or end the one that is used.
+        const NOT: &[&str] = &[
+            "ABOR", "ACCT", "APPE", "AUTH", "CCC", "EPRT", "EPSV", "LIST", "MLSD", "NLST", "PASS",
+            "PASV", "PORT", "PROT", "QUIT", "REIN", "REST", "RETR", "STOR", "STOU", "USER",
+        ];
+        if line.is_empty() || line.contains(['\r', '\n', '\0']) || NOT.contains(&&word[..]) {
+            return Err(VfsError::new(Kind::InvalidInput, "this command cannot be sent").at(line));
+        }
+        let (c, r) = self
+            .0
+            .attempt(false, |c| {
+                c.ftp.cwd(p(dir))?;
+                match c.ftp.custom_command(line, &[]) {
+                    Err(FtpError::UnexpectedResponse(r)) => Ok(r),
+                    r => r,
+                }
+            })
+            .map_err(|e| e.at(line))?;
+        // It may have changed something that we count on.
+        if matches!(&word[..], "SITE" | "STAT" | "HELP" | "FEAT" | "NOOP" | "SYST") {
+            self.0.put(c);
+        }
+        self.0.changes.fetch_add(1, Relaxed);
+        *self.0.listed.lock() = None;
+        Ok(names::decode(&r.body).trim_end().to_string())
     }
 
     fn read_dir(&self, path: &VfsPath) -> VfsResult<Vec<FileEntry>> {

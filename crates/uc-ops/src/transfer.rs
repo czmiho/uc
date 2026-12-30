@@ -38,6 +38,8 @@ pub struct TransferOptions {
     pub conflict: ConflictPolicy,
     /// Leave out all other files, and directories without any of these.
     pub only: Option<Mask>,
+    /// New names for the chosen files and directories, such as `*.bak`.
+    pub rename_mask: Option<String>,
     /// Copy what links point to instead of the links. Not used for a move,
     /// which would have to delete what the links point to.
     pub follow_links: bool,
@@ -62,6 +64,7 @@ impl Default for TransferOptions {
         Self {
             conflict: ConflictPolicy::Ask,
             only: None,
+            rename_mask: None,
             follow_links: false,
             preserve: true,
             io: IoConfig::default(),
@@ -189,7 +192,12 @@ impl Transfer {
         }
         let mut roots = Vec::new();
         for e in &self.items {
-            let to = self.target_of(e)?;
+            let mut to = self.target_of(e)?;
+            // Next to the original. Files get their other name later.
+            let copy = !self.remove_source && r.conflict == ConflictPolicy::AutoRename;
+            if copy && r.same_fs && e.meta.is_dir() && to == e.path {
+                to = r.free_name(&to)?;
+            }
             r.refuse_into_itself(e, &to)?;
             if self.remove_source {
                 r.visited.note_parent(&*self.src, &e.path);
@@ -207,10 +215,20 @@ impl Transfer {
             check_name(n)?;
             return Ok(self.dst_dir.join(n));
         }
-        if let Some(rel) = self.keep_structure_from.as_ref().and_then(|b| e.path.relative_to(b)) {
-            return Ok(self.dst_dir.join_all(rel));
+        let name = match &self.options.rename_mask {
+            Some(m) => {
+                let new = uc_core::mask::renamed(m, &e.name.to_string_lossy());
+                check_name(&new)?;
+                new.into()
+            }
+            None => e.name.clone(),
+        };
+        if let Some(mut rel) = self.keep_structure_from.as_ref().and_then(|b| e.path.relative_to(b))
+        {
+            rel.pop();
+            return Ok(self.dst_dir.join_all(rel).join(name));
         }
-        Ok(self.dst_dir.join(&e.name))
+        Ok(self.dst_dir.join(name))
     }
 }
 
@@ -256,6 +274,9 @@ impl Run<'_> {
     /// is complete before the first one is written.
     fn refuse_into_itself(&self, e: &FileEntry, to: &VfsPath) -> VfsResult<()> {
         let dir = e.meta.is_dir() || (self.follow() && e.meta.kind.is_dir_like());
+        if dir {
+            self.refuse_twin(e, to)?;
+        }
         if !self.same_fs || !dir {
             return Ok(());
         }
@@ -816,8 +837,32 @@ impl Run<'_> {
         self.made.insert(path_hash(&any_case(p)));
     }
 
+    /// The same server reached in two ways does not look the same. Only moving
+    /// would lose the file or the empty directory then.
+    fn refuse_twin(&self, e: &FileEntry, to: &VfsPath) -> VfsResult<()> {
+        let (src, dst) = (&self.t.src, &self.t.dst);
+        if self.same_fs || !self.t.remove_source {
+            return Ok(());
+        }
+        let address = src.address(&e.path);
+        if address.is_none() || address != dst.address(to) {
+            return Ok(());
+        }
+        let there = match dst.symlink_metadata(to) {
+            Err(e) if e.kind == VfsErrorKind::NotFound => return Ok(()),
+            m => m?,
+        };
+        // Another server may have the same name behind another gate.
+        let state = |m: FileMetadata| (m.is_dir(), m.size, m.modified);
+        if state(src.symlink_metadata(&e.path)?) == state(there) {
+            return Err(same_file(to));
+        }
+        Ok(())
+    }
+
     /// Replacing a file by itself, or by a link to it, would leave nothing.
     fn refuse_same(&self, e: &FileEntry, to: &VfsPath) -> VfsResult<()> {
+        self.refuse_twin(e, to)?;
         if !self.same_fs {
             return Ok(());
         }
@@ -1322,7 +1367,7 @@ impl Run<'_> {
             if overwrite && !own_name {
                 self.still_agreed(part)?;
             }
-            w.finish()?;
+            w.finish_while(&|n| self.ctx.pace(n))?;
             if let Some(h) = hash {
                 let mut back = dst.open_read(part, 0)?;
                 let mut check = blake3::Hasher::new();

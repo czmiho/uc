@@ -10,7 +10,7 @@ pub use winscp::winscp;
 
 use std::collections::HashMap;
 use uc_i18n::t;
-use uc_vault::{Connection, Protocol};
+use uc_vault::Connection;
 
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct Imported {
@@ -93,7 +93,7 @@ fn check_paths(c: &mut Connection, warnings: &mut Vec<String>) {
     if c.jump.as_ref().is_some_and(|j| j.host.is_empty()) {
         warnings.push(t!("import-w-tunnel-empty", name = c.name.clone()));
     }
-    if c.jump.is_some() && !matches!(c.protocol, Protocol::Sftp | Protocol::Scp) {
+    if c.jump.is_some() && !(c.protocol.is_ssh() || c.protocol.is_ftp()) {
         warnings.push(t!("import-w-tunnel", name = c.name.clone()));
     }
     if windows_path(&c.local_dir) {

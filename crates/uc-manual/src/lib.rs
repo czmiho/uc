@@ -49,12 +49,26 @@ pub fn system(target_os: &str) -> Os {
     }
 }
 
-/// Write `<language>.html` for all languages. Changes the current language.
+/// Dialogs lead to these places. Systems drop the end of `manual.html#place`
+/// when they open a file, so each place has a page that leads to it.
+pub const PLACES: [&str; 2] = ["google-drive", "onedrive"];
+
+/// Write `<language>.html` for all languages, and `<language>.<place>.html`. Changes the current language.
 pub fn write(dir: &Path, os: Os) -> io::Result<()> {
     std::fs::create_dir_all(dir)?;
     for (tag, text) in TEXTS {
         uc_i18n::set_language(tag);
         std::fs::write(dir.join(format!("{tag}.html")), render(tag, text, os).0)?;
+        for place in PLACES {
+            let to = format!("{tag}.html#{place}");
+            let page = format!(
+                "<!DOCTYPE html><html lang=\"{tag}\"><head><meta charset=\"utf-8\">\
+                 <title>Ultimate Commander</title>\
+                 <meta http-equiv=\"refresh\" content=\"0;url={to}\"></head>\
+                 <body><a href=\"{to}\">Ultimate Commander</a></body></html>\n"
+            );
+            std::fs::write(dir.join(format!("{tag}.{place}.html")), page)?;
+        }
     }
     Ok(())
 }
@@ -205,6 +219,7 @@ mod tests {
             for (n, id) in ids.iter().enumerate() {
                 assert!(!ids[..n].contains(id), "{tag}: id {id} is there twice");
             }
+            assert!(PLACES.iter().all(|p| ids.contains(p)), "{tag}");
             for link in text.split("href=\"#").skip(1).filter_map(|l| l.split('"').next()) {
                 assert!(ids.contains(&link), "{tag}: a link to {link}");
             }

@@ -21,8 +21,9 @@ use windows_sys::{
         },
         UI::{
             Shell::{
-                Common::ITEMIDLIST, ILFindLastID, SHCreateDataObject, SHMultiFileProperties,
-                SHOP_FILEPATH, SHObjectProperties, SHParseDisplayName,
+                Common::ITEMIDLIST, ILFindLastID, OAIF_ALLOW_REGISTRATION, OAIF_EXEC,
+                OAIF_REGISTER_EXT, OPENASINFO, SHCreateDataObject, SHMultiFileProperties,
+                SHOP_FILEPATH, SHObjectProperties, SHOpenWithDialog, SHParseDisplayName,
             },
             WindowsAndMessaging::{
                 DispatchMessageW, GetForegroundWindow, GetMessageW, MSG, PM_NOREMOVE, PeekMessageW,
@@ -33,11 +34,26 @@ use windows_sys::{
     core::GUID,
 };
 
+use crate::programs::Report;
+
 type Task = Box<dyn FnOnce() + Send>;
+/// The user has closed it.
+fn is_no_error(code: i32) -> bool {
+    code >= 0 || code as u32 == 0x8007_04c7
+}
+
+pub fn report(code: i32, to: Report) {
+    if !is_no_error(code) {
+        to(io::Error::from_raw_os_error(match code as u32 {
+            c if c & 0xffff_0000 == 0x8007_0000 => (c & 0xffff) as i32,
+            _ => code,
+        }));
+    }
+}
 
 /// The sheets live on this thread as long as the program does: the shell wants
 /// one that handles messages, and must not hold up our own windows.
-fn on_shell_thread(task: Task) -> io::Result<()> {
+pub fn on_shell_thread(task: Task) -> io::Result<()> {
     static THREAD: OnceLock<(u32, Mutex<mpsc::Sender<Task>>)> = OnceLock::new();
     let (id, tx) = THREAD.get_or_init(|| {
         let (tx, rx) = mpsc::channel::<Task>();
@@ -112,6 +128,20 @@ pub fn show_properties(paths: Vec<PathBuf>, security: bool) -> io::Result<()> {
             left = rest;
             group_properties(dir, here);
         }
+    }))
+}
+
+/// The dialog where the user chooses a program.
+pub fn open_with(file: &Path, failed: Report) -> io::Result<()> {
+    let file = wide(file);
+    on_shell_thread(Box::new(move || {
+        let info = OPENASINFO {
+            pcszFile: file.as_ptr(),
+            pcszClass: null(),
+            oaifInFlags: OAIF_ALLOW_REGISTRATION | OAIF_REGISTER_EXT | OAIF_EXEC,
+        };
+        // SAFETY: valid structure and string; the window in front is ours.
+        report(unsafe { SHOpenWithDialog(GetForegroundWindow(), &info) }, failed);
     }))
 }
 

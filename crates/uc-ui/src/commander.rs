@@ -8,6 +8,7 @@ use crate::{
     jobs::{Show, Watch},
     keys,
     lister::Lister,
+    marks,
     menus::OpenMenu,
     prelude::*,
     transfers,
@@ -44,20 +45,30 @@ pub struct Start {
 pub struct Side {
     pub tabs: Tabs,
     pub scroll: UniformListScrollHandle,
+    /// The row of tabs, and the tab that was brought into sight last.
+    pub tab_scroll: ScrollHandle,
+    pub tab_shown: std::cell::Cell<(usize, usize)>,
     pub focus: FocusHandle,
     /// Number of the newest directory request; older answers are ignored.
     request: u64,
     /// The same for what takes several steps, such as opening an archive.
     /// Looking at the current directory again does not disturb it.
     pub journey: u64,
+    /// Ends when the user goes elsewhere.
+    pub opening: Work,
     pub loading: bool,
     /// On the way to another place; a refresh must not cancel that.
     navigating: bool,
+    /// Where it goes along with the other side, until it is there.
+    along: Option<VfsPath>,
     pub quick: String,
     pub filter: Option<Entity<InputState>>,
     pub path_edit: Option<Entity<InputState>>,
     pub rename: Option<(VfsPath, Entity<InputState>)>,
     pub space: Option<SpaceInfo>,
+    pub watched: Option<crate::watch::Watched>,
+    /// A directory is being read, also one that was changed by others.
+    reading: bool,
     /// Start of a Shift+click range.
     pub anchor: usize,
     /// Room for the files, and the first column shown in the brief view.
@@ -100,13 +111,35 @@ struct EditedCopy {
     /// the server.
     seen: Option<Stamp>,
     uploaded: Option<Stamp>,
-    /// `None` where nothing can be stored back. An archive would keep its
-    /// unpacked content on the disk.
-    vfs: Option<VfsRef>,
+    /// `None` where nothing can be stored back.
+    origin: Option<Origin>,
     path: VfsPath,
     /// The version on the server that the copy was made from.
     base: Option<FileMetadata>,
     asking: bool,
+}
+
+/// Where a changed copy goes.
+#[derive(Clone)]
+enum Origin {
+    Server(VfsRef),
+    /// Opened again for storing: an archive that stays open would keep its
+    /// unpacked content on the disk.
+    Zip {
+        file: (VfsRef, VfsPath),
+        password: Option<String>,
+        label: String,
+        oem: OemCodepage,
+    },
+}
+
+impl Origin {
+    fn label(&self) -> String {
+        match self {
+            Self::Server(v) => v.label(),
+            Self::Zip { label, .. } => label.clone(),
+        }
+    }
 }
 
 /// The version of a file that an upload would replace.
@@ -150,19 +183,39 @@ pub struct Commander {
     /// What was typed into the fields of dialogs, the last one first.
     fields: BTreeMap<String, Vec<String>>,
     pub right: Option<RightDrag>,
+    pub held: Option<crate::pane::RightHold>,
     pub command_line: Entity<InputState>,
     history: Vec<String>,
     history_at: Option<usize>,
+    /// Share of the left panel, and whether the line between is being moved.
+    pub split: f32,
+    pub splitting: bool,
+    /// Both panels change their directories in the same way.
+    pub together: bool,
+    /// Widths of the columns, 0 for the usual one, and the one being changed
+    /// with the place of the mouse.
+    pub columns: [f32; 4],
+    pub sizing: Option<(usize, Pixels)>,
+    pub thumbs: crate::thumbs::Thumbs,
+    /// The tree next to the panels.
+    pub tree: Option<Entity<crate::tree::Tree>>,
     pub quick_view: Option<Entity<Lister>>,
     quick_view_request: u64,
     /// Only to find them; they belong to the panels and the history. An archive
     /// that has changed may be open in several versions.
     archives: Vec<(String, Weak<ArchiveVfs>)>,
+    /// Those that were changed and could not be opened again yet.
+    pub stale_archives: HashSet<String>,
+    /// Chosen by the user for the names in an archive.
+    pub encodings: HashMap<String, OemCodepage>,
+    pub trashcan: Arc<dyn uc_io::trashcan::Trashcan>,
     pub net: Connections,
     /// Colours of files by name, from the settings.
     pub type_colors: Vec<(Mask, Hsla)>,
     pub settings: Option<(AnyWindowHandle, WeakEntity<crate::settings::SettingsView>)>,
     edited: Vec<EditedCopy>,
+    pub clip: Option<crate::clip::Clip>,
+    pub copies: crate::clip::Copies,
     left_background: bool,
     quitting: bool,
     pub updates_checked: i64,
@@ -180,20 +233,37 @@ pub enum Goto {
         forward: bool,
     },
     Refresh(Option<OsString>),
+    /// Other programs have changed something; the user has asked for nothing.
+    Quiet,
+    /// The other panel went this way.
+    Along,
     /// The directory of the panel is gone: here or further up.
     Nearest,
 }
 
 impl Side {
+    pub fn is_read(&self) -> bool {
+        !self.reading
+    }
+
     /// Rows and columns of the brief view that fit in.
     pub fn grid(&self) -> (usize, usize) {
         let n = |a: Pixels, b: Pixels| ((a / b) as usize).max(1);
-        (n(self.area.height, self.row()), n(self.area.width, px(210.) * self.scale))
+        let width = if self.pictures() { px(130.) } else { px(210.) };
+        (n(self.area.height, self.row()), n(self.area.width, width * self.scale))
     }
 
     /// Height of one file.
     pub fn row(&self) -> Pixels {
-        (crate::pane::ROW * self.scale).round()
+        let row = crate::pane::ROW;
+        let one = if self.pictures() { crate::thumbs::SIDE + row + px(8.) } else { row };
+        (one * self.scale).round()
+    }
+
+    /// Thumbnails are shown.
+    pub fn pictures(&self) -> bool {
+        let p = self.tabs.current();
+        p.brief && p.thumbs
     }
 
     pub fn show_cursor(&mut self) {
@@ -227,7 +297,7 @@ impl Commander {
                         let vfs = &this.sides[side].tabs.current().vfs;
                         let caps = vfs.capabilities();
                         // In a list of results each file would be asked for.
-                        let disk = caps.trash && !caps.virtual_list;
+                        let disk = caps.trash && !caps.virtual_list && !caps.remote;
                         if disk || this.archive(vfs).is_some() {
                             this.refresh(side, window, cx);
                         }
@@ -243,6 +313,8 @@ impl Commander {
         subscriptions.push(cx.on_app_quit(|this, cx| {
             this.save_state(None, cx);
             clean_temp(&this.unsaved_copies());
+            #[cfg(target_os = "linux")]
+            uc_io::clipboard::detach();
             crate::connect::finish_keychain();
             async {}
         }));
@@ -254,7 +326,10 @@ impl Commander {
                 .iter()
                 .filter_map(|t| {
                     let mut p = Panel::new(vfs.clone(), VfsPath::decode(&t.path)?);
-                    (p.sort, p.locked, p.brief) = (t.sort, t.locked, t.brief);
+                    (p.sort, p.locked) = (t.sort, t.locked);
+                    (p.brief, p.thumbs) = (t.brief, t.thumbs);
+                    let home = t.home.as_deref().and_then(VfsPath::decode);
+                    p.home = home.map(|h| (vfs.clone(), h));
                     Some(p)
                 })
                 .collect();
@@ -272,7 +347,7 @@ impl Commander {
                 let mut p = Panel::new(vfs, VfsPath::local(dir));
                 // The look of the list stays as it was left.
                 if let Some(t) = s.tabs.get(s.active) {
-                    (p.sort, p.brief) = (t.sort, t.brief);
+                    (p.sort, p.brief, p.thumbs) = (t.sort, t.brief, t.thumbs);
                 }
                 tabs.push(p);
             }
@@ -282,16 +357,22 @@ impl Commander {
             Side {
                 tabs: Tabs { active: active.min(tabs.len() - 1), items: tabs },
                 scroll: UniformListScrollHandle::new(),
+                tab_scroll: ScrollHandle::new(),
+                tab_shown: Default::default(),
                 focus: cx.focus_handle(),
                 request: 0,
                 journey: 0,
                 loading: false,
                 navigating: false,
+                opening: Work::default(),
+                along: None,
                 quick: String::new(),
                 filter: None,
                 path_edit: None,
                 rename: None,
                 space: None,
+                watched: None,
+                reading: false,
                 anchor: 0,
                 area: Size::default(),
                 first_column: 0,
@@ -332,6 +413,8 @@ impl Commander {
         let recent = recent.map(|p| (Arc::new(LocalVfs) as VfsRef, p)).collect();
         let net = Connections::new(&dir, &config);
         let mut this = Self {
+            encodings: HashMap::new(),
+            trashcan: Arc::new(uc_io::trashcan::System),
             stored: config::Shared::new(dir.join("config.toml"), &config),
             window: window.window_handle(),
             keymap: Keymap::build(Profile::TotalCommander, Os::CURRENT, false, &Default::default())
@@ -353,16 +436,27 @@ impl Commander {
             recent,
             fields: state.fields,
             right: None,
+            held: None,
             command_line,
             history: state.command_history,
             history_at: None,
+            split: state.split.filter(|s| (0.05..=0.95).contains(s)).unwrap_or(0.5),
+            splitting: false,
+            together: false,
+            columns: state.columns.map(|w| if (20. ..2000.).contains(&w) { w } else { 0. }),
+            sizing: None,
+            thumbs: Default::default(),
+            tree: None,
             quick_view: None,
             quick_view_request: 0,
             archives: Vec::new(),
+            stale_archives: HashSet::new(),
             net,
             type_colors: Vec::new(),
             settings: None,
             edited: Vec::new(),
+            clip: None,
+            copies: Default::default(),
             left_background: false,
             quitting: false,
             updates_checked: state.updates_checked,
@@ -375,6 +469,9 @@ impl Commander {
             });
         }
         this.apply_config(window, cx);
+        this.tree = state.tree.then(|| this.new_tree(cx));
+        #[cfg(target_os = "linux")]
+        crate::clip::attach(window);
         this.watch_volumes(window, cx);
         this.watch_updates(window, cx);
         for i in 0..2 {
@@ -398,6 +495,7 @@ impl Commander {
             .iter()
             .filter_map(|t| Some((Mask::parse(&t.mask), rgb(t.rgb()?).into())))
             .collect();
+        uc_archive::set_plugins(&c.plugins, &uc_core::config::data_dir().join("plugins"));
         self.net.vault.timeout = crate::connect::timeout(c.vault_lock_minutes);
         self.net.options.timeout = std::time::Duration::from_secs(c.net.timeout_seconds);
         self.recent.truncate(c.history.directories);
@@ -410,6 +508,7 @@ impl Commander {
             s.scale = scale;
             s.tabs.items.iter_mut().for_each(|p| p.set_show_hidden(hidden));
         }
+        self.tree_follows(cx);
         self.apply_look(window, cx);
         self.rebuild_keymap(window, cx);
         #[cfg(target_os = "macos")]
@@ -510,7 +609,14 @@ impl Commander {
     pub fn focus_side(&mut self, side: usize, window: &mut Window, cx: &mut Context<Self>) {
         self.active = side;
         self.sides[side].focus.focus(window, cx);
+        self.tree_follows(cx);
         self.cursor_moved(window, cx);
+    }
+
+    /// Where a side is, or will be in a moment.
+    pub fn going_to(&self, side: usize) -> (VfsRef, VfsPath) {
+        let (vfs, path) = self.place(side);
+        (vfs, self.sides[side].along.clone().unwrap_or(path))
     }
 
     /// Keep the cursor in view and the quick view up to date.
@@ -538,6 +644,7 @@ impl Commander {
     pub fn begin(&mut self, side: usize) -> u64 {
         let s = &mut self.sides[side];
         (s.journey, s.loading) = (next_request(), true);
+        s.opening = Work::default();
         s.journey
     }
 
@@ -559,29 +666,39 @@ impl Commander {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let refresh = matches!(how, Goto::Refresh(_));
+        let quiet = matches!(how, Goto::Quiet);
+        let refresh = quiet || matches!(how, Goto::Refresh(_));
         let s = &mut self.sides[side];
         if refresh && s.navigating {
             return;
         }
         s.navigating = !refresh;
+        s.along = matches!(how, Goto::Along).then(|| path.clone());
         if !refresh {
             s.journey = next_request();
+            s.opening = Work::default();
         }
-        if s.tabs.current().locked && !refresh {
+        let fixed = s.tabs.current().locked && s.tabs.current().home.is_none();
+        if fixed && !refresh {
             let mut p = s.tabs.current().branch_off();
             p.locked = false;
             s.tabs.open(p);
         }
         s.request = next_request();
-        s.loading = true;
+        (s.loading, s.reading) = (!quiet, true);
         let request = s.request;
         let flat = refresh && s.tabs.current().branch;
+        let only = s.tabs.current().branch_of.clone();
         let archive = self.archive(&vfs);
+        let marked = archive.is_some() && self.stale_archives.contains(&vfs.id());
         let (v, p) = (vfs.clone(), path.clone());
         let work = blocking(move || {
-            let list = if flat { walk::flat(&*v, &p, &|| Ok(()))? } else { v.read_dir(&p)? };
-            let stale = archive.is_some_and(|a| !a.is_current());
+            let list = if flat {
+                walk::flat(&*v, &p, only.as_deref(), &|| Ok(()))?
+            } else {
+                v.read_dir(&p)?
+            };
+            let stale = marked || archive.is_some_and(|a| !a.is_current());
             Ok((list, v.space(&p).ok().flatten(), stale))
         });
         cx.spawn_in(window, async move |this, cx| {
@@ -591,7 +708,8 @@ impl Commander {
                 if s.request != request {
                     return;
                 }
-                (s.loading, s.navigating) = (false, false);
+                (s.loading, s.navigating, s.reading) = (false, false, false);
+                s.along = None;
                 match r {
                     Ok((list, space, stale)) => {
                         this.net.is_open_again(&vfs);
@@ -599,10 +717,15 @@ impl Commander {
                         s.space = space;
                         let show_hidden = this.config.show_hidden;
                         let p = s.tabs.current_mut();
+                        let along = matches!(how, Goto::Normal(_) | Goto::History { .. });
+                        let from = (along && p.vfs.id() == vfs.id()).then(|| p.path.clone());
                         match how {
+                            Goto::Quiet => p.refreshed(vfs.clone(), list, None),
                             Goto::Refresh(focus) => p.refreshed(vfs.clone(), list, focus),
                             Goto::History { forward } => p.navigate_history(forward, list),
-                            Goto::Nearest => p.navigate(vfs.clone(), path.clone(), list),
+                            Goto::Nearest | Goto::Along => {
+                                p.navigate(vfs.clone(), path.clone(), list)
+                            }
                             Goto::Normal(focus) => {
                                 p.navigate(vfs.clone(), path.clone(), list);
                                 if let Some(f) = focus {
@@ -620,9 +743,20 @@ impl Commander {
                             s.anchor = 0;
                             this.save_state(Some(window), cx);
                         }
-                        this.cursor_moved(window, cx);
+                        this.watch_dirs(window, cx);
+                        this.tree_follows(cx);
+                        this.tree_learns(side, cx);
+                        if let Some(from) = from.filter(|_| this.together) {
+                            this.go_along(side, &from, window, cx);
+                        }
+                        // The list must not run away from under the hands.
+                        if !quiet {
+                            this.cursor_moved(window, cx);
+                        } else if side == this.active && this.quick_view.is_some() {
+                            this.update_quick_view(window, cx);
+                        }
                         if let Some(id) = id {
-                            this.reopen_archive(id, window, cx);
+                            this.reopen_archive(id, None, window, cx);
                         }
                     }
                     Err(e) => this.go_failed(side, vfs, path, how, e, window, cx),
@@ -681,8 +815,9 @@ impl Commander {
         self.archives.iter().find(same)?.1.upgrade()
     }
 
-    fn add_archive(&mut self, a: ArchiveVfs) -> Arc<ArchiveVfs> {
-        let a = Arc::new(a);
+    pub fn add_archive(&mut self, a: impl Into<Arc<ArchiveVfs>>) -> Arc<ArchiveVfs> {
+        let a = a.into();
+        self.stale_archives.remove(&a.id());
         self.archives.push((a.id(), Arc::downgrade(&a)));
         // Every one may take gigabytes, so the older ones of the same file go.
         let new: VfsRef = a.clone();
@@ -705,7 +840,10 @@ impl Commander {
         let open: HashSet<_> = self.archives.iter().map(|a| a.1.as_ptr().cast::<()>()).collect();
         let tabs = self.sides.iter().flat_map(|s| &s.tabs.items);
         let mut keep: HashSet<_> = tabs
-            .flat_map(|p| [Some(p.vfs.clone()), p.vfs.underlying(), Some(p.newest().clone())])
+            .flat_map(|p| {
+                let home = p.home.as_ref().map(|h| h.0.clone());
+                [Some(p.vfs.clone()), p.vfs.underlying(), Some(p.newest().clone()), home]
+            })
             .flatten()
             .map(|v| one(&v))
             .collect();
@@ -734,7 +872,10 @@ impl Commander {
         cx: &mut Context<Self>,
     ) {
         use VfsErrorKind::*;
-        let refresh = matches!(how, Goto::Refresh(_) | Goto::Nearest);
+        if matches!(how, Goto::Along) {
+            return self.part(window, cx);
+        }
+        let refresh = matches!(how, Goto::Refresh(_) | Goto::Quiet | Goto::Nearest);
         // On to the one before that. The last one tells why.
         if let Goto::History { forward } = how
             && matches!(e.kind, NotFound | NotADirectory | NoDevice | PermissionDenied)
@@ -834,7 +975,7 @@ impl Commander {
         }
         let archive = ArchiveKind::from_name(&e.name.to_string_lossy()).is_some();
         if archive || force_archive {
-            return self.open_archive(side, vfs, e, None, window, cx);
+            return self.open_archive(side, vfs, e, force_archive, None, window, cx);
         }
         self.open_outside(vfs, e, window, cx);
     }
@@ -854,37 +995,35 @@ impl Commander {
         });
     }
 
-    /// The file installed with the program, in the default browser.
-    fn open_manual(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let program = std::env::current_exe().unwrap_or_default();
-        let file = manual(program.parent().unwrap_or(Path::new("")), &uc_i18n::language());
-        if let Err(e) = file.metadata().and_then(|_| launch::open(&file)) {
-            notify_error(VfsError::from(e).at(file.display()), window, cx);
-        }
-    }
-
     pub fn archive_options(&self, password: Option<String>) -> ArchiveOptions {
         // Names in old ZIP files are in the code page of the author's DOS.
         let oem = OemCodepage::of_language(&uc_i18n::language());
         ArchiveOptions { password, oem, temp_dir: temp_dir() }
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub fn open_archive(
         &mut self,
         side: usize,
         vfs: VfsRef,
         e: FileEntry,
+        // Nothing else will do.
+        only: bool,
         password: Option<String>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         let request = self.begin(side);
         let retry = password.is_some();
-        let options = self.archive_options(password);
+        let mut options = self.archive_options(password);
+        if let Some(oem) = self.encodings.get(&ArchiveVfs::id_of(&vfs, &e.path)) {
+            options.oem = *oem;
+        }
         let (v, p) = (vfs.clone(), e.path.clone());
+        let ctx = self.sides[side].opening.ctx();
         let work = blocking(move || {
-            let a = ArchiveVfs::open(&v, &p, options, &|| Ok(()))?;
-            a.check_password(&|| Ok(()))?;
+            let a = ArchiveVfs::open(&v, &p, options, &|| ctx.check())?;
+            a.check_password(&|| ctx.check())?;
             Ok(a)
         });
         cx.spawn_in(window, async move |this, cx| {
@@ -917,15 +1056,16 @@ impl Commander {
                             .open(window, cx, move |_, v, window, cx| {
                                 let (vfs, e, p) = (vfs.clone(), e.clone(), v.text("password"));
                                 this.update(cx, |this, cx| {
-                                    this.open_archive(side, vfs, e, Some(p), window, cx)
+                                    this.open_archive(side, vfs, e, only, Some(p), window, cx)
                                 });
                                 Ok(())
                             });
                     }
                     // The extension lied.
-                    Err(err) if err.kind == VfsErrorKind::Unsupported => {
+                    Err(err) if err.kind == VfsErrorKind::Unsupported && !only => {
                         this.open_outside(vfs, e, window, cx);
                     }
+                    Err(err) if err.is_cancelled() => {}
                     Err(err) => notify_error(err, window, cx),
                 }
             });
@@ -934,22 +1074,49 @@ impl Commander {
     }
 
     /// An archive has changed on the disk: read it again in every tab.
-    pub fn reopen_archive(&mut self, id: String, window: &mut Window, cx: &mut Context<Self>) {
+    pub fn reopen_archive(
+        &mut self,
+        id: String,
+        focus: Option<(usize, OsString)>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.reopen_and(id, focus, window, cx, |_, _, _, _| {});
+    }
+
+    pub fn reopen_and(
+        &mut self,
+        id: String,
+        focus: Option<(usize, OsString)>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+        then: impl FnOnce(&mut Self, VfsRef, &mut Window, &mut Context<Self>) + 'static,
+    ) {
         let known = self.archives.iter().rev().filter(|a| a.0 == id);
         let Some(old) = known.filter_map(|a| a.1.upgrade()).next() else { return };
-        let options = self.archive_options(old.password());
+        let mut options = self.archive_options(old.password());
+        options.oem = self.encodings.get(&id).copied().unwrap_or(old.oem());
         let work = blocking(move || {
             let (v, p) = old.file();
             ArchiveVfs::open(v, p, options, &|| Ok(()))
         });
+        // Not twice at once.
+        let marked = self.stale_archives.take(&id);
         cx.spawn_in(window, async move |this, cx| {
             let r = work.await;
             let _ = this.update_here(cx, |this, window, cx| match r {
                 Ok(a) => {
-                    this.add_archive(a);
+                    let a = this.add_archive(a);
                     this.refresh_all(window, cx);
+                    if let Some((side, name)) = focus {
+                        this.refresh_to(side, Some(name), window, cx);
+                    }
+                    then(this, a, window, cx);
                 }
-                Err(e) => notify_error(e, window, cx),
+                Err(e) => {
+                    this.stale_archives.extend(marked);
+                    notify_error(e, window, cx)
+                }
             });
         })
         .detach();
@@ -979,6 +1146,7 @@ impl Commander {
         };
         let title = t!("job-fetch", name = e.display_name());
         let (v, p, to, total) = (vfs.clone(), e.path.clone(), slot.clone(), e.meta.size);
+        let zip = self.archive(&vfs).is_some_and(|a| a.can_change());
         let base = Arc::new(parking_lot::Mutex::new(None));
         let found = base.clone();
         self.start_job(
@@ -991,6 +1159,9 @@ impl Commander {
             move |ctx| {
                 ctx.add_total(1, total);
                 let mut size = None;
+                if zip {
+                    *found.lock() = Some(version_of(&*v, &p)?);
+                }
                 if v.capabilities().remote {
                     let version = version_of(&*v, &p);
                     // Text from FTP may change its size on the way.
@@ -1044,8 +1215,19 @@ impl Commander {
         cx: &mut Context<Self>,
     ) {
         let seen = Stamp::of(&copy).ok();
-        let vfs = Some(vfs).filter(|v| v.capabilities().write && base.is_some());
-        self.edited.push(EditedCopy { copy, seen, uploaded: seen, vfs, path, base, asking: false });
+        let origin = match self.archive(&vfs) {
+            Some(a) if a.can_change() => {
+                let (file, password, label) = (a.file().clone(), a.password(), vfs.label());
+                Some(Origin::Zip { file, password, label, oem: a.oem() })
+            }
+            _ => Some(Origin::Server(vfs)).filter(|o| match o {
+                Origin::Server(v) => v.capabilities().write,
+                Origin::Zip { .. } => true,
+            }),
+        };
+        let origin = origin.filter(|_| base.is_some());
+        let uploaded = seen;
+        self.edited.push(EditedCopy { copy, seen, uploaded, origin, path, base, asking: false });
         if self.edited.len() > 1 {
             return;
         }
@@ -1068,7 +1250,7 @@ impl Commander {
                 continue;
             }
             (c.seen, c.asking) = (now, true);
-            let Some(vfs) = c.vfs.clone() else {
+            let Some(origin) = c.origin.clone() else {
                 // Said once; the copy stays there also after the end.
                 let text = t!("edit-read-only", copy = c.copy.display().to_string());
                 form::message(t!("upload-changed-title"), text, window, cx);
@@ -1087,12 +1269,12 @@ impl Commander {
             };
             let path = c.path.clone();
             Form::new(t!("upload-changed-title"))
-                .field(form::note(t!("upload-changed", path = format!("{}{path}", vfs.label()))))
+                .field(form::note(t!("upload-changed", path = format!("{}{path}", origin.label()))))
                 .button("ok", t!("upload"))
                 .on_cancel(move |_, cx| cancelled(cx))
                 .open(window, cx, move |_, _, window, cx| {
-                    let (vfs, path, copy) = (vfs.clone(), path.clone(), copy.clone());
-                    this.update(cx, |this, cx| this.upload(copy, vfs, path, window, cx));
+                    let (origin, path, copy) = (origin.clone(), path.clone(), copy.clone());
+                    this.update(cx, |this, cx| this.upload(copy, origin, path, window, cx));
                     Ok(())
                 });
         }
@@ -1150,6 +1332,7 @@ impl Commander {
             cx.stop_propagation();
             self.run(c, window, cx);
         } else if chord.key == "escape" {
+            self.sides[side].opening = Work::default();
             self.panel_mut(side).set_filter("");
             self.sides[side].filter = None;
             cx.notify();
@@ -1161,10 +1344,14 @@ impl Commander {
         let side = self.active;
         self.sides[side].quick.clear();
         let without = match command {
-            View | Edit | RenameInline | InsertName | InsertPath => self.here().current().is_none(),
+            View | Edit | RenameInline | InsertName | InsertPath | OpenWith | CreateLink => {
+                self.here().current().is_none()
+            }
             // The others say for themselves what they need.
             Copy | Move | Delete | DeletePermanent | MultiRename | Pack | Unpack | Checksum
-            | CopyNames | CopyPaths | Permissions | Properties => self.here().targets().is_empty(),
+            | CopyNames | CopyPaths | ClipCopy | ClipCut | CopyHere | Permissions | Properties => {
+                self.here().targets().is_empty()
+            }
             _ => false,
         };
         if without {
@@ -1210,6 +1397,32 @@ impl Commander {
                 p.move_cursor(if command == SelectUp { -1 } else { 1 });
                 self.cursor_moved(window, cx);
             }
+            SelectPageUp | SelectPageDown | SelectHome | SelectEnd => {
+                let (page, p) = (self.page() as usize, self.here_mut());
+                let (from, last) = (p.cursor(), p.len().saturating_sub(1));
+                // The file that the cursor stops at stays as it is, so that the
+                // next step can take it.
+                let (to, a, b) = match command {
+                    SelectHome => (0, 0, from),
+                    SelectEnd => (last, from, last),
+                    SelectPageUp => {
+                        let to = from.saturating_sub(page);
+                        (to, (to + 1).min(from), from)
+                    }
+                    _ => {
+                        let to = (from + page).min(last);
+                        (to, from, to.max(from + 1) - 1)
+                    }
+                };
+                let on = match p.row(from) {
+                    Some(uc_core::panel::Row::Entry(e)) => !p.is_selected(e),
+                    _ => true,
+                };
+                p.select_range(a, b, on);
+                p.set_cursor(to);
+                self.sides[side].anchor = to;
+                self.cursor_moved(window, cx);
+            }
             ToggleSelectSize => {
                 let p = self.here_mut();
                 p.toggle_row(p.cursor());
@@ -1227,12 +1440,36 @@ impl Commander {
                 dialogs::select_mask(self, command == SelectMask, window, cx)
             }
             InvertSelection => self.select(cx, |p| p.invert_selection()),
-            SelectSameExt => self.select(cx, |p| p.select_same_extension()),
+            SelectSameExt | UnselectSameExt => {
+                self.select(cx, |p| p.select_same_extension(command == SelectSameExt))
+            }
+            SelectSameName => self.select(cx, |p| p.select_same_name()),
+            SelectFiles | SelectDirs => {
+                self.select(cx, |p| p.select_kind(command == SelectDirs));
+            }
+            NextMarked | PrevMarked => {
+                if self.here_mut().to_marked(command == NextMarked) {
+                    self.cursor_moved(window, cx);
+                }
+            }
+            SelectionToFile => marks::to_file(self, window, cx),
+            SelectionFromFile => marks::from_file(self, window, cx),
+            SelectionFromClip => marks::from_clipboard(self, window, cx),
             SelectAll => self.select(cx, |p| p.select_mask(&Mask::parse("*"), true, true)),
             UnselectAll => self.select(cx, |p| p.clear_selection()),
             View => self.view(window, cx),
             Edit => self.edit(window, cx),
+            NewFile => dialogs::new_file(self, window, cx),
             Copy => dialogs::transfer(self, side, false, window, cx),
+            CopyHere => dialogs::copy_here(self, window, cx),
+            ClipCopy | ClipCut => crate::clip::copy(self, command == ClipCut, window, cx),
+            ClipPaste => crate::clip::paste(self, window, cx),
+            CreateLink => dialogs::create_link(self, window, cx),
+            OpenWith => crate::open_with::menu(self, window, cx),
+            ContextMenu => {
+                let at = self.at_cursor(side, window);
+                self.context_menu(self.here().targets().is_empty(), at, window, cx);
+            }
             Move => dialogs::transfer(self, side, true, window, cx),
             RenameInline => self.start_rename(window, cx),
             MakeDir => dialogs::make_dir(self, window, cx),
@@ -1253,9 +1490,30 @@ impl Commander {
                 self.sides[side].tabs.open(p);
                 self.tab_changed(side, window, cx);
             }
+            OpenInNewTab => {
+                let (vfs, p) = (self.place(side).0, self.here());
+                let dir = match p.current() {
+                    Some(e) if e.meta.kind.is_dir_like() => Some(e.path.clone()),
+                    None if p.has_parent_row() => p.path.parent(),
+                    _ => return,
+                };
+                self.run(NewTab, window, cx);
+                if let Some(d) = dir {
+                    self.go(side, vfs, d, Goto::Normal(None), window, cx);
+                }
+            }
             CloseTab => {
                 let i = self.sides[side].tabs.active;
                 self.close_tab(side, i, window, cx);
+            }
+            CloseAllTabs => {
+                self.sides[side].tabs.close_all(None);
+                self.tab_changed(side, window, cx);
+            }
+            TabList => self.tab_list(side, window, cx),
+            SyncBrowsing => {
+                self.together = !self.together;
+                cx.notify();
             }
             NextTab | PrevTab => {
                 self.sides[side].tabs.cycle(command == PrevTab);
@@ -1269,6 +1527,7 @@ impl Commander {
                 for s in [a, b] {
                     (s.request, s.navigating) = (next_request(), false);
                     s.journey = next_request();
+                    s.opening = Work::default();
                 }
                 self.focus_side(1 - side, window, cx);
                 self.refresh_all(window, cx);
@@ -1287,6 +1546,7 @@ impl Commander {
                 for p in self.sides.iter_mut().flat_map(|s| &mut s.tabs.items) {
                     p.set_show_hidden(self.config.show_hidden);
                 }
+                self.tree_follows(cx);
                 self.save_config(window, cx);
                 self.cursor_moved(window, cx);
             }
@@ -1308,8 +1568,9 @@ impl Commander {
                 self.cursor_moved(window, cx);
                 self.save_state(Some(window), cx);
             }
-            ViewBrief | ViewFull => {
-                self.here_mut().brief = command == ViewBrief;
+            ViewBrief | ViewFull | ViewThumbs => {
+                let p = self.here_mut();
+                (p.brief, p.thumbs) = (command != ViewFull, command == ViewThumbs);
                 self.cursor_moved(window, cx);
                 self.save_state(Some(window), cx);
             }
@@ -1326,12 +1587,14 @@ impl Commander {
                 };
                 self.cursor_moved(window, cx);
             }
-            BranchView => {
+            BranchView | BranchMarked => {
                 // On the way elsewhere, nothing would read the list again.
                 let leaving = self.sides[side].navigating;
                 if !leaving && !self.here().vfs.capabilities().virtual_list {
                     let p = self.here_mut();
                     p.branch = !p.branch;
+                    let marked = command == BranchMarked && p.branch;
+                    p.branch_of = marked.then(|| p.targets().into_iter().map(|e| e.path).collect());
                     self.refresh(side, window, cx);
                 }
             }
@@ -1363,9 +1626,20 @@ impl Commander {
             RestoreSelection => self.select(cx, |p| p.restore_selection()),
             OnlyMarked => self.select(cx, |p| p.toggle_only_marked()),
             TestArchive => dialogs::test_archives(self, window, cx),
+            ArchiveNames => dialogs::archive_names(self, window, cx),
+            TrashCan => crate::trashcan::open(self, window, cx),
+            ServerCommand => dialogs::server_command(self, window, cx),
             OccupiedSpace => dialogs::occupied_space(self, window, cx),
             SplitFile => dialogs::split_file(self, window, cx),
             CombineFiles => dialogs::combine_files(self, window, cx),
+            TreePanel => {
+                self.tree = match self.tree.take() {
+                    Some(_) => None,
+                    None => Some(self.new_tree(cx)),
+                };
+                self.focus_side(side, window, cx);
+                self.save_state(Some(window), cx);
+            }
             DirTree => {
                 let (vfs, at) = self.place(side);
                 let this = cx.entity();
@@ -1405,12 +1679,14 @@ impl Commander {
                         let vfs = self.place(side).0;
                         self.go(side, vfs, e.path, Goto::Normal(None), window, cx);
                     }
-                    _ => self.open_current(false, window, cx),
+                    // Also what Enter would open in its program, such as a
+                    // document or an installer.
+                    _ => self.open_current(true, window, cx),
                 }
             }
             Import => crate::connect::import(self, window, cx),
             Settings => crate::settings::open(self, window, cx),
-            Manual => self.open_manual(window, cx),
+            Manual => open_manual("", window, cx),
             CheckUpdates => self.check_updates(true, window, cx),
             Help => crate::settings::shortcuts(cx.entity(), cx),
             Quit => self.quit(window, cx),
@@ -1421,7 +1697,8 @@ impl Commander {
     fn is_same_place(&self) -> bool {
         let [(v, a), (w, b)] = [self.place(0), self.place(1)];
         let list = |i: usize| self.panel(i).vfs.capabilities().virtual_list;
-        let same_view = self.panel(0).branch == self.panel(1).branch && !list(0) && !list(1);
+        let view = |i: usize| (self.panel(i).branch, &self.panel(i).branch_of);
+        let same_view = view(0) == view(1) && !list(0) && !list(1);
         v.id() == w.id() && a == b && same_view
     }
 
@@ -1449,7 +1726,7 @@ impl Commander {
             Some(e) => {
                 if ArchiveKind::from_name(&e.name.to_string_lossy()).is_some() && target != source {
                     let e = e.clone();
-                    return self.open_archive(target, vfs, e, None, window, cx);
+                    return self.open_archive(target, vfs, e, false, None, window, cx);
                 }
                 (Some(p.path.clone()), None)
             }
@@ -1476,8 +1753,18 @@ impl Commander {
         self.sides[side].filter = None;
         self.sides[side].navigating = false;
         self.sides[side].journey = next_request();
+        self.sides[side].opening = Work::default();
         self.save_state(Some(window), cx);
         self.refresh(side, window, cx);
+    }
+
+    /// A locked tab returns to its directory.
+    pub fn tab_home(&mut self, side: usize, i: usize, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some((v, p)) = self.sides[side].tabs.items[i].home.clone() {
+            self.sides[side].tabs.active = i;
+            self.focus_side(side, window, cx);
+            self.go(side, v, p, Goto::Normal(None), window, cx);
+        }
     }
 
     /// Sizes of directories, one after another in the background.
@@ -1600,11 +1887,17 @@ impl Commander {
     fn upload(
         &mut self,
         copy: PathBuf,
-        vfs: VfsRef,
+        origin: Origin,
         path: VfsPath,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        let vfs = match origin {
+            Origin::Server(v) => v,
+            Origin::Zip { file, password, oem, .. } => {
+                return self.store_in_zip(copy, file, (password, oem), path, window, cx);
+            }
+        };
         let from = VfsPath::local(&copy);
         let sent = Arc::new(parking_lot::Mutex::new(None));
         let version = sent.clone();
@@ -1671,6 +1964,100 @@ impl Commander {
                     if let Some((t, base)) = sent.lock().take() {
                         (c.uploaded, c.base) = (Some(t), base);
                     }
+                }
+                a.refresh_all(w, cx)
+            },
+        );
+    }
+
+    /// The same for a file of a ZIP.
+    fn store_in_zip(
+        &mut self,
+        copy: PathBuf,
+        (vfs, file): (VfsRef, VfsPath),
+        (password, oem): (Option<String>, OemCodepage),
+        path: VfsPath,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(name) = path.file_name() else { return };
+        let c = self.edited.iter_mut().find(|c| c.copy == copy);
+        let base = c.and_then(|c| {
+            c.asking = true;
+            c.base.clone()
+        });
+        let options = ArchiveOptions { oem, ..self.archive_options(password.clone()) };
+        let pack = uc_archive::PackOptions { password, temp_dir: temp_dir(), ..Default::default() };
+        let (from, sent) = (copy.clone(), Arc::new(parking_lot::Mutex::new(None)));
+        let done = sent.clone();
+        let title = t!("job-upload", name = name.to_string_lossy().into_owned());
+        let queue = uc_ops::queue_name(&[&vfs]);
+        self.start_job(
+            title,
+            queue,
+            uc_ops::Start::Now,
+            Show::Dialog,
+            window,
+            cx,
+            move |ctx| {
+                let open = || ArchiveVfs::open(&vfs, &file, options.clone(), &|| ctx.check());
+                let (ar, stamp) = (open()?, Stamp::of(&from).ok());
+                let local = VfsPath::local(&from);
+                let mut new = LocalVfs.symlink_metadata(&local)?;
+                let path = ar.stored(&behind_links(&ar, &path)?);
+                let old = match ar.symlink_metadata(&path) {
+                    Ok(m) => Some(m),
+                    Err(e) if e.kind == VfsErrorKind::NotFound => None,
+                    Err(e) => return Err(e),
+                };
+                // The copy knows nothing about the permissions.
+                new.mode = old.as_ref().and_then(|m| m.mode);
+                let same = |m: &FileMetadata| base.as_ref().is_some_and(|b| m.is_same_version(b));
+                if let Some(m) = old.as_ref().filter(|m| !same(m)) {
+                    let info = |path: &VfsPath, m: &FileMetadata| uc_ops::job::FileInfo {
+                        place: None,
+                        path: path.clone(),
+                        size: m.size,
+                        modified: m.modified,
+                    };
+                    let q = uc_ops::Question::Conflict {
+                        source: info(&local, &new),
+                        target: info(&path, m),
+                        suggested_name: String::new(),
+                        can_append: false,
+                        changed: true,
+                    };
+                    use uc_ops::Answer::{Overwrite, OverwriteAll};
+                    if !matches!(ctx.ask(q), Overwrite | OverwriteAll) {
+                        return Ok(());
+                    }
+                }
+                let old = old.map(|m| (FileEntry::new(path.clone(), m), path.clone()));
+                let name = path.relative_to(&VfsPath::posix("/")).unwrap_or_default();
+                let here: VfsRef = Arc::new(LocalVfs);
+                let changes = uc_archive::Changes {
+                    replace: old.as_slice(),
+                    put: Some((&here, vec![(FileEntry::new(local, new), name)])),
+                    ..Default::default()
+                };
+                let missed = uc_archive::change(ctx, &vfs, &file, changes, options.oem, &pack)?;
+                let now = open()?;
+                let version = now.symlink_metadata(&path).ok();
+                // Only what is in the archive now may be deleted here.
+                let stored = stamp.filter(|_| missed == 0).map(|s| (s, version));
+                *done.lock() = Some((stored, now.id()));
+                Ok(())
+            },
+            move |a, _, w, cx| {
+                let sent = sent.lock().take();
+                if let Some(c) = a.edited.iter_mut().find(|c| c.copy == copy) {
+                    c.asking = false;
+                    if let Some((Some((stamp, base)), _)) = &sent {
+                        (c.uploaded, c.base) = (Some(*stamp), base.clone());
+                    }
+                }
+                if let Some((_, id)) = sent {
+                    a.reopen_archive(id, None, w, cx);
                 }
                 a.refresh_all(w, cx)
             },
@@ -1790,7 +2177,7 @@ impl Commander {
         self.go_path(side, Arc::new(LocalVfs), path, window, cx);
     }
 
-    fn go_path(
+    pub fn go_path(
         &mut self,
         side: usize,
         vfs: VfsRef,
@@ -1823,6 +2210,14 @@ impl Commander {
     fn start_rename(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let side = self.active;
         let Some(e) = self.here().current().cloned() else { return };
+        let vfs = &self.here().vfs;
+        let archive = self.archive(vfs);
+        if archive.as_ref().is_some_and(|a| !a.can_change()) {
+            return info(t!("archive-read-only"), window, cx);
+        }
+        if archive.is_none() && !vfs.capabilities().rename {
+            return info(t!("cannot-rename-here"), window, cx);
+        }
         let name = e.name.to_string_lossy().into_owned();
         let seen = self.identify(&e);
         let stem = 0..if e.meta.kind.is_dir_like() {
@@ -1877,6 +2272,15 @@ impl Commander {
             return notify_error(e, window, cx);
         }
         let vfs = self.place(side).0;
+        if let Some(ar) = self.archive(&vfs) {
+            let change = dialogs::ZipChange {
+                rename: Some((from, name.clone())),
+                focus: Some((side, name.into())),
+                ..Default::default()
+            };
+            let title = t!("cmd-rename-inline");
+            return dialogs::alter_zip(self, title, ar, change, uc_ops::Start::Now, window, cx);
+        }
         let Some(to) = from.parent().map(|d| d.join(&name)) else { return };
         let (f, t, id) = (from.clone(), to.clone(), vfs.id());
         // The file system knows best when `foo` and `Foo` are one file.
@@ -2017,6 +2421,9 @@ impl Commander {
         let (vfs, path) = self.place(self.active);
         let r = match (vfs.local_path(&path), self.net.connected.get(&vfs.id())) {
             (Some(d), _) => launch::terminal(&d, &self.config.terminal),
+            (None, Some(c)) if c.protocol.is_ssh() && c.proxy.is_some() => {
+                return info(t!("terminal-proxy"), window, cx);
+            }
             (None, Some(c)) if c.protocol.is_ssh() => {
                 let line = uc_net::ssh_command(c, &path.to_string());
                 launch::terminal_run(&line[0], &line[1..], &self.config.terminal)
@@ -2088,6 +2495,12 @@ impl Commander {
                     sort: p.sort,
                     locked: p.locked,
                     brief: p.brief,
+                    thumbs: p.thumbs,
+                    home: p
+                        .home
+                        .as_ref()
+                        .filter(|(v, p)| v.local_path(p).is_some())
+                        .map(|h| h.1.encode()),
                 });
             }
             out
@@ -2098,6 +2511,9 @@ impl Commander {
             left: side(&self.sides[0]),
             right: side(&self.sides[1]),
             right_active: self.active == 1,
+            split: Some(self.split).filter(|s| *s != 0.5),
+            columns: self.columns,
+            tree: self.tree.is_some(),
             command_history: self.history.clone(),
             fields: self.fields.clone(),
             recent_dirs: self
@@ -2121,9 +2537,10 @@ impl Commander {
             .edited
             .iter()
             .filter(|c| c.changed())
-            .filter_map(|c| Some((c.copy.clone(), c.vfs.clone()?, c.path.clone())))
+            .filter_map(|c| Some((c.copy.clone(), c.origin.clone()?, c.path.clone())))
             .collect();
-        if n == 0 && edited.is_empty() || self.left_background {
+        let compared = crate::compare::unsaved(cx);
+        if n == 0 && edited.is_empty() && compared.is_empty() || self.left_background {
             return cx.quit();
         }
         // One question is enough.
@@ -2142,6 +2559,10 @@ impl Commander {
             f = f.field(form::note(format!("{}\n{names}", t!("quit-edited"))));
             f = f.button("upload", t!("upload"));
         }
+        if !compared.is_empty() {
+            let names = compared.join("\n");
+            f = f.field(form::note(format!("{}\n{names}", t!("compare-unsaved"))));
+        }
         let quit = if n > 0 { t!("quit-cancel-jobs") } else { t!("quit-title") };
         f.danger("quit", quit)
             .on_cancel(move |_, cx| stays.update(cx, |this, _| this.quitting = false))
@@ -2149,8 +2570,8 @@ impl Commander {
                 this.update(cx, |this, cx| {
                     if id == "upload" {
                         this.quitting = false;
-                        for (copy, vfs, path) in edited.clone() {
-                            this.upload(copy, vfs, path, window, cx);
+                        for (copy, origin, path) in edited.clone() {
+                            this.upload(copy, origin, path, window, cx);
                         }
                         return;
                     }
@@ -2199,15 +2620,27 @@ fn next_request() -> u64 {
     NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
 }
 
+/// The file installed with the program, in the default browser. `place` is a
+/// part of it, one of those that `uc-manual` knows.
+pub fn open_manual(place: &str, window: &mut Window, cx: &mut App) {
+    let program = std::env::current_exe().unwrap_or_default();
+    let dir = program.parent().unwrap_or(Path::new(""));
+    let file = manual(dir, &uc_i18n::language(), place);
+    if let Err(e) = file.metadata().and_then(|_| launch::open(&file)) {
+        notify_error(VfsError::from(e).at(file.display()), window, cx);
+    }
+}
+
 /// The manual in this language or in English. Next to the program, or where
 /// packages for macOS and Linux put it.
-pub fn manual(program_dir: &Path, language: &str) -> PathBuf {
+pub fn manual(program_dir: &Path, language: &str, place: &str) -> PathBuf {
     let next_to = program_dir.join("manual");
     let above = program_dir.parent().unwrap_or(program_dir);
     let mac = above.join("Resources/manual");
     let linux = above.join("share/doc/ultimatecommander/manual");
     let page = |tag: &str| {
-        let name = format!("{tag}.html");
+        let dot = if place.is_empty() { "" } else { "." };
+        let name = format!("{tag}{dot}{place}.html");
         [&next_to, &mac, &linux].map(|d| d.join(&name)).into_iter().find(|f| f.is_file())
     };
     let english = || page(uc_i18n::DEFAULT);

@@ -589,10 +589,13 @@ impl S3Vfs {
 
 impl Vfs for S3Vfs {
     fn id(&self) -> String {
-        self.0.c.url()
+        crate::way::web_id(&self.0.c)
     }
     fn label(&self) -> String {
         self.0.c.label()
+    }
+    fn address(&self, path: &VfsPath) -> Option<String> {
+        crate::way::address(&self.0.c, path)
     }
     fn capabilities(&self) -> VfsCapabilities {
         VfsCapabilities {

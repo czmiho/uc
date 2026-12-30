@@ -56,6 +56,18 @@ impl Source {
         Self::from_temp(t)
     }
 
+    pub(crate) fn from_reader(
+        open: impl Fn() -> VfsResult<Box<dyn ReadSeek>> + Send + Sync + 'static,
+        len: u64,
+    ) -> Self {
+        Self { open: Arc::new(open), file: Mutex::new(None), len }
+    }
+
+    pub(crate) fn from_bytes(b: Vec<u8>) -> Self {
+        let (len, b) = (b.len() as u64, Arc::<[u8]>::from(b));
+        Self::from_reader(move || Ok(Box::new(io::Cursor::new(b.clone()))), len)
+    }
+
     pub fn from_temp(t: tempfile::NamedTempFile) -> VfsResult<Self> {
         let len = t.as_file().metadata()?.len();
         // Dropping the last clone deletes the file.

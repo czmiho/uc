@@ -4,7 +4,7 @@ use crate::{
     commander::{Commander, Goto},
     form,
     menus::{Entry, item},
-    pane::{LINE, MENU_BAR, TOOL_BAR},
+    pane::{DIVIDER, LINE, MENU_BAR, TOOL_BAR},
     prelude::*,
 };
 use std::{path::PathBuf, sync::Arc};
@@ -41,6 +41,18 @@ pub fn show_properties(paths: Vec<PathBuf>, security: bool, window: &mut Window,
     #[cfg(windows)]
     if let Err(e) = uc_io::shell::show_properties(paths, security) {
         notify_error(e, window, cx);
+    }
+}
+
+/// What the shell and other programs offer for the files; only on Windows.
+#[cfg_attr(not(windows), allow(unused_variables))]
+pub fn system_menu(paths: Vec<PathBuf>, at: Point<Pixels>, window: &mut Window, cx: &mut App) {
+    #[cfg(windows)]
+    {
+        let [x, y] = [at.x, at.y].map(|n| (f32::from(n) * window.scale_factor()) as i32);
+        if let Err(e) = uc_io::shell::system_menu(paths, x, y, report(window, cx)) {
+            notify_error(e, window, cx);
+        }
     }
 }
 
@@ -225,7 +237,8 @@ impl Commander {
                 .selected(on.as_ref() == Some(&v.path))
                 .tooltip(tip)
                 .on_click(cx.listener(move |a, _, w, cx| a.go_volume(side, &go, w, cx)));
-            let button = div().flex_none().child(button).on_mouse_down(
+            let to = VfsPath::local(&v.path);
+            let button = div().id(("volume-place", i)).flex_none().child(button).on_mouse_down(
                 MouseButton::Right,
                 cx.listener(move |a, e: &MouseDownEvent, w, cx| {
                     cx.stop_propagation();
@@ -233,7 +246,8 @@ impl Commander {
                     a.show_menu(e.position, entries, w, cx);
                 }),
             );
-            out.push(button.into_any_element());
+            let place = move |_: &Self| Some((Arc::new(LocalVfs) as uc_core::VfsRef, to.clone()));
+            out.push(self.accept(button, place, cx).into_any_element());
         }
         out
     }
@@ -260,14 +274,45 @@ impl Commander {
         out
     }
 
+    /// Left edge and width of a panel.
+    pub fn panel_box(&self, side: usize, window: &Window) -> (Pixels, Pixels) {
+        let tree = self.tree_width(window);
+        let all = window.viewport_size().width - tree - DIVIDER;
+        let left = (all * self.split).round();
+        if side == 0 { (tree, left) } else { (tree + left + DIVIDER, all - left) }
+    }
+
+    pub fn tree_width(&self, window: &Window) -> Pixels {
+        match self.tree {
+            Some(_) => (window.viewport_size().width * 0.2).clamp(px(120.), px(280.)).round(),
+            None => px(0.),
+        }
+    }
+
     pub fn below_header(&self, side: usize, window: &Window) -> Point<Pixels> {
         let b = &self.config.bars;
         let lines = 1 + b.volumes as u8 + b.tabs as u8;
         let tools = if b.tools { TOOL_BAR } else { px(0.) };
-        point(
-            window.viewport_size().width / 2. * side as f32 + px(6.),
-            MENU_BAR + tools + LINE * lines as f32,
-        )
+        point(self.panel_box(side, window).0 + px(6.), MENU_BAR + tools + LINE * lines as f32)
+    }
+
+    /// Below the file under the cursor.
+    pub fn at_cursor(&self, side: usize, window: &Window) -> Point<Pixels> {
+        let s = &self.sides[side];
+        let (p, row) = (s.tabs.current(), s.row());
+        let top = self.below_header(side, window) + point(px(0.), LINE * 2.);
+        let at = if p.brief {
+            let ((rows, columns), i) = (s.grid(), p.cursor());
+            let column = (i / rows).saturating_sub(s.first_column);
+            let x = s.area.width / columns as f32 * column as f32;
+            point(x, row * (i % rows + 1) as f32)
+        } else {
+            point(
+                px(24.),
+                row * (p.cursor() + 1) as f32 + s.scroll.0.borrow().base_handle.offset().y,
+            )
+        };
+        top + at
     }
 
     pub fn volume_menu(&mut self, side: usize, window: &mut Window, cx: &mut Context<Self>) {
@@ -293,6 +338,23 @@ impl Commander {
                 a.focus_side(side, w, cx);
             }));
         }
+        entries.push(Entry::Separator);
+        let places = [
+            (t!("place-desktop"), dirs::desktop_dir()),
+            (t!("place-documents"), dirs::document_dir()),
+            (t!("place-downloads"), dirs::download_dir()),
+        ];
+        for (name, dir) in places {
+            // Whoever wants none of them has the home directory there.
+            let Some(dir) = dir.filter(|d| Some(d) != std::env::home_dir().as_ref()) else {
+                continue;
+            };
+            entries.push(item(name, "", false, move |a, w, cx| {
+                a.focus_side(side, w, cx);
+                a.go_to_local(side, VfsPath::local(&dir), w, cx);
+            }));
+        }
+        entries.push(item(t!("cmd-trash-can"), "", false, crate::trashcan::open));
         let at = self.below_header(side, window);
         self.show_menu(at, entries, window, cx);
         self.volume_menu = Some(side);

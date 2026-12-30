@@ -13,18 +13,22 @@ use component::{
 };
 use std::{ops::RangeInclusive, str::FromStr};
 use uc_core::{
-    config::{Config, DateChoice, IconChoice, MarkButton, OnConflict, ThemeChoice, TypeColor},
+    config::{
+        Config, DateChoice, IconChoice, MarkButton, OnConflict, PluginConfig, ThemeChoice,
+        TypeColor,
+    },
     format::SizeStyle,
     keymap::{Chord, Command, Os, Profile},
 };
 
-const PAGES: [(&str, IconName); 6] = [
+const PAGES: [(&str, IconName); 7] = [
     ("page-look", IconName::Palette),
     ("page-files", IconName::File),
     ("page-control", IconName::Keyboard),
     ("page-operations", IconName::Copy),
     ("page-history", IconName::RotateCcwClock),
     ("page-connections", IconName::Server),
+    ("page-plugins", IconName::Package),
 ];
 
 type Fonts = SelectState<SearchableVec<SharedString>>;
@@ -45,6 +49,14 @@ struct Fields {
     retries: Entity<InputState>,
 }
 
+struct PluginRow {
+    file: String,
+    extensions: Entity<InputState>,
+    enabled: bool,
+    /// Why it does not work here.
+    error: Option<String>,
+}
+
 pub struct SettingsView {
     app: Entity<Commander>,
     /// What the user has chosen so far.
@@ -56,6 +68,7 @@ pub struct SettingsView {
     fields: Fields,
     fonts: Entity<Fonts>,
     colors: Vec<(Entity<InputState>, Entity<ColorPickerState>)>,
+    plugins: Vec<PluginRow>,
     shortcuts: Entity<Shortcuts>,
     advanced: bool,
     cleared: bool,
@@ -146,6 +159,7 @@ impl SettingsView {
         };
         let shortcuts = cx.new(|cx| Shortcuts::new(app.clone(), window, cx));
         let colors = draft.view.colors.clone();
+        let plugins = draft.plugins.clone();
         let mut this = Self {
             app,
             base: draft.clone(),
@@ -154,6 +168,7 @@ impl SettingsView {
             fields,
             fonts,
             colors: Vec::new(),
+            plugins: Vec::new(),
             shortcuts,
             advanced: false,
             cleared: false,
@@ -163,7 +178,54 @@ impl SettingsView {
         for t in colors {
             this.add_color(&t.mask, t.rgb().map_or(gpui_kit::black(), to_hsla), window, cx);
         }
+        for p in plugins {
+            this.add_plugin(p, window, cx);
+        }
         this
+    }
+
+    fn add_plugin(&mut self, p: PluginConfig, window: &mut Window, cx: &mut Context<Self>) {
+        let extensions = cx.new(|cx| {
+            InputState::new(window, cx)
+                .default_value(p.extensions)
+                .placeholder(t!("plugin-extensions"))
+        });
+        self.plugins.push(PluginRow { file: p.file, extensions, enabled: p.enabled, error: None });
+    }
+
+    /// Let the user find plugins, and try right away whether they work.
+    fn choose_plugin(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let what =
+            PathPromptOptions { files: true, directories: false, multiple: true, prompt: None };
+        let paths = cx.prompt_for_paths(what);
+        cx.spawn_in(window, async move |this, cx| {
+            let Ok(Ok(Some(paths))) = paths.await else { return };
+            for path in paths {
+                let file = path.display().to_string();
+                let extensions = default_extensions(&path).unwrap_or_default();
+                let new = PluginConfig { file: file.clone(), extensions, enabled: true };
+                let added = this.update_in(cx, |s, window, cx| {
+                    if s.plugins.iter().any(|p| p.file == new.file) {
+                        return false;
+                    }
+                    s.add_plugin(new, window, cx);
+                    cx.notify();
+                    true
+                });
+                if !added.unwrap_or(false) {
+                    continue;
+                }
+                let tried = file.clone();
+                let r = blocking(move || uc_archive::try_plugin(&tried)).await;
+                let _ = this.update(cx, |s, cx| {
+                    if let Some(p) = s.plugins.iter_mut().find(|p| p.file == file) {
+                        p.error = r.err().map(|e| e.to_string());
+                    }
+                    cx.notify();
+                });
+            }
+        })
+        .detach();
     }
 
     fn add_color(&mut self, mask: &str, c: Hsla, window: &mut Window, cx: &mut Context<Self>) {
@@ -193,6 +255,15 @@ impl SettingsView {
             .map(|(m, p)| TypeColor {
                 mask: text(m),
                 color: to_hex(p.read(cx).value().unwrap_or_default()),
+            })
+            .collect();
+        c.plugins = self
+            .plugins
+            .iter()
+            .map(|p| PluginConfig {
+                file: p.file.clone(),
+                extensions: text(&p.extensions),
+                enabled: p.enabled,
             })
             .collect();
         (c.editor, c.terminal) = (text(&f.editor), text(&f.terminal));
@@ -536,6 +607,55 @@ impl SettingsView {
             )
     }
 
+    fn plugins(&mut self, cx: &mut Context<Self>) -> Div {
+        let error = colors(cx).error;
+        let rows = self.plugins.iter().enumerate().map(|(i, p)| {
+            let name = std::path::Path::new(&p.file).file_name().unwrap_or_default();
+            let name = name.to_string_lossy().into_owned();
+            let row = h_flex()
+                .gap_2()
+                .child(
+                    div().w(px(200.)).truncate().child(
+                        Checkbox::new(("plugin", i))
+                            .label(name)
+                            .checked(p.enabled)
+                            .tooltip(p.file.clone())
+                            .on_click(cx.listener(move |s, on: &bool, _, cx| {
+                                s.plugins[i].enabled = *on;
+                                cx.notify();
+                            })),
+                    ),
+                )
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .child(Input::new(&p.extensions).id(("extensions", i)).small()),
+                )
+                .child(icon_button(("remove-plugin", i), IconName::Trash, t!("remove")).on_click(
+                    cx.listener(move |s, _, _, cx| {
+                        s.plugins.remove(i);
+                        cx.notify();
+                    }),
+                ));
+            let e = p.error.clone();
+            v_flex().child(row).children(e.map(|e| div().text_color(error).child(e)))
+        });
+        let rows: Vec<_> = rows.collect();
+        page()
+            .child(note(t!("plugins-help"), cx))
+            .when(!cfg!(windows), |d| d.child(note(t!("plugins-wine"), cx)))
+            .children(rows)
+            .child(
+                h_flex().child(
+                    Button::new("add-plugin")
+                        .small()
+                        .label(t!("plugin-add"))
+                        .on_click(cx.listener(|s, _, window, cx| s.choose_plugin(window, cx))),
+                ),
+            )
+    }
+
     fn connections(&mut self, cx: &mut Context<Self>) -> Div {
         let f = &self.fields;
         page()
@@ -553,6 +673,16 @@ impl SettingsView {
                 ))
             })
     }
+}
+
+/// Plugins come with a description for the installer of Total Commander.
+fn default_extensions(plugin: &std::path::Path) -> Option<String> {
+    let text = std::fs::read(plugin.with_file_name("pluginst.inf")).ok()?;
+    String::from_utf8_lossy(&text).lines().find_map(|l| {
+        let (key, value) = l.split_once('=')?;
+        let ours = key.trim().eq_ignore_ascii_case("defaultextension");
+        ours.then(|| value.trim().replace(',', ";"))
+    })
 }
 
 fn index<T: PartialEq>(all: &[T], v: T) -> usize {
@@ -595,7 +725,8 @@ impl Render for SettingsView {
             2 => self.control(cx),
             3 => self.operations(cx),
             4 => self.history(cx),
-            _ => self.connections(cx),
+            5 => self.connections(cx),
+            _ => self.plugins(cx),
         };
         let file = self.app.read(cx).dir.join("config.toml").display().to_string();
         let message = match &self.error {

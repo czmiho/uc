@@ -5,13 +5,14 @@ use crate::{
     commander::{Commander, KEPT_MASKS, expand_home, parse_path},
     form::{self, Form},
     jobs::Show,
+    pane::Taken,
     prelude::*,
     totals::TotalsView,
 };
-use std::{collections::HashSet, path::PathBuf, sync::Arc};
+use std::{collections::HashSet, ffi::OsString, path::PathBuf, sync::Arc};
 use uc_archive::{
-    ArchiveKind, ArchiveOptions, ArchiveVfs, Codec, Originals, PackOptions, pack as pack_files,
-    update_zip,
+    ArchiveKind, ArchiveVfs, Changes, Codec, OemCodepage, Originals, PackOptions,
+    pack as pack_files,
 };
 use uc_core::{
     FileEntry, FileKind, Vfs, VfsError, VfsErrorKind, VfsPath, VfsRef, VfsResult,
@@ -38,6 +39,12 @@ fn typed_path(text: &str, vfs: &dyn Vfs, dir: &VfsPath) -> VfsPath {
         Some(n) if !n.contains(['/', '\\']) && !matches!(n, "." | "..") => dir.join(n),
         _ => parse_path(text, vfs, dir),
     }
+}
+
+/// The directory and the mask in a target such as `/backup/*.bak`.
+fn wild(target: &VfsPath) -> Option<(VfsPath, String)> {
+    let name = target.file_name()?.to_string_lossy().into_owned();
+    Some((target.parent()?, name)).filter(|(_, n)| uc_core::mask::is_wild(n))
 }
 
 /// `photos` for `photos.zip`, always a single name.
@@ -145,6 +152,10 @@ pub fn make_dir(a: &mut Commander, window: &mut Window, cx: &mut Context<Command
     let side = a.active;
     let name = a.here().current().map(|e| e.split_name().0).unwrap_or_default();
     let (vfs, dir) = a.place(side);
+    let archive = a.archive(&vfs);
+    if archive.as_ref().is_some_and(|ar| !ar.can_change()) {
+        return form::message(t!("cmd-make-dir"), t!("archive-read-only"), window, cx);
+    }
     Form::new(t!("cmd-make-dir"))
         .field(form::text("name", t!("make-dir-help"), name))
         .button("ok", t!("ok"))
@@ -152,6 +163,21 @@ pub fn make_dir(a: &mut Commander, window: &mut Window, cx: &mut Context<Command
             let spec = v.text("name");
             if spec.trim().is_empty() {
                 return Err(t!("invalid-value"));
+            }
+            if let Some(ar) = &archive {
+                let chains = uc_ops::dir_chains(&spec).map_err(|e| e.to_string())?;
+                let dir = ar.stored_dir(&dir);
+                let path = |c: &Vec<&str>| c.iter().fold(dir.clone(), |p, n| p.join(n));
+                let change = ZipChange {
+                    make: chains.iter().map(path).collect(),
+                    focus: Some((side, chains[0][0].into())),
+                    ..Default::default()
+                };
+                let title = t!("cmd-make-dir");
+                this.update(cx, |a, cx| {
+                    alter_zip(a, title, ar.clone(), change, Start::Now, window, cx)
+                });
+                return Ok(());
             }
             let (vfs, dir) = (vfs.clone(), dir.clone());
             let work = blocking(move || uc_ops::make_dirs(&*vfs, &dir, &spec));
@@ -175,15 +201,204 @@ pub fn make_dir(a: &mut Commander, window: &mut Window, cx: &mut Context<Command
         });
 }
 
+/// Shift+F4: an empty file, open in the editor at once.
+pub fn new_file(a: &mut Commander, window: &mut Window, cx: &mut Context<Commander>) {
+    let this = cx.entity();
+    let side = a.active;
+    let (vfs, dir) = a.place(side);
+    let archive = a.archive(&vfs);
+    if archive.as_ref().is_some_and(|ar| !ar.can_change()) {
+        return form::message(t!("cmd-new-file"), t!("archive-read-only"), window, cx);
+    }
+    let name = a.here().current().filter(|e| !e.meta.kind.is_dir_like());
+    let name = name.map(|e| e.display_name()).unwrap_or_default();
+    Form::new(t!("cmd-new-file"))
+        .field(form::text("name", t!("new-file-name"), name))
+        .button("ok", t!("ok"))
+        .open(window, cx, move |_, v, window, cx| {
+            let name = v.text("name").trim().to_string();
+            if name.is_empty() {
+                return Err(t!("invalid-value"));
+            }
+            let (vfs, path) = (vfs.clone(), parse_path(&name, &*vfs, &dir));
+            let Some(name) = path.file_name() else {
+                return Err(t!("invalid-value"));
+            };
+            if let Some(ar) = &archive {
+                let made = || {
+                    let p = temp_slot()?.join(&name);
+                    std::fs::File::create(&p)?;
+                    let p = VfsPath::local(p);
+                    let m = uc_core::Vfs::symlink_metadata(&LocalVfs, &p)?;
+                    Ok::<_, uc_core::VfsError>(FileEntry::new(p, m))
+                };
+                let e = made().map_err(|e| e.to_string())?;
+                let into = path.parent().unwrap_or_else(|| dir.clone());
+                // One that is there already stays.
+                let ar = ar.clone();
+                let title = t!("cmd-new-file");
+                this.update(cx, |a, cx| {
+                    // As in Total Commander, it is opened then.
+                    if let Ok(m) = vfs.metadata(&path) {
+                        if m.is_dir() {
+                            return form::message(title, t!("error-exists"), window, cx);
+                        }
+                        return a.edit_file(vfs, FileEntry::new(path, m), window, cx);
+                    }
+                    let change = ZipChange {
+                        add: Some((Arc::new(LocalVfs), vec![e], into)),
+                        focus: Some((side, name)),
+                        edit: Some(path),
+                        ..Default::default()
+                    };
+                    alter_zip(a, title, ar, change, Start::Now, window, cx)
+                });
+                return Ok(());
+            }
+            let v = vfs.clone();
+            let work = blocking(move || {
+                match v.create(&path, Default::default()) {
+                    Ok(f) => f.finish()?,
+                    // As in Total Commander, it is opened then.
+                    Err(e) if e.kind == VfsErrorKind::AlreadyExists => {}
+                    Err(e) => return Err(e),
+                }
+                let m = v.metadata(&path)?;
+                Ok(FileEntry::new(path, m))
+            });
+            this.update(cx, |_, cx| {
+                cx.spawn_in(window, async move |this, cx| {
+                    let r = work.await;
+                    let _ = this.update_here(cx, |a, window, cx| match r {
+                        Ok(e) => {
+                            a.refresh_to(side, Some(name), window, cx);
+                            a.refresh(1 - side, window, cx);
+                            if !e.meta.is_dir() {
+                                a.edit_file(vfs, e, window, cx);
+                            }
+                        }
+                        Err(e) => notify_error(e, window, cx),
+                    });
+                })
+                .detach();
+            });
+            Ok(())
+        });
+}
+
+/// A symbolic link; in Windows a shortcut.
+pub fn create_link(a: &mut Commander, window: &mut Window, cx: &mut Context<Commander>) {
+    let Some(e) = a.here().current().cloned() else { return };
+    let (src, dst) = (a.place(a.active).0, a.place(1 - a.active));
+    link_to(a, src, vec![e], dst, window, cx);
+}
+
+fn link_text(p: &VfsPath) -> OsString {
+    match p {
+        VfsPath::Local(p) => p.into(),
+        VfsPath::Posix(p) => p.into(),
+    }
+}
+
+/// Links in `dir`. For a single file, its name can be changed.
+pub fn link_to(
+    _: &mut Commander,
+    src: VfsRef,
+    items: Vec<FileEntry>,
+    (dst, dir): (VfsRef, VfsPath),
+    window: &mut Window,
+    cx: &mut Context<Commander>,
+) {
+    // A path means nothing on another computer.
+    if src.id() != dst.id() || items.is_empty() {
+        return form::message(t!("cmd-create-link"), t!("error-unsupported"), window, cx);
+    }
+    let this = cx.entity();
+    let local = dst.local_path(&dir).is_some();
+    let ending = if cfg!(windows) && local { ".lnk" } else { "" };
+    let text = match &items[..] {
+        // Not the label, which may be a path.
+        [one] => format!("{}{}{ending}", dir_text(&dir), one.name.to_string_lossy()),
+        _ => dir_text(&dir),
+    };
+    Form::new(t!("cmd-create-link"))
+        .width(600.)
+        .field(form::text("to", t!("link-to", what = what(&items)), text))
+        .button("ok", t!("ok"))
+        .open(window, cx, move |_, v, window, cx| {
+            let text = v.text("to");
+            if text.trim().is_empty() {
+                return Err(t!("invalid-value"));
+            }
+            let (dst, items) = (dst.clone(), items.clone());
+            let to = typed_path(&text, &*dst, &dir);
+            let title = t!("job-link", what = what(&items));
+            let work = move |ctx: &uc_ops::JobCtx| {
+                let into = items.len() > 1 || dst.metadata(&to).is_ok_and(|m| m.is_dir());
+                for e in &items {
+                    ctx.check()?;
+                    let link = match into {
+                        true => to.join(format!("{}{ending}", e.name.to_string_lossy())),
+                        false => to.clone(),
+                    };
+                    #[cfg(windows)]
+                    if let (Some(from), Some(link)) =
+                        (dst.local_path(&e.path), dst.local_path(&link))
+                    {
+                        uc_io::shell::shortcut(&from, &link)?;
+                        continue;
+                    }
+                    dst.symlink(&link_text(&e.path), &link)?;
+                }
+                Ok(())
+            };
+            this.update(cx, |a, cx| {
+                a.start_job(
+                    title,
+                    String::new(),
+                    Start::Now,
+                    Show::Dialog,
+                    window,
+                    cx,
+                    work,
+                    |a, _, w, cx| a.refresh_all(w, cx),
+                );
+            });
+            Ok(())
+        });
+}
+
+/// Shift+F5: under another name next to the original.
+pub fn copy_here(a: &mut Commander, window: &mut Window, cx: &mut Context<Commander>) {
+    let side = a.active;
+    let (items, (src, base)) = (a.here().targets(), a.place(side));
+    let text = match &items[..] {
+        [one] => one.display_name(),
+        _ => "*.*".into(),
+    };
+    let to = (src.clone(), base.clone());
+    transfer_items(a, src, base, items, false, to, Some(text), false, Some(side), window, cx);
+}
+
 pub fn delete(
     a: &mut Commander,
     permanent: bool,
     window: &mut Window,
     cx: &mut Context<Commander>,
 ) {
-    let side = a.active;
-    let vfs = a.place(side).0;
-    let items = a.here().targets();
+    let (src, items) = (a.place(a.active).0, a.here().targets());
+    delete_from(a, a.active, src, items, permanent, window, cx);
+}
+
+pub fn delete_from(
+    a: &mut Commander,
+    side: usize,
+    vfs: VfsRef,
+    items: Vec<FileEntry>,
+    permanent: bool,
+    window: &mut Window,
+    cx: &mut Context<Commander>,
+) {
     if items.is_empty() {
         return;
     }
@@ -194,24 +409,14 @@ pub fn delete(
     let permanent = permanent || no_trash;
     let this = cx.entity();
     let go = {
-        let items = items.clone();
+        let (items, vfs) = (items.clone(), vfs.clone());
         move |a: &mut Commander, window: &mut Window, cx: &mut Context<Commander>| {
             let title = t!("job-delete", what = what(&items));
             let (items, vfs) = (items.clone(), vfs.clone());
             if let Some(ar) = archive.clone() {
                 let paths: Vec<_> = items.iter().map(|e| e.path.clone()).collect();
-                return change_zip(
-                    a,
-                    title,
-                    ar,
-                    paths,
-                    None,
-                    false,
-                    Some(side),
-                    Start::Now,
-                    window,
-                    cx,
-                );
+                let change = ZipChange { remove: paths, side: Some(side), ..Default::default() };
+                return alter_zip(a, title, ar, change, Start::Now, window, cx);
             }
             let queue = uc_ops::queue_name(&[&vfs]);
             a.panel_mut(side).clear_selection();
@@ -238,7 +443,7 @@ pub fn delete(
     let form = Form::new(t!("cmd-delete")).field(form::note(head)).field(form::note(names(&items)));
     // How much is in the directories is easily forgotten.
     let form = if permanent && items.iter().any(|e| e.meta.is_dir()) {
-        form.field(form::view(TotalsView::new(a.place(side).0, items.clone(), false, cx)))
+        form.field(form::view(TotalsView::new(vfs.clone(), items.clone(), false, cx)))
     } else {
         form
     };
@@ -251,41 +456,60 @@ pub fn delete(
     });
 }
 
-/// Delete from a ZIP, or add files to it.
-#[allow(clippy::too_many_arguments)]
-fn change_zip(
+/// Changes of a ZIP that is shown in a panel.
+#[derive(Default)]
+pub struct ZipChange {
+    pub remove: Vec<VfsPath>,
+    pub add: Option<(VfsRef, Vec<FileEntry>, VfsPath)>,
+    pub move_files: bool,
+    /// Next to the originals, under other names.
+    pub beside: bool,
+    pub rename_mask: Option<String>,
+    pub keep: Option<VfsPath>,
+    pub rename: Option<(VfsPath, String)>,
+    pub make: Vec<VfsPath>,
+    /// Whose selection is done with.
+    pub side: Option<usize>,
+    /// Where the cursor goes afterwards.
+    pub focus: Option<(usize, OsString)>,
+    /// A file that the editor opens then.
+    pub edit: Option<VfsPath>,
+}
+
+pub fn alter_zip(
     a: &mut Commander,
     title: String,
     archive: Arc<ArchiveVfs>,
-    remove: Vec<VfsPath>,
-    add: Option<(VfsRef, Vec<FileEntry>, VfsPath)>,
-    move_files: bool,
-    // Whose selection is done with.
-    side: Option<usize>,
+    change: ZipChange,
     start: Start,
     window: &mut Window,
     cx: &mut Context<Commander>,
 ) {
     use uc_core::Vfs as _;
-    if archive.kind() != ArchiveKind::Zip {
+    if !archive.can_change() {
         return form::message(title, t!("archive-read-only"), window, cx);
     }
     let options = PackOptions {
         password: archive.password(),
-        move_files,
+        move_files: change.move_files,
+        rename_mask: change.rename_mask,
+        keep_structure_from: change.keep,
+        beside: change.beside,
         temp_dir: temp_dir(),
         ..Default::default()
     };
-    let ArchiveOptions { oem, .. } = a.archive_options(None);
+    let oem = archive.oem();
     let id = archive.id();
     // Data travels where the files come from, or where the archive is.
     let mut places = vec![&archive.file().0];
-    places.extend(add.iter().map(|a| &a.0));
+    places.extend(change.add.iter().map(|a| &a.0));
     places.reverse();
     let queue = uc_ops::queue_name(&places);
-    if let Some(side) = side {
+    if let Some(side) = change.side {
         a.panel_mut(side).clear_selection();
     }
+    let (add, remove, rename, make) = (change.add, change.remove, change.rename, change.make);
+    let (focus, edit) = (change.focus, change.edit);
     a.start_job(
         title,
         queue,
@@ -297,12 +521,22 @@ fn change_zip(
             let (vfs, path) = archive.file();
             // The panel may show a linked directory.
             let add = add.as_ref().map(|(v, items, dir)| (v, items, archive.stored_dir(dir)));
-            let add = add.as_ref().map(|(v, items, dir)| (*v, (*items).clone(), dir));
-            let remove = (!remove.is_empty()).then_some((&*archive, &remove[..]));
-            update_zip(ctx, vfs, path, remove, add, oem, &options)
+            let changes = Changes {
+                remove: (!remove.is_empty()).then_some((&*archive, &remove[..])),
+                add: add.as_ref().map(|(v, items, dir)| (*v, (*items).clone(), dir)),
+                rename: rename.as_ref().map(|(p, name)| (&*archive, p, &name[..])),
+                make: &make,
+                ..Default::default()
+            };
+            uc_archive::change(ctx, vfs, path, changes, oem, &options).map(drop)
         },
-        move |a, _, w, cx| {
-            a.reopen_archive(id, w, cx);
+        move |a, ok, w, cx| {
+            let edit = edit.filter(|_| ok);
+            a.reopen_and(id, focus.filter(|_| ok), w, cx, |a, vfs, w, cx| {
+                if let Some((p, m)) = edit.and_then(|p| Some((p.clone(), vfs.metadata(&p).ok()?))) {
+                    a.edit_file(vfs, FileEntry::new(p, m), w, cx);
+                }
+            });
             a.refresh_all(w, cx);
         },
     );
@@ -358,7 +592,7 @@ pub fn transfer(
 }
 
 /// `items` of one panel to any directory.
-pub fn transfer_to(
+fn transfer_to(
     a: &mut Commander,
     side: usize,
     items: Vec<FileEntry>,
@@ -367,10 +601,22 @@ pub fn transfer_to(
     window: &mut Window,
     cx: &mut Context<Commander>,
 ) {
-    let p = a.panel(side);
-    let far = p.vfs.capabilities().virtual_list || p.branch;
+    let far = a.panel(side).is_far();
     let (src, base) = a.place(side);
-    transfer_items(a, src, base, items, far, to, moving, Some(side), window, cx);
+    transfer_items(a, src, base, items, far, to, None, moving, Some(side), window, cx);
+}
+
+pub fn transfer_taken(
+    a: &mut Commander,
+    side: usize,
+    t: Taken,
+    to: (VfsRef, VfsPath),
+    moving: bool,
+    window: &mut Window,
+    cx: &mut Context<Commander>,
+) {
+    let Taken { src, base, items, far } = t;
+    transfer_items(a, src, base, items, far, to, None, moving, Some(side), window, cx);
 }
 
 /// Linux copies them with the other attributes.
@@ -385,8 +631,23 @@ pub fn drop_files(
     _: &mut Commander,
     to: (VfsRef, VfsPath),
     paths: Vec<PathBuf>,
+    moving: bool,
     window: &mut Window,
     cx: &mut Context<Commander>,
+) {
+    look_at(paths, window, cx, move |a, items, window, cx| {
+        let Some(base) = items.first().and_then(|e| e.path.parent()) else { return };
+        let from = Arc::new(LocalVfs);
+        transfer_items(a, from, base, items, false, to, None, moving, None, window, cx);
+    });
+}
+
+/// Files of this computer that another program has named.
+pub fn look_at(
+    paths: Vec<PathBuf>,
+    window: &mut Window,
+    cx: &mut Context<Commander>,
+    f: impl FnOnce(&mut Commander, Vec<FileEntry>, &mut Window, &mut Context<Commander>) + 'static,
 ) {
     use uc_core::Vfs as _;
     // They may come from a slow or a dead network disk.
@@ -415,9 +676,7 @@ pub fn drop_files(
                 }
                 notify_error(text, window, cx);
             }
-            let Some(base) = items.first().and_then(|e| e.path.parent()) else { return };
-            let from = Arc::new(LocalVfs);
-            transfer_items(a, from, base, items, false, to, false, None, window, cx);
+            f(a, items, window, cx);
         });
     })
     .detach();
@@ -431,6 +690,8 @@ fn transfer_items(
     items: Vec<FileEntry>,
     far: bool,
     (dst, dst_dir): (VfsRef, VfsPath),
+    // The target to begin with, unless it is that directory.
+    text: Option<String>,
     moving: bool,
     // Whose selection is done with.
     side: Option<usize>,
@@ -448,7 +709,8 @@ fn transfer_items(
     };
     let title = if moving { t!("cmd-move") } else { t!("cmd-copy") };
     let label = if dst.label().is_empty() { head } else { format!("{head} {}", dst.label()) };
-    let (text, earlier) = (dir_text(&dst_dir), a.earlier("copy-to"));
+    let text = text.unwrap_or_else(|| dir_text(&dst_dir));
+    let earlier = a.earlier("copy-to");
     // The history holds only directories of this computer.
     let earlier = if dst.local_path(&dst_dir).is_some() { earlier } else { Vec::new() };
     let to = form::directory("to", label, text, earlier, dst.clone());
@@ -481,6 +743,10 @@ fn transfer_items(
         let on = a.config.io.copy_security;
         form = form.field(form::check("security", access_label(), on));
     }
+    // An archive is written as a whole, and files move to one place only.
+    if !moving && a.archive(&dst).is_none() {
+        form = form.field(form::folders("also", t!("copy-also-to")));
+    }
     form.button("ok", t!("ok")).key_button("queue", t!("queue"), "f2").open(
         window,
         cx,
@@ -509,80 +775,194 @@ fn transfer_items(
                 (src.clone(), parse_path(&text, &*src, &base))
             };
             let shown = if absolute { dst_dir.clone() } else { base.clone() };
+            let also = v.text("also");
+            let also: Vec<_> = also.split(';').map(str::trim).filter(|s| !s.is_empty()).collect();
+            let also: Vec<_> = also.into_iter().map(expand_home).collect();
+            if also.iter().any(|p| !p.is_absolute()) {
+                return Err(t!("copy-also-local"));
+            }
             let is_dir = text.trim_end().ends_with(['/', std::path::MAIN_SEPARATOR]);
-            let verb = if moving {
-                t!("job-move", what = what(&items))
-            } else {
-                t!("job-copy", what = what(&items))
+            let order = Order {
+                src: src.clone(),
+                items: items.clone(),
+                dst,
+                target,
+                also: also.into_iter().map(VfsPath::local).collect(),
+                shown,
+                is_dir,
+                keep: v.flag("keep").then(|| base.clone()),
+                moving,
+                options,
+                side,
+                start: if id == "queue" { Start::Queue } else { Start::Now },
             };
-            let start = if id == "queue" { Start::Queue } else { Start::Now };
-            let keep = v.flag("keep").then(|| base.clone());
-            let (src, items) = (src.clone(), items.clone());
             this.update(cx, |a, cx| {
-                if options.only.is_some() {
+                if order.options.only.is_some() {
                     a.keep_value("copy-only", &v.text("only"));
                 }
-                if dst.local_path(&target).is_some() {
+                if order.dst.local_path(&order.target).is_some() {
                     a.keep_value("copy-to", text.trim());
                 }
-                if let Some(ar) = a.archive(&dst) {
-                    if options.only.is_some() {
-                        return form::message(verb, t!("only-files-not-here"), window, cx);
-                    }
-                    return change_zip(
-                        a,
-                        verb,
-                        ar,
-                        Vec::new(),
-                        Some((src, items, target)),
-                        moving,
-                        side,
-                        start,
-                        window,
-                        cx,
-                    );
-                }
-                let mut t = Transfer {
-                    src,
-                    items,
-                    dst,
-                    dst_dir: target,
-                    rename_to: None,
-                    keep_structure_from: keep,
-                    remove_source: moving,
-                    options,
-                };
-                let queue = t.queue_name();
-                if let Some(side) = side {
-                    a.panel_mut(side).clear_selection();
-                }
-                a.start_job(
-                    verb,
-                    queue,
-                    start,
-                    show(start),
-                    window,
-                    cx,
-                    move |ctx| {
-                        // "dir/new-name" without a separator at the end.
-                        let exists = t.dst.metadata(&t.dst_dir).is_ok_and(|m| m.is_dir());
-                        if !is_dir
-                            && !exists
-                            && t.items.len() == 1
-                            && let (Some(dir), Some(name)) =
-                                (t.dst_dir.parent(), t.dst_dir.file_name())
-                        {
-                            t.rename_to = Some(name.to_string_lossy().into_owned());
-                            t.dst_dir = dir;
-                        }
-                        target_dir(ctx, &t.dst, &shown, &t.dst_dir)?;
-                        t.run(ctx)
-                    },
-                    |a, _, w, cx| a.refresh_all(w, cx),
-                );
+                send(a, order, window, cx);
             });
             Ok(())
         },
+    );
+}
+
+/// Files on their way: what F5 and F6, the mouse and the clipboard have in
+/// common.
+struct Order {
+    src: VfsRef,
+    items: Vec<FileEntry>,
+    dst: VfsRef,
+    target: VfsPath,
+    /// More directories of this computer for the same files.
+    also: Vec<VfsPath>,
+    /// The directory that a panel shows; it is not made when it is missing.
+    shown: VfsPath,
+    /// The target can only be a directory, not a new name.
+    is_dir: bool,
+    keep: Option<VfsPath>,
+    moving: bool,
+    options: TransferOptions,
+    side: Option<usize>,
+    start: Start,
+}
+
+/// Without any questions, except those about files that are already there.
+pub fn transfer_now(
+    a: &mut Commander,
+    src: VfsRef,
+    items: Vec<FileEntry>,
+    (dst, dir): (VfsRef, VfsPath),
+    moving: bool,
+    window: &mut Window,
+    cx: &mut Context<Commander>,
+) {
+    let mut options = a.transfer_options();
+    options.conflict = POLICIES[first_policy(a)];
+    let here = |e: &FileEntry| src.id() == dst.id() && e.path.parent().as_ref() == Some(&dir);
+    let items: Vec<_> = items.into_iter().filter(|e| !moving || !here(e)).collect();
+    if items.is_empty() {
+        return;
+    }
+    // Next to the original there is a second copy with another name.
+    if items.iter().any(here) {
+        options.conflict = ConflictPolicy::AutoRename;
+    }
+    let order = Order {
+        src,
+        items,
+        dst,
+        target: dir.clone(),
+        also: Vec::new(),
+        shown: dir,
+        is_dir: true,
+        keep: None,
+        moving,
+        options,
+        side: None,
+        start: Start::Now,
+    };
+    send(a, order, window, cx);
+}
+
+fn send(a: &mut Commander, o: Order, window: &mut Window, cx: &mut Context<Commander>) {
+    let Order { src, items, dst, target, also, shown, is_dir, keep, moving, options, side, start } =
+        o;
+    let verb = if moving {
+        t!("job-move", what = what(&items))
+    } else {
+        t!("job-copy", what = what(&items))
+    };
+    if let Some(ar) = a.archive(&dst) {
+        if options.only.is_some() {
+            return form::message(verb, t!("only-files-not-here"), window, cx);
+        }
+        // "dir/new-name" without a separator at the end, as elsewhere.
+        let exists = uc_core::Vfs::metadata(&*ar, &target).is_ok_and(|m| m.is_dir());
+        let one = items.len() == 1;
+        let new_name = || {
+            wild(&target).or_else(|| {
+                let (dir, name) = target.parent().zip(target.file_name()).filter(|_| one)?;
+                Some((dir, name.to_string_lossy().into_owned()))
+            })
+        };
+        let (dir, rename_mask) = match (!is_dir && !exists).then(new_name).flatten() {
+            Some((dir, mask)) => (dir, Some(mask)),
+            None => (target, None),
+        };
+        let here = |e: &FileEntry| src.id() == dst.id() && e.path.parent().as_ref() == Some(&dir);
+        let change = ZipChange {
+            beside: !moving
+                && options.conflict == ConflictPolicy::AutoRename
+                && items.iter().any(here),
+            add: Some((src, items, dir)),
+            move_files: moving,
+            rename_mask,
+            keep,
+            side,
+            ..Default::default()
+        };
+        return alter_zip(a, verb, ar, change, start, window, cx);
+    }
+    let mut t = Transfer {
+        src,
+        items,
+        dst,
+        dst_dir: target,
+        rename_to: None,
+        keep_structure_from: keep,
+        remove_source: moving,
+        options,
+    };
+    let queue = t.queue_name();
+    if let Some(side) = side {
+        a.panel_mut(side).clear_selection();
+    }
+    a.start_job(
+        verb,
+        queue,
+        start,
+        show(start),
+        window,
+        cx,
+        move |ctx| {
+            // "dir/new-name" without a separator at the end.
+            let exists = t.dst.metadata(&t.dst_dir).is_ok_and(|m| m.is_dir());
+            if let Some((dir, mask)) = wild(&t.dst_dir).filter(|_| !is_dir && !exists) {
+                (t.dst_dir, t.options.rename_mask) = (dir, Some(mask));
+            } else if !is_dir
+                && !exists
+                && t.items.len() == 1
+                && let (Some(dir), Some(name)) = (t.dst_dir.parent(), t.dst_dir.file_name())
+            {
+                t.rename_to = Some(name.to_string_lossy().into_owned());
+                t.dst_dir = dir;
+            }
+            let others: Vec<_> = also
+                .into_iter()
+                .map(|dir| Transfer {
+                    src: t.src.clone(),
+                    items: t.items.clone(),
+                    dst: Arc::new(LocalVfs),
+                    dst_dir: dir,
+                    rename_to: t.rename_to.clone(),
+                    keep_structure_from: t.keep_structure_from.clone(),
+                    remove_source: false,
+                    options: t.options.clone(),
+                })
+                .collect();
+            target_dir(ctx, &t.dst, &shown, &t.dst_dir)?;
+            t.run(ctx)?;
+            for t in others {
+                target_dir(ctx, &t.dst, &t.dst_dir, &t.dst_dir)?;
+                t.run(ctx)?;
+            }
+            Ok(())
+        },
+        |a, _, w, cx| a.refresh_all(w, cx),
     );
 }
 
@@ -632,6 +1012,7 @@ pub fn pack(a: &mut Commander, window: &mut Window, cx: &mut Context<Commander>)
             2,
         ))
         .field(form::secret("password", t!("pack-password")))
+        .field(form::combo("volume", t!("pack-volume"), "", part_sizes(a)))
         .field(form::check("overwrite", t!("pack-overwrite"), false))
         .field(form::check("move", t!("pack-move"), false))
         .fields((items.len() > 1).then(|| form::check("each", t!("pack-each"), false)))
@@ -643,6 +1024,10 @@ pub fn pack(a: &mut Commander, window: &mut Window, cx: &mut Context<Commander>)
             if password.is_some() && !matches!(kind, ArchiveKind::Zip | ArchiveKind::SevenZ) {
                 return Err(t!("pack-no-password"));
             }
+            let volume = match v.text("volume").trim() {
+                "" => None,
+                s => Some(parse_size(s).filter(|n| *n > 0).ok_or_else(|| t!("invalid-value"))?),
+            };
             let mut text = v.text("to");
             if !text.to_lowercase().ends_with(&format!(".{ext}")) {
                 text = format!("{text}.{ext}");
@@ -654,7 +1039,9 @@ pub fn pack(a: &mut Commander, window: &mut Window, cx: &mut Context<Commander>)
                 password,
                 overwrite: v.flag("overwrite"),
                 move_files: v.flag("move"),
+                volume,
                 temp_dir: temp_dir(),
+                ..Default::default()
             };
             let (src, items, dst) = (src.clone(), items.clone(), dst.clone());
             let made = match each {
@@ -1001,18 +1388,88 @@ fn parse_size(s: &str) -> Option<u64> {
     (1. ..1e18).contains(&n).then_some(n as u64)
 }
 
-pub fn split_file(a: &mut Commander, window: &mut Window, cx: &mut Context<Commander>) {
-    let src = a.place(a.active).0;
-    let Some(e) = a.here().current().filter(|e| is_file(e)).cloned() else {
-        return info(t!("split-choose"), window, cx);
-    };
-    let (dst, dir) = a.place(1 - a.active);
+/// What FTP servers can do beyond the usual, such as `SITE CHOWN`.
+pub fn server_command(a: &mut Commander, window: &mut Window, cx: &mut Context<Commander>) {
+    let (vfs, dir) = a.place(a.active);
+    if !vfs.takes_commands() {
+        return info(t!("server-command-not"), window, cx);
+    }
+    let this = cx.entity();
+    let earlier = a.earlier("server-command");
+    Form::new(t!("cmd-server-command"))
+        .width(560.)
+        .field(form::note(vfs.label()))
+        .field(form::combo("line", t!("server-command-line"), "", earlier))
+        .button("ok", t!("ok"))
+        .open(window, cx, move |_, v, window, cx| {
+            let line = v.text("line").trim().to_string();
+            if line.is_empty() {
+                return Err(t!("invalid-value"));
+            }
+            let (vfs, dir) = (vfs.clone(), dir.clone());
+            this.update(cx, |a, cx| {
+                // A password has no place in the history.
+                if !line.to_ascii_uppercase().contains("PASS") {
+                    a.keep_value("server-command", &line);
+                }
+                let title = line.clone();
+                let work = blocking(move || vfs.command(&dir, &line));
+                cx.spawn_in(window, async move |this, cx| {
+                    let r = work.await;
+                    let _ = this.update_here(cx, |a, window, cx| match r {
+                        Ok(text) => {
+                            form::message(title, text, window, cx);
+                            a.refresh_all(window, cx);
+                        }
+                        Err(e) => notify_error(e, window, cx),
+                    });
+                })
+                .detach();
+            });
+            Ok(())
+        });
+}
+
+fn part_sizes(a: &Commander) -> Vec<String> {
     let mut sizes = a.earlier("split-size");
     for s in ["10 MB", "100 MB", "650 MB", "700 MB", "4095 MB"] {
         if !sizes.iter().any(|x| x == s) {
             sizes.push(s.into());
         }
     }
+    sizes
+}
+
+/// The names in an archive of an old program say nothing about their encoding.
+pub fn archive_names(a: &mut Commander, window: &mut Window, cx: &mut Context<Commander>) {
+    let Some(ar) = a.archive(&a.here().vfs) else {
+        return info(t!("archive-names-not"), window, cx);
+    };
+    let (id, now) = (uc_core::Vfs::id(&*ar), ar.oem());
+    let all = OemCodepage::ALL;
+    let at = all.iter().position(|o| *o == now).unwrap_or(0);
+    let (this, names) = (cx.entity(), all.iter().map(|o| o.name().to_string()).collect());
+    Form::new(t!("cmd-archive-names"))
+        .field(form::note(t!("archive-names-help")))
+        .field(form::list("oem", t!("view-encoding"), names, at))
+        .button("ok", t!("ok"))
+        .open(window, cx, move |_, v, window, cx| {
+            let (id, oem) = (id.clone(), all[v.index("oem")]);
+            this.update(cx, |a, cx| {
+                a.encodings.insert(id.clone(), oem);
+                a.reopen_archive(id, None, window, cx);
+            });
+            Ok(())
+        });
+}
+
+pub fn split_file(a: &mut Commander, window: &mut Window, cx: &mut Context<Commander>) {
+    let src = a.place(a.active).0;
+    let Some(e) = a.here().current().filter(|e| is_file(e)).cloned() else {
+        return info(t!("split-choose"), window, cx);
+    };
+    let (dst, dir) = a.place(1 - a.active);
+    let sizes = part_sizes(a);
     let first = sizes.first().cloned().unwrap_or_default();
     let this = cx.entity();
     let label = t!("split-to", what = e.display_name());

@@ -39,6 +39,18 @@ pub fn label(c: &Chord) -> String {
 /// The library binds a few keys for whole windows. Inside a panel they belong
 /// to the keymap of the user.
 pub fn init(cx: &mut App) {
-    let keys = ["tab", "shift-tab", "ctrl-c", "cmd-c", "shift-f10", "ctrl-tab", "ctrl-shift-tab"];
+    let keys = [
+        "tab",
+        "shift-tab",
+        "ctrl-c",
+        "cmd-c",
+        "ctrl-x",
+        "cmd-x",
+        "ctrl-v",
+        "cmd-v",
+        "shift-f10",
+        "ctrl-tab",
+        "ctrl-shift-tab",
+    ];
     cx.bind_keys(keys.map(|k| KeyBinding::new(k, NoAction, Some("UcPanel"))));
 }

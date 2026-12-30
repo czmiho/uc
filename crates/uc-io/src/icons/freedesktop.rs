@@ -44,14 +44,14 @@ fn home() -> PathBuf {
     env::home_dir().unwrap_or_default()
 }
 
-fn config_home() -> PathBuf {
+pub fn config_home() -> PathBuf {
     env::var_os("XDG_CONFIG_HOME")
         .filter(|v| !v.is_empty())
         .map_or_else(|| home().join(".config"), PathBuf::from)
 }
 
 /// The directories with data, those of the user first.
-fn data_dirs() -> Vec<PathBuf> {
+pub fn data_dirs() -> Vec<PathBuf> {
     let user = env::var_os("XDG_DATA_HOME")
         .filter(|v| !v.is_empty())
         .map_or_else(|| home().join(".local/share"), PathBuf::from);
@@ -61,7 +61,7 @@ fn data_dirs() -> Vec<PathBuf> {
 }
 
 /// `(section, key, value)` of an INI file.
-fn ini(text: &str) -> impl Iterator<Item = (&str, &str, &str)> {
+pub fn ini(text: &str) -> impl Iterator<Item = (&str, &str, &str)> {
     let mut section = "";
     text.lines().filter_map(move |l| {
         let l = l.trim();
@@ -211,6 +211,23 @@ fn parse_theme(text: &str) -> (Vec<String>, Vec<String>) {
     let mut seen = HashSet::new();
     listed.retain(|d| seen.insert(d.clone()));
     (parents, listed)
+}
+
+/// MIME types of a file with this name, from the exact one to general ones.
+pub fn kinds(name: &str) -> Vec<String> {
+    let types = Types::read(&data_dirs());
+    let mut out = Vec::new();
+    let mut next = types.of(name);
+    while let Some(k) = next.filter(|_| out.len() < 8) {
+        out.push(k.to_string());
+        next = types.parents.get(k).map(String::as_str);
+    }
+    // All text types are plain text, too.
+    let plain = "text/plain".to_string();
+    if out.first().is_some_and(|k| k.starts_with("text/")) && !out.contains(&plain) {
+        out.push(plain);
+    }
+    out
 }
 
 impl Types {

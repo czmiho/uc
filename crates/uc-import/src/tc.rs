@@ -72,6 +72,12 @@ pub fn total_commander(
         }
         c.local_dir = s.text("localdir");
         c.passive = s.flag("pasvmode").unwrap_or(false);
+        // How to go through it is described elsewhere, in a way of its own.
+        let around = |k: &str| k.contains("proxy") || k.contains("firewall");
+        if s.values.iter().any(|(k, v)| around(&k.to_lowercase()) && !matches!(v.trim(), "" | "0"))
+        {
+            out.warnings.push(t!("import-w-proxy", name = c.name.clone()));
+        }
         match s.get("password").unwrap_or_default() {
             "" => {}
             // `!2`, then salt, encrypted password and check value.
@@ -188,7 +194,7 @@ pub fn hotlist(data: &[u8]) -> (Vec<HotDir>, Vec<String>) {
         }
         let mut name = menus.clone();
         name.push(title.replace('/', "-"));
-        out.push(HotDir { name: name.join("/"), path: path.into() });
+        out.push(HotDir { name: name.join("/"), path: path.into(), server: None });
     }
     (out, warnings)
 }

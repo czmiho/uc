@@ -1,4 +1,4 @@
-//! HTTP as S3 and WebDAV need it: one server, certificates that the user may
+//! HTTP as S3, WebDAV and the clouds need it: one server, certificates that the user may
 //! accept, patience with a busy server, none with a dead one.
 
 use crate::{HostCheck, NetOptions, Prompter, RUNTIME, block, tls};
@@ -6,7 +6,7 @@ use bytes::Bytes;
 use http_body::{Frame, SizeHint};
 use parking_lot::Mutex;
 use quick_xml::events::Event;
-use reqwest::{Client, RequestBuilder, Response, StatusCode, redirect};
+use reqwest::{Client, ClientBuilder, RequestBuilder, Response, StatusCode, redirect};
 use rustls::client::ClientSessionMemoryCache;
 use std::{
     collections::HashSet,
@@ -18,7 +18,7 @@ use std::{
 };
 use tokio::sync::mpsc;
 use uc_core::{VfsError, VfsErrorKind as Kind, VfsResult};
-use uc_vault::{Connection, Protocol};
+use uc_vault::{Connection, Protocol, Proxy, ProxyKind};
 
 const TIMEOUT: &str = "the server does not answer";
 /// A server may need a while to put a large file together.
@@ -147,6 +147,45 @@ pub struct Patience {
 pub const REPEAT: Patience = Patience { again: 1, slow: false };
 pub const ONCE: Patience = Patience { again: 0, slow: false };
 
+fn builder(o: &NetOptions) -> ClientBuilder {
+    Client::builder()
+        .http1_only()
+        .user_agent("UltimateCommander")
+        // It would send the password anywhere.
+        .redirect(redirect::Policy::none())
+        .connect_timeout(o.timeout)
+        .tcp_keepalive(o.keepalive)
+        // Shorter than what servers usually wait.
+        .pool_idle_timeout(Duration::from_secs(30))
+}
+
+/// Without a proxy of its own, a connection uses the one that the environment
+/// (`HTTPS_PROXY`) tells.
+fn through(proxy: Option<&Proxy>, b: ClientBuilder) -> VfsResult<ClientBuilder> {
+    let Some(p) = proxy else { return Ok(b) };
+    if p.host.is_empty() {
+        return Err(VfsError::new(Kind::InvalidInput, "the proxy has no address"));
+    }
+    let scheme = match p.kind {
+        ProxyKind::Socks5 => "socks5h",
+        ProxyKind::Http => "http",
+    };
+    let host = if p.host.contains(':') { format!("[{}]", p.host) } else { p.host.clone() };
+    let login = match p.user.as_str() {
+        "" => String::new(),
+        u => format!(
+            "{}:{}@",
+            encode(u.as_bytes(), false),
+            encode(p.password.expose().as_bytes(), false)
+        ),
+    };
+    let url = format!("{scheme}://{login}{host}:{}", p.port());
+    // The address has the password in it, so the reason is not shown.
+    let proxy = reqwest::Proxy::all(url)
+        .map_err(|_| VfsError::new(Kind::InvalidInput, "the address of the proxy is not valid"))?;
+    Ok(b.proxy(proxy))
+}
+
 impl Http {
     pub fn new(c: &Connection, o: &NetOptions, prompter: Arc<dyn Prompter>) -> VfsResult<Self> {
         let tls = matches!(c.protocol, Protocol::S3 | Protocol::WebDav);
@@ -157,18 +196,10 @@ impl Http {
         };
         let judge =
             Arc::new(Judge { asked: Mutex::default(), accepted: Mutex::default(), prompter });
-        let config = tls::config(&c.host, c.port(), o, judge.clone())?;
+        let config = tls::config(c, o, judge.clone())?;
         let config = config.with(Arc::new(ClientSessionMemoryCache::new(8)), false);
-        let client = Client::builder()
+        let client = through(c.proxy.as_ref(), builder(o))?
             .use_preconfigured_tls((*config).clone())
-            .http1_only()
-            .user_agent("UltimateCommander")
-            // It would send the password anywhere.
-            .redirect(redirect::Policy::none())
-            .connect_timeout(o.timeout)
-            .tcp_keepalive(o.keepalive)
-            // Shorter than what servers usually wait.
-            .pool_idle_timeout(Duration::from_secs(30))
             .build()
             .map_err(|e| error(&e))?;
         Ok(Self {
@@ -179,7 +210,25 @@ impl Http {
         })
     }
 
-    async fn once(&self, r: RequestBuilder, data: Data, slow: bool) -> VfsResult<Response> {
+    /// For the clouds, whose certificates are always in order.
+    pub fn strict(
+        proxy: Option<&Proxy>,
+        o: &NetOptions,
+        prompter: Arc<dyn Prompter>,
+    ) -> VfsResult<Self> {
+        let client = through(proxy, builder(o))?.use_preconfigured_tls(tls::strict()?).build();
+        let judge =
+            Arc::new(Judge { asked: Mutex::default(), accepted: Mutex::default(), prompter });
+        Ok(Self {
+            client: client.map_err(|e| error(&e))?,
+            origin: String::new(),
+            judge,
+            timeout: o.timeout,
+        })
+    }
+
+    /// One attempt, whatever the answer.
+    pub async fn once(&self, r: RequestBuilder, data: Data, slow: bool) -> VfsResult<Response> {
         let left = match &data {
             Data::Bytes(b) => b.len() as u64,
             Data::Channel(_, n) => *n,

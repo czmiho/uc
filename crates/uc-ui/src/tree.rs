@@ -1,14 +1,17 @@
 //! Alt+F10: the directory tree. Directories are read when they are opened;
 //! typed letters look for a name in the whole tree.
 
-use crate::prelude::*;
+use crate::{
+    commander::{Commander, Goto},
+    prelude::*,
+};
 use std::{
     collections::{HashMap, HashSet, VecDeque},
     ops::Range,
     rc::Rc,
     time::Duration,
 };
-use uc_core::{VfsPath, VfsRef, VfsResult, natural::NaturalKey, text::fold};
+use uc_core::{FileEntry, VfsPath, VfsRef, VfsResult, natural::NaturalKey, text::fold};
 
 const LINE: Pixels = px(20.);
 const PAGE: usize = 18;
@@ -16,7 +19,7 @@ const MAX_HITS: usize = 500;
 
 type Pick = Rc<dyn Fn(VfsPath, &mut Window, &mut App)>;
 
-#[derive(Clone)]
+#[derive(Clone, PartialEq)]
 struct Dir {
     path: VfsPath,
     name: String,
@@ -46,6 +49,8 @@ pub struct Tree {
     focus: FocusHandle,
     dialog: Option<component::dialog::DialogId>,
     pick: Pick,
+    /// It stays next to the panels: a click is enough and nothing is closed.
+    beside: bool,
 }
 
 /// The directories in `p`, sorted. Links are left out, they may lead in circles.
@@ -62,13 +67,17 @@ fn read(vfs: &VfsRef, p: &VfsPath, hidden: bool, way: &[VfsPath]) -> VfsResult<V
             e.path = next.clone();
         }
     }
-    let mut l: Vec<_> = all
-        .into_iter()
-        .filter(|e| way.contains(&e.path) || (e.meta.is_dir() && (hidden || !e.meta.hidden)))
-        .map(|e| Dir { name: e.display_name(), path: e.path })
-        .collect();
+    Ok(known(&all, hidden, way))
+}
+
+/// From a list that somebody else has read.
+fn known(list: &[FileEntry], hidden: bool, way: &[VfsPath]) -> Vec<Dir> {
+    let shown =
+        |e: &&FileEntry| way.contains(&e.path) || (e.meta.is_dir() && (hidden || !e.meta.hidden));
+    let dir = |e: &FileEntry| Dir { name: e.display_name(), path: e.path.clone() };
+    let mut l: Vec<_> = list.iter().filter(shown).map(dir).collect();
     l.sort_by_cached_key(|d| NaturalKey::new(&d.name));
-    Ok(l)
+    l
 }
 
 /// Endless or meaningless places of the running system.
@@ -81,21 +90,26 @@ fn is_virtual(vfs: &VfsRef, p: &VfsPath) -> bool {
     }
 }
 
-pub fn open(
-    vfs: VfsRef,
-    at: VfsPath,
-    hidden: bool,
-    window: &mut Window,
-    cx: &mut App,
-    pick: impl Fn(VfsPath, &mut Window, &mut App) + 'static,
-) {
+/// All directories from the root to this one.
+fn way_to(at: &VfsPath) -> Vec<VfsPath> {
     let mut way = vec![at.clone()];
     while let Some(up) = way.last().and_then(VfsPath::parent) {
         way.push(up);
     }
     way.reverse();
-    let root = Dir { name: format!("{}{}", vfs.label(), way[0]), path: way[0].clone() };
-    let view = cx.new(|cx| Tree {
+    way
+}
+
+fn new(
+    vfs: VfsRef,
+    at: &VfsPath,
+    hidden: bool,
+    cx: &mut App,
+    pick: impl Fn(VfsPath, &mut Window, &mut App) + 'static,
+) -> Entity<Tree> {
+    let first = way_to(at).remove(0);
+    let root = Dir { name: format!("{}{first}", vfs.label()), path: first };
+    cx.new(|cx| Tree {
         vfs,
         rows: vec![(0, root.clone())],
         root,
@@ -115,7 +129,94 @@ pub fn open(
         focus: cx.focus_handle(),
         dialog: None,
         pick: Rc::new(pick),
-    });
+        beside: false,
+    })
+}
+
+#[cfg(test)]
+impl Tree {
+    pub fn shows(&self, p: &VfsPath) -> bool {
+        self.rows.iter().any(|(_, d)| d.path == *p)
+    }
+}
+
+impl Commander {
+    pub fn new_tree(&self, cx: &mut Context<Self>) -> Entity<Tree> {
+        let (vfs, at) = self.place(self.active);
+        let this = cx.weak_entity();
+        let tree = new(vfs, &at, self.config.show_hidden, cx, move |p, window, cx| {
+            let _ = this.update(cx, |a, cx| {
+                // An archive may have been opened again meanwhile.
+                let Some(vfs) = a.tree.as_ref().map(|t| t.read(cx).vfs.clone()) else { return };
+                let side = a.active;
+                a.focus_side(side, window, cx);
+                a.go(side, vfs, p, Goto::Normal(None), window, cx);
+            });
+        });
+        tree.update(cx, |t, cx| {
+            t.beside = true;
+            t.load(way_to(&at), Some(at), cx);
+        });
+        tree
+    }
+
+    /// What a panel has just read.
+    pub fn tree_learns(&mut self, side: usize, cx: &mut Context<Self>) {
+        let p = self.panel(side);
+        let Some(tree) = self.tree.clone().filter(|_| !p.is_far()) else { return };
+        tree.update(cx, |t, cx| {
+            if t.vfs.id() != p.vfs.id() {
+                return;
+            }
+            t.vfs = p.vfs.clone();
+            let new = known(p.entries(), t.hidden, &way_to(&t.start));
+            if t.children.get(&p.path).is_some_and(|old| *old != new) {
+                t.children.insert(p.path.clone(), new);
+                t.rebuild(None);
+                cx.notify();
+            }
+        });
+    }
+
+    /// The tree shows where the active panel is.
+    pub fn tree_follows(&mut self, cx: &mut Context<Self>) {
+        let Some(tree) = &self.tree else { return };
+        let ((vfs, at), hidden) = (self.place(self.active), self.config.show_hidden);
+        if self.panel(self.active).vfs.capabilities().virtual_list {
+            return;
+        }
+        let first = way_to(&at).remove(0);
+        let t = tree.read(cx);
+        if t.vfs.id() != vfs.id() || t.root.path != first || t.hidden != hidden {
+            self.tree = Some(self.new_tree(cx));
+        } else if t.start != at {
+            tree.update(cx, |t, cx| {
+                t.start = at.clone();
+                let way: Vec<_> = way_to(&at);
+                let known = |d: &&VfsPath| !t.children.contains_key(*d);
+                let new: Vec<_> = way.iter().filter(known).cloned().collect();
+                t.open.extend(way);
+                t.filter.clear();
+                match new.is_empty() {
+                    true => t.rebuild(Some(at)),
+                    false => t.load(new, Some(at), cx),
+                }
+                cx.notify();
+            });
+        }
+    }
+}
+
+pub fn open(
+    vfs: VfsRef,
+    at: VfsPath,
+    hidden: bool,
+    window: &mut Window,
+    cx: &mut App,
+    pick: impl Fn(VfsPath, &mut Window, &mut App) + 'static,
+) {
+    let way = way_to(&at);
+    let view = new(vfs, &at, hidden, cx, pick);
     let v = view.clone();
     let id = window.open_dialog(cx, move |d, _, _| {
         let (ok, cancel) = (v.clone(), v.clone());
@@ -188,6 +289,11 @@ impl Tree {
         self.scroll.scroll_to_item(self.cursor, ScrollStrategy::Center);
     }
 
+    #[cfg(test)]
+    pub fn here(&self) -> Option<VfsPath> {
+        Some(self.current()?.path.clone())
+    }
+
     fn current(&self) -> Option<&Dir> {
         self.rows.get(self.cursor).map(|(_, d)| d)
     }
@@ -198,7 +304,11 @@ impl Tree {
             self.rebuild(Some(p));
         } else if self.children.contains_key(&p) {
             self.open.insert(p.clone());
-            self.rebuild(Some(p));
+            self.rebuild(Some(p.clone()));
+            if self.beside {
+                // It has been there for long.
+                self.load(vec![p], None, cx);
+            }
         } else {
             self.load(vec![p.clone()], Some(p), cx);
         }
@@ -208,7 +318,9 @@ impl Tree {
     fn choose(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(p) = self.current().map(|d| d.path.clone()) else { return };
         let pick = self.pick.clone();
-        self.close(window, cx);
+        if !self.beside {
+            self.close(window, cx);
+        }
         window.defer(cx, move |window, cx| pick(p, window, cx));
     }
 
@@ -301,11 +413,13 @@ impl Tree {
         .detach();
     }
 
-    fn key(&mut self, e: &KeyDownEvent, cx: &mut Context<Self>) {
+    fn key(&mut self, e: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         let last = self.rows.len().saturating_sub(1);
         let tree = self.filter.is_empty();
         let here = self.current().map(|d| d.path.clone());
         match e.keystroke.key.as_str() {
+            // A dialog has its own answer to it.
+            "enter" if self.beside => self.choose(window, cx),
             "down" => self.cursor = (self.cursor + 1).min(last),
             "up" => self.cursor = self.cursor.saturating_sub(1),
             "pagedown" => self.cursor = (self.cursor + PAGE).min(last),
@@ -382,7 +496,7 @@ impl Tree {
                             cx.listener(move |t, e: &MouseDownEvent, window, cx| {
                                 t.cursor = i;
                                 t.focus.focus(window, cx);
-                                if e.click_count == 2 {
+                                if e.click_count == 2 || t.beside && e.click_count == 1 {
                                     t.choose(window, cx);
                                 }
                                 cx.notify();
@@ -411,11 +525,38 @@ impl Render for Tree {
                 }
             }
         };
+        let list =
+            uniform_list("dirs", self.rows.len(), cx.processor(|t, r, _, cx| t.lines(r, cx)))
+                .track_scroll(&self.scroll)
+                .size_full();
+        if self.beside {
+            return v_flex()
+                .id("tree-panel")
+                .test_support()
+                .size_full()
+                .track_focus(&self.focus)
+                .on_key_down(cx.listener(|t, e, w, cx| t.key(e, w, cx)))
+                .bg(c.panel)
+                .border_1()
+                .border_color(c.border)
+                .child(
+                    div()
+                        .flex_1()
+                        .min_h_0()
+                        .relative()
+                        .child(list)
+                        .vertical_scrollbar(&self.scroll),
+                )
+                .when(!self.filter.is_empty() || self.error.is_some(), |d| {
+                    d.child(div().px_1().text_xs().truncate().bg(c.bar).child(status))
+                })
+                .into_any_element();
+        }
         v_flex()
             .id("tree")
             .gap_2()
             .track_focus(&self.focus)
-            .on_key_down(cx.listener(|t, e, _, cx| t.key(e, cx)))
+            .on_key_down(cx.listener(|t, e, w, cx| t.key(e, w, cx)))
             .child(
                 div()
                     .id("tree-list")
@@ -425,15 +566,7 @@ impl Render for Tree {
                     .bg(c.panel)
                     .border_1()
                     .border_color(c.border)
-                    .child(
-                        uniform_list(
-                            "dirs",
-                            self.rows.len(),
-                            cx.processor(|t, r, _, cx| t.lines(r, cx)),
-                        )
-                        .track_scroll(&self.scroll)
-                        .size_full(),
-                    )
+                    .child(list)
                     .vertical_scrollbar(&self.scroll),
             )
             .child(
@@ -470,5 +603,6 @@ impl Render for Tree {
                             .on_click(cx.listener(|t, _, w, cx| t.close(w, cx))),
                     ),
             )
+            .into_any_element()
     }
 }

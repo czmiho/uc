@@ -6,12 +6,13 @@ use crate::{
     prelude::*,
 };
 use component::menu::DropdownMenu as _;
-use std::{collections::HashMap, ops::Range, path::PathBuf, time::Duration};
-use uc_core::{FileEntry, VfsPath, VfsRef, VfsResult, config, format};
+use parking_lot::Mutex;
+use std::{collections::HashMap, ops::Range, path::PathBuf, sync::Arc, time::Duration};
+use uc_core::{FileEntry, VfsErrorKind, VfsPath, VfsRef, VfsResult, config, format};
 use uc_io::launch;
 use uc_mrt::{
-    CaseMode, History, Item, Presets, Preview, Spec, Status, exchanged, is_case_insensitive, plan,
-    preview,
+    CaseMode, Data, Field, History, Item, Presets, Preview, Spec, Status, exchanged,
+    is_case_insensitive, plan, preview,
 };
 
 const CASES: [CaseMode; 5] = [
@@ -49,6 +50,10 @@ struct Renamer {
     spec: Spec,
     presets: Presets,
     stored: config::Shared<Presets>,
+    /// What was found inside of the files.
+    data: Arc<Mutex<HashMap<VfsPath, Data>>>,
+    /// Reading of that; it ends with the window.
+    work: Work,
     /// Names typed in an external editor, instead of the masks.
     manual: Option<Vec<String>>,
     list: Vec<Preview>,
@@ -141,6 +146,8 @@ impl Renamer {
             spec,
             presets,
             stored,
+            data: Arc::default(),
+            work: Work::default(),
             manual: None,
             list: Vec::new(),
             request: 0,
@@ -185,6 +192,7 @@ impl Renamer {
     /// New names for all files and what is wrong with them.
     fn update(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.request += 1;
+        self.work = Work::default();
         self.error = None;
         cx.notify();
         // Each check reads the directories again. One at a time is enough, and
@@ -231,9 +239,32 @@ impl Renamer {
             None => Ok(self.read_spec(cx)?),
         };
         let (vfs, entries, ci) = (self.vfs.clone(), self.entries.clone(), self.case_insensitive);
+        let (known, ctx) = (self.data.clone(), self.work.ctx());
         Ok(blocking(move || {
             let names = match spec {
-                Ok(s) => s.names(&entries.iter().map(Item::new).collect::<Vec<_>>()),
+                Ok(s) => {
+                    let mut items: Vec<_> = entries.iter().map(Item::new).collect();
+                    if s.needs_data() {
+                        use VfsErrorKind::*;
+                        let lost =
+                            |e: &uc_core::VfsError| matches!(e.kind, Connection | Auth | NoDevice);
+                        for (i, e) in items.iter_mut().zip(&entries) {
+                            ctx.check()?;
+                            // Not for long: the window waits for it as well.
+                            let old = known.lock().get(&e.path).cloned();
+                            i.data = match old.map_or_else(|| Data::read(&*vfs, e), Ok) {
+                                Ok(d) => {
+                                    known.lock().insert(e.path.clone(), d.clone());
+                                    d
+                                }
+                                // The others can be renamed nevertheless.
+                                Err(e) if e.is_cancelled() || lost(&e) => return Err(e),
+                                Err(_) => Data::default(),
+                            };
+                        }
+                    }
+                    s.names(&items)
+                }
                 Err(names) => Ok(names),
             };
             Ok(match names {
@@ -250,6 +281,8 @@ impl Renamer {
 
     /// Follow the files here.
     fn moved(&mut self, names: &HashMap<VfsPath, VfsPath>) {
+        // Somebody may still write into the old one.
+        self.data = Arc::default();
         for e in &mut self.entries {
             if let Some(to) = e.path.renamed(names) {
                 *e = FileEntry::new(to, e.meta.clone());
@@ -587,6 +620,33 @@ impl Renamer {
         }))
     }
 
+    /// Placeholders with what is inside of the files.
+    fn data_menu(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let (this, input) = (cx.entity(), self.name.clone());
+        Button::new("data")
+            .xsmall()
+            .outline()
+            .label("[=…]")
+            .tooltip(t!("place-data"))
+            .dropdown_menu(move |mut menu, _, _| {
+                for (name, field) in Field::ALL {
+                    let (this, input) = (this.clone(), input.clone());
+                    let item = PopupMenuItem::new(about(field));
+                    menu = menu.item(item.on_click(move |_, window, cx| {
+                        input.update(cx, |i, cx| {
+                            i.insert(format!("[={name}]"), window, cx);
+                            i.focus(window, cx);
+                        });
+                        this.update(cx, |r, cx| {
+                            r.manual = None;
+                            r.update(window, cx);
+                        });
+                    }));
+                }
+                menu
+            })
+    }
+
     fn save_dialog(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let spec = match self.read_spec(cx) {
             Ok(s) => s,
@@ -666,6 +726,20 @@ impl Renamer {
     }
 }
 
+fn about(f: Field) -> String {
+    match f {
+        Field::Taken => t!("place-taken"),
+        Field::Camera => t!("place-camera"),
+        Field::Width => t!("place-width"),
+        Field::Height => t!("place-height"),
+        Field::Artist => t!("place-artist"),
+        Field::Title => t!("place-title"),
+        Field::Album => t!("place-album"),
+        Field::Track => t!("place-track"),
+        Field::Year => t!("place-year"),
+    }
+}
+
 fn meaning(placeholder: &str) -> String {
     match placeholder {
         "[N]" => t!("place-name"),
@@ -735,7 +809,13 @@ impl Render for Renamer {
                             .flex_1()
                             .min_w_0()
                             .child(input("name", &self.name))
-                            .child(self.placeholders("n", &IN_NAME, &self.name, cx)),
+                            .child(
+                                h_flex()
+                                    .gap_1()
+                                    .flex_wrap()
+                                    .child(self.placeholders("n", &IN_NAME, &self.name, cx))
+                                    .child(self.data_menu(cx)),
+                            ),
                     )
                     .child(
                         group(t!("rename-ext-mask"), &c)

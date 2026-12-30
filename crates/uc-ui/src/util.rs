@@ -99,6 +99,18 @@ pub fn notify_error(e: impl std::fmt::Display, window: &mut Window, cx: &mut App
     window.push_notification(Notification::error(e.to_string()), cx);
 }
 
+/// For what the system does later on its own.
+pub fn report(window: &mut Window, cx: &mut App) -> uc_io::programs::Report {
+    let (tx, rx) = async_channel::bounded(1);
+    let told = window.spawn(cx, async move |cx| {
+        if let Ok(e) = rx.recv().await {
+            let _ = cx.update(|window, cx| notify_error(e, window, cx));
+        }
+    });
+    told.detach();
+    Box::new(move |e| _ = tx.try_send(e))
+}
+
 pub fn info(text: impl Into<SharedString>, window: &mut Window, cx: &mut App) {
     window.push_notification(Notification::info(text), cx);
 }

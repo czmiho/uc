@@ -121,6 +121,12 @@ impl<W: Write> Write for Encoder<'_, W> {
     }
 }
 
+/// How a tar without any files begins. Something else may as well, so the name
+/// has to tell, too.
+pub fn is_empty_tar(head: &[u8]) -> bool {
+    head.len() >= 512 && head.iter().all(|b| *b == 0)
+}
+
 /// A valid tar header checksum; also recognises tars older than `ustar`.
 pub fn is_tar(head: &[u8]) -> bool {
     let Some(h) = head.get(..512) else { return false };
@@ -131,5 +137,6 @@ pub fn is_tar(head: &[u8]) -> bool {
         .enumerate()
         .map(|(i, b)| if (148..156).contains(&i) { 32 } else { *b as u32 })
         .sum();
-    sum == want && h[0] != 0
+    // Some programs leave out the name of headers with more about the next file.
+    sum == want && (h[0] != 0 || matches!(h[156], b'x' | b'g'))
 }

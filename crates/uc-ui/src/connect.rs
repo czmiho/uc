@@ -1,7 +1,7 @@
 //! Servers: the vault of connections, logging in, and the import wizard.
 
 use crate::{
-    commander::{Commander, Goto, expand_home, in_main},
+    commander::{Commander, Goto, expand_home, in_main, open_manual},
     form::{self, Form, Values},
     prelude::*,
 };
@@ -20,9 +20,11 @@ use std::{
 };
 use uc_core::{VfsError, VfsPath, VfsRef, config::Config, config::write_new};
 use uc_import::OnDuplicate;
-use uc_net::{Ask, AskKind, HostCheck, HostKind, NetOptions, Prompter};
+use uc_net::{Ask, AskKind, Browse, HostCheck, HostKind, NetOptions, Prompter};
 use uc_search::ListVfs;
-use uc_vault::{Connection, Jump, KdfParams, Protocol, Secret, Vault, VaultError, keychain};
+use uc_vault::{
+    Connection, Jump, KdfParams, Protocol, Proxy, ProxyKind, Secret, Vault, VaultError, keychain,
+};
 
 pub struct Connections {
     pub vault: Vault,
@@ -32,6 +34,8 @@ pub struct Connections {
     /// The same for those the user has left. Something may still go back to
     /// them, as they stay logged in until nothing uses them.
     left: HashMap<String, (VfsPath, Connection)>,
+    /// New tokens that came while the vault was locked.
+    unsaved: Vec<(Connection, Vec<Secret>, Secret, String)>,
     /// Locked by the user: only the password opens the vault again.
     locked: bool,
     /// Search results shown in panels.
@@ -49,6 +53,7 @@ impl Connections {
             open: HashMap::new(),
             connected: HashMap::new(),
             left: HashMap::new(),
+            unsaved: Vec::new(),
             locked: false,
             lists: Vec::new(),
             kdf: KdfParams::default(),
@@ -99,6 +104,9 @@ fn vault_text(e: VaultError) -> String {
 enum Request {
     Trust(HostCheck, mpsc::Sender<bool>),
     Ask(Ask, mpsc::Sender<Option<Vec<Secret>>>),
+    Browse(Browse),
+    /// The earlier tokens, the new one, and the account of a cloud.
+    Keep(Vec<Secret>, Secret, String),
 }
 
 struct UiPrompter(async_channel::Sender<Request>);
@@ -113,10 +121,44 @@ impl Prompter for UiPrompter {
         self.0.send_blocking(Request::Ask(a.clone(), tx)).ok()?;
         rx.recv().ok().flatten()
     }
+    fn browse(&self, b: Browse) {
+        let _ = self.0.send_blocking(Request::Browse(b));
+    }
+    fn keep(&self, earlier: &[Secret], token: &Secret, account: &str) {
+        let r = Request::Keep(earlier.to_vec(), token.clone(), account.into());
+        let _ = self.0.send_blocking(r);
+    }
 }
 
-fn answer(r: Request, window: &mut Window, cx: &mut App) {
+/// Signing in continues in the browser.
+fn browse(b: Browse, service: &'static str, window: &mut Window, cx: &mut App) {
+    let Browse { url, done, cancel } = b;
+    cx.open_url(&url);
+    let form = Form::new(t!("cloud-sign-in", service = service))
+        .field(form::note(t!("cloud-sign-in-help", service = service)))
+        .button("copy-link", t!("cloud-copy-link"))
+        // It is dropped with the dialog, too.
+        .on_cancel(move |_, _| drop(cancel))
+        .open(window, cx, move |_, _, _, cx| {
+            cx.write_to_clipboard(ClipboardItem::new_string(url.clone()));
+            Err(String::new())
+        });
+    window
+        .spawn(cx, async move |cx| {
+            let _ = done.await;
+            let _ = cx.update(|window, cx| {
+                form.update(cx, |f, cx| f.dismiss(window, cx));
+                window.activate_window();
+            });
+        })
+        .detach();
+}
+
+fn answer(r: Request, c: &Connection, window: &mut Window, cx: &mut App) {
     match r {
+        Request::Browse(b) => browse(b, c.protocol.name(), window, cx),
+        // Needs the vault.
+        Request::Keep(..) => {}
         // Closing the dialog drops the sender, which counts as a refusal.
         Request::Trust(h, tx) => {
             let host = format!("{}:{}", h.host, h.port);
@@ -173,15 +215,35 @@ impl Commander {
         let beside = self.sides[1 - side].journey;
         cx.notify();
         let (tx, rx) = async_channel::unbounded();
-        cx.spawn_in(window, async move |_, cx| {
+        let asking = c.clone();
+        cx.spawn_in(window, async move |this, cx| {
             while let Ok(r) = rx.recv().await {
-                if cx.update(|window, cx| answer(r, window, cx)).is_err() {
+                let done = match r {
+                    Request::Keep(earlier, token, account) => {
+                        let first = earlier.iter().all(Secret::is_empty);
+                        this.update_here(cx, |a, window, cx| {
+                            if let Err(e) = a.keep_token(&asking, &earlier, token, account) {
+                                let text = t!("cloud-not-kept", error = e);
+                                form::message(asking.label(), text, window, cx);
+                            }
+                            // The user has just signed in, and would have to
+                            // do it again the next time.
+                            let vault = &a.net.vault;
+                            if first && vault.is_locked() && vault.exists() {
+                                with_vault(a, window, cx, |_, _, _| {});
+                            }
+                        })
+                    }
+                    r => cx.update(|window, cx| answer(r, &asking, window, cx)),
+                };
+                if done.is_err() {
                     return;
                 }
             }
         })
         .detach();
-        let (conn, options) = (c.clone(), self.net.options.clone());
+        let (conn, mut options) = (c.clone(), self.net.options.clone());
+        options.signed_in = t!("cloud-signed-in");
         let work = blocking(move || uc_net::connect(&conn, &options, Arc::new(UiPrompter(tx))));
         cx.spawn_in(window, async move |this, cx| {
             let r = work.await;
@@ -211,6 +273,37 @@ impl Commander {
             });
         })
         .detach();
+    }
+
+    /// So that the user does not have to sign in the next time. While the vault
+    /// is locked, it has to wait.
+    pub fn keep_token(
+        &mut self,
+        c: &Connection,
+        earlier: &[Secret],
+        token: Secret,
+        account: String,
+    ) -> Result<(), String> {
+        if self.net.vault.is_locked() {
+            self.net.unsaved.push((c.clone(), earlier.to_vec(), token, account));
+            return Ok(());
+        }
+        let same = |o: &&mut Connection| {
+            o.key() == c.key()
+                && (o.protocol, &o.client_id) == (c.protocol, &c.client_id)
+                // Otherwise the user has signed in, or out, elsewhere.
+                && earlier.contains(&o.token)
+        };
+        let r = self.net.vault.update(|l| {
+            if let Some(o) = l.iter_mut().find(same) {
+                o.token = token;
+                if !account.is_empty() {
+                    o.user = account;
+                }
+            }
+            Ok::<_, String>(())
+        });
+        r.map_err(vault_text)?
     }
 
     pub fn disconnect(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -270,7 +363,7 @@ pub fn with_vault(
             }
             // The user may have locked it while the system was asking.
             if !a.net.locked && key.is_ok_and(|k| a.net.vault.unlock_with_key(&k).is_ok()) {
-                start_lock_timer(window, cx);
+                opened(a, window, cx);
                 return then(a, window, cx);
             }
             ask_password(false, window, cx, then)
@@ -312,7 +405,7 @@ fn ask_password(
                     in_keychain(window, cx, move || keychain::store(&key));
                 }
                 a.net.locked = false;
-                start_lock_timer(window, cx);
+                opened(a, window, cx);
                 if let Some(f) = then.borrow_mut().take() {
                     cx.later(window, f);
                 }
@@ -370,6 +463,16 @@ fn in_keychain(
         }
     })
     .detach();
+}
+
+/// The vault was opened.
+fn opened(a: &mut Commander, window: &mut Window, cx: &mut Context<Commander>) {
+    for (c, earlier, token, account) in std::mem::take(&mut a.net.unsaved) {
+        if let Err(e) = a.keep_token(&c, &earlier, token, account) {
+            notify_error(t!("cloud-not-kept", error = e), window, cx);
+        }
+    }
+    start_lock_timer(window, cx);
 }
 
 fn start_lock_timer(window: &mut Window, cx: &mut Context<Commander>) {
@@ -632,12 +735,17 @@ impl Manager {
 
 fn connection_form(c: &Connection) -> Form {
     let jump = c.jump.clone().unwrap_or_default();
+    let proxy = c.proxy.clone().unwrap_or_default();
+    let proxies = vec![t!("proxy-none"), "SOCKS5".into(), "HTTP".into()];
+    let proxy_kind = c.proxy.as_ref().map_or(0, |p| p.kind as usize + 1);
     let protocols = Protocol::ALL.iter().map(|p| p.name().to_string()).collect();
     let protocol = Protocol::ALL.iter().position(|p| *p == c.protocol).unwrap_or(0);
     let keep = |s: &Secret| {
         if s.is_empty() { String::new() } else { format!(" ({})", t!("unchanged-if-empty")) }
     };
     let port = |p: u16| if p == 0 { String::new() } else { p.to_string() };
+    let guide = |place| form::link(t!("cloud-guide"), move |w, cx| open_manual(place, w, cx));
+    let signed_in = !c.token.is_empty();
     let protocol_of = |v: &Values| Protocol::ALL[v.index("protocol")];
     Form::new(t!("connection"))
         .width(620.)
@@ -645,9 +753,32 @@ fn connection_form(c: &Connection) -> Form {
             form::text("name", t!("connection-name"), &c.name),
             form::text("folder", t!("connection-folder"), &c.folder),
             form::list("protocol", t!("protocol"), protocols, protocol),
-            form::text("host", t!("host"), &c.host),
-            form::text("port", t!("port"), port(c.port)),
         ])
+        .when(
+            move |v| !protocol_of(v).is_cloud(),
+            [form::text("host", t!("host"), &c.host), form::text("port", t!("port"), port(c.port))],
+        )
+        .when(move |v| protocol_of(v).is_cloud(), [form::note(t!("cloud-note"))])
+        .when(
+            move |v| protocol_of(v) == Protocol::GoogleDrive,
+            [guide("google-drive"), form::text("google-id", t!("cloud-client-id"), &c.client_id)],
+        )
+        .when(
+            move |v| protocol_of(v) == Protocol::GoogleDrive,
+            [form::secret("client-secret", t!("cloud-client-secret") + &keep(&c.client_secret))],
+        )
+        .when(
+            move |v| protocol_of(v) == Protocol::OneDrive,
+            [
+                guide("onedrive"),
+                form::text("microsoft-id", t!("cloud-client-id"), &c.client_id),
+                form::text("tenant", t!("cloud-tenant"), &c.location),
+            ],
+        )
+        .when(
+            move |v| signed_in && protocol_of(v).is_cloud(),
+            [form::check("sign-out", t!("cloud-sign-out"), false)],
+        )
         .when(
             move |v| protocol_of(v).is_webdav(),
             [form::text("dav-path", t!("dav-path"), &c.location)],
@@ -661,11 +792,14 @@ fn connection_form(c: &Connection) -> Form {
                 form::note(t!("s3-keys")),
             ],
         )
-        .fields([
-            form::text("user", t!("user"), &c.user),
-            form::secret("password", t!("password") + &keep(&c.password)),
-            form::check("no-password", t!("no-password"), false),
-        ])
+        .when(
+            move |v| !protocol_of(v).is_cloud(),
+            [
+                form::text("user", t!("user"), &c.user),
+                form::secret("password", t!("password") + &keep(&c.password)),
+                form::check("no-password", t!("no-password"), false),
+            ],
+        )
         .when(
             move |v| protocol_of(v).is_ssh(),
             [
@@ -687,13 +821,102 @@ fn connection_form(c: &Connection) -> Form {
         )
         .when(
             // Other protocols refuse to go around it, so it must not be hidden.
-            move |v| protocol_of(v).is_ssh() || !v.text("jump").is_empty(),
+            move |v| {
+                let p = protocol_of(v);
+                p.is_ssh() || p.is_ftp() || !v.text("jump").is_empty()
+            },
             [
                 form::text("jump", t!("jump-host"), jump.address()),
                 form::file("jump-key", t!("jump-key"), jump.key_file),
             ],
         )
+        .when(
+            move |v| protocol_of(v).is_tls(),
+            [
+                form::file("certificate", t!("tls-certificate"), &c.certificate),
+                form::secret("certificate-pass", t!("tls-passphrase") + &keep(&c.passphrase)),
+            ],
+        )
+        .field(form::list("proxy", t!("proxy"), proxies, proxy_kind))
+        .when(
+            |v| v.index("proxy") > 0,
+            [
+                form::text("proxy-address", t!("proxy-address"), proxy.address()),
+                form::text("proxy-user", t!("proxy-user"), &proxy.user),
+                form::secret("proxy-password", t!("proxy-password") + &keep(&proxy.password)),
+            ],
+        )
         .button("ok", t!("save"))
+}
+
+/// `host:port`, `[::1]:22`. Without a port it is 0.
+fn read_address(s: &str) -> Result<(String, u16), String> {
+    // A bare IPv6 address has colons but no port.
+    let (host, port) = match s.rsplit_once(':') {
+        Some((h, p)) if !h.contains(':') || h.ends_with(']') => {
+            (h, if p.is_empty() { 0 } else { p.parse().map_err(|_| t!("invalid-port"))? })
+        }
+        _ => (s, 0),
+    };
+    Ok((host.trim_matches(['[', ']']).into(), port))
+}
+
+fn read_proxy(old: &Connection, v: &Values) -> Result<Option<Proxy>, String> {
+    let kind = match v.index("proxy") {
+        0 => return Ok(None),
+        1 => ProxyKind::Socks5,
+        _ => ProxyKind::Http,
+    };
+    let (host, port) = read_address(v.text("proxy-address").trim())?;
+    if host.is_empty() {
+        return Err(t!("host-missing"));
+    }
+    let user = v.text("proxy-user").trim().to_string();
+    let mut p = Proxy { kind, host, port, user, password: Secret::new(v.text("proxy-password")) };
+    let server = |p: &Proxy| (p.kind, p.host.clone(), p.port(), p.user.clone());
+    // The password is for this proxy only.
+    if let Some(o) = old.proxy.as_ref().filter(|o| p.password.is_empty() && server(o) == server(&p))
+    {
+        p.password = o.password.clone();
+    }
+    Ok(Some(p))
+}
+
+fn read_cloud(old: &Connection, protocol: Protocol, v: &Values) -> Result<Connection, String> {
+    let text = |k: &str| v.text(k).trim().to_string();
+    let google = protocol == Protocol::GoogleDrive;
+    let mut c = Connection {
+        folder: text("folder").trim_matches('/').into(),
+        name: text("name"),
+        protocol,
+        client_id: text(if google { "google-id" } else { "microsoft-id" }),
+        location: if google { String::new() } else { text("tenant") },
+        remote_dir: text("remote"),
+        local_dir: text("local"),
+        speed_limit: old.speed_limit,
+        proxy: read_proxy(old, v)?,
+        ..Default::default()
+    };
+    if c.client_id.is_empty() {
+        return Err(t!("cloud-client-missing"));
+    }
+    if !text("jump").is_empty() {
+        return Err(t!("cloud-no-jump"));
+    }
+    if c.name.is_empty() {
+        c.name = protocol.name().into();
+    }
+    // Both belong to this client only, and the token to one account.
+    if (old.protocol, &old.client_id) == (protocol, &c.client_id) {
+        c.client_secret = old.client_secret.clone();
+        if !v.flag("sign-out") && old.location == c.location {
+            (c.token, c.user) = (old.token.clone(), old.user.clone());
+        }
+    }
+    if google && !text("client-secret").is_empty() {
+        c.client_secret = Secret::new(text("client-secret"));
+    }
+    Ok(c)
 }
 
 fn read_connection(old: &Connection, v: &Values) -> Result<Connection, String> {
@@ -705,11 +928,14 @@ fn read_connection(old: &Connection, v: &Values) -> Result<Connection, String> {
         s if s.is_empty() => old.clone(),
         s => Secret::new(s),
     };
+    let protocol = Protocol::ALL[v.index("protocol")];
+    if protocol.is_cloud() {
+        return read_cloud(old, protocol, v);
+    }
     let host = text("host");
     if host.is_empty() {
         return Err(t!("host-missing"));
     }
-    let protocol = Protocol::ALL[v.index("protocol")];
     let mut c = Connection {
         folder: text("folder").trim_matches('/').into(),
         name: text("name"),
@@ -727,8 +953,17 @@ fn read_connection(old: &Connection, v: &Values) -> Result<Connection, String> {
         location: text(if protocol.is_s3() { "bucket" } else { "dav-path" }),
         region: text("region"),
         bucket_in_host: v.flag("bucket-in-host"),
+        client_id: String::new(),
+        client_secret: Secret::default(),
+        token: Secret::default(),
+        proxy: read_proxy(old, v)?,
+        certificate: String::new(),
         ..old.clone()
     };
+    if protocol.is_tls() {
+        c.certificate = text("certificate");
+        c.passphrase = secret("certificate-pass", &old.passphrase);
+    }
     if !(protocol.is_s3() || protocol.is_webdav()) {
         c.location.clear();
     }
@@ -739,27 +974,15 @@ fn read_connection(old: &Connection, v: &Values) -> Result<Connection, String> {
     if c.name.is_empty() {
         c.name = c.host.clone();
     }
-    let server = |c: &Connection| {
-        let protocol = if c.protocol.is_ssh() { Protocol::Sftp } else { c.protocol };
-        (protocol, c.host.clone(), c.port, c.user.clone())
-    };
-    // A password is for one server only.
-    if v.text("password").is_empty() && server(&c) != server(old) {
-        c.password = Secret::default();
-    }
     let j = text("jump");
     c.jump = if j.is_empty() {
         None
     } else {
         let (user, rest) = j.rsplit_once('@').unwrap_or(("", &j));
-        // A bare IPv6 address has colons but no port.
-        let (host, p) = match rest.rsplit_once(':') {
-            Some((h, p)) if !h.contains(':') || h.ends_with(']') => (h, port(p)?),
-            _ => (rest, 0),
-        };
+        let (host, p) = read_address(rest)?;
         let mut n = old.jump.clone().unwrap_or_default();
         n.user = user.into();
-        n.host = host.trim_matches(['[', ']']).into();
+        n.host = host;
         n.port = p;
         n.key_file = text("jump-key");
         // Port 0 may mean another one than 22 by the SSH configuration.
@@ -769,6 +992,17 @@ fn read_connection(old: &Connection, v: &Values) -> Result<Connection, String> {
         }
         Some(n)
     };
+    let server = |c: &Connection| {
+        let protocol = if c.protocol.is_ssh() { Protocol::Sftp } else { c.protocol };
+        // Behind another one there may be another server of the same name.
+        let gate = c.jump.as_ref().map(|j| (j.host.clone(), j.port));
+        let proxy = c.proxy.as_ref().map(|p| (p.host.clone(), p.port()));
+        (protocol, c.host.clone(), c.port, c.user.clone(), gate, proxy)
+    };
+    // A password is for one server only.
+    if v.text("password").is_empty() && server(&c) != server(old) {
+        c.password = Secret::default();
+    }
     Ok(if v.flag("no-password") { c.without_secrets() } else { c })
 }
 
@@ -1113,8 +1347,76 @@ mod tests {
         assert_eq!(kept("h", "", "gate:22"), (true, true));
         assert_eq!(kept("other", "", "gate:22"), (false, true));
         assert_eq!(kept("h", "23", "gate:22"), (false, true));
-        assert_eq!(kept("h", "", "gate:23"), (true, false));
-        assert_eq!(kept("h", "", "gate"), (true, false));
+        // Behind another gate `h` is another server.
+        assert_eq!(kept("h", "", "gate:23"), (false, false));
+        assert_eq!(kept("h", "", "me@gate:22"), (true, false));
+    }
+
+    #[test]
+    fn addresses_of_gates() {
+        let ok = |s: &str| read_address(s).unwrap();
+        assert_eq!(ok("gate"), ("gate".into(), 0));
+        assert_eq!(ok("gate:1080"), ("gate".into(), 1080));
+        assert_eq!(ok("gate:"), ("gate".into(), 0));
+        assert_eq!(ok("::1"), ("::1".into(), 0));
+        assert_eq!(ok("[::1]:22"), ("::1".into(), 22));
+        assert!(read_address("gate:x").is_err());
+    }
+
+    #[test]
+    fn passwords_stay_with_their_proxy() {
+        let proxy = Proxy {
+            host: "p".into(),
+            user: "me".into(),
+            password: Secret::new("s"),
+            ..Default::default()
+        };
+        let old = Connection {
+            host: "h".into(),
+            password: Secret::new("p"),
+            proxy: Some(proxy),
+            ..Default::default()
+        };
+        let read = |address: &str, user: &str, kind: usize| {
+            let mut v =
+                Values::of(&[("host", "h"), ("proxy-address", address), ("proxy-user", user)]);
+            v.index.insert("proxy", kind);
+            read_connection(&old, &v)
+        };
+        let kept = |a, u, k| !read(a, u, k).unwrap().proxy.unwrap().password.is_empty();
+        assert!(kept("p", "me", 1) && kept("p:1080", "me", 1));
+        assert!(!kept("p", "me", 2) && !kept("q", "me", 1) && !kept("p", "you", 1));
+        assert!(read("p", "me", 0).unwrap().proxy.is_none());
+        assert!(read("", "me", 1).is_err());
+        let own = |a, k| !read(a, "me", k).unwrap().password.is_empty();
+        assert!(own("p", 1) && !own("q", 1) && !own("p", 0));
+    }
+
+    #[test]
+    fn tokens_stay_with_their_client() {
+        let old = Connection {
+            protocol: Protocol::GoogleDrive,
+            client_id: "one".into(),
+            client_secret: Secret::new("s"),
+            token: Secret::new("t"),
+            user: "joe".into(),
+            ..Default::default()
+        };
+        let read = |p, fields: &[(&'static str, &str)]| {
+            read_cloud(&old, p, &Values::of(fields)).map(|c| {
+                (c.client_secret.expose().to_string(), c.token.expose().to_string(), c.user)
+            })
+        };
+        let of = |a: &str, b: &str, c: &str| Ok((a.to_string(), b.to_string(), c.to_string()));
+        let google = Protocol::GoogleDrive;
+        assert_eq!(read(google, &[("google-id", " one ")]), of("s", "t", "joe"));
+        let new = [("google-id", "one"), ("client-secret", "n")];
+        assert_eq!(read(google, &new), of("n", "t", "joe"));
+        assert_eq!(read(google, &[("google-id", "two")]), of("", "", ""));
+        assert_eq!(read(Protocol::OneDrive, &[("microsoft-id", "one")]), of("", "", ""));
+        assert_eq!(read(google, &[]), Err(t!("cloud-client-missing")));
+        let gate = [("google-id", "one"), ("jump", "gate")];
+        assert_eq!(read(google, &gate), Err(t!("cloud-no-jump")));
     }
 
     #[test]
@@ -1122,6 +1424,10 @@ mod tests {
         let tc = b"[connections]\n1=web\n[web]\nhost=ftp.example.com\nusername=me\n";
         let f = read_import(Path::new("wcx_ftp.ini"), tc, None).unwrap();
         assert_eq!(f.connections[0].host, "ftp.example.com");
+        assert!(f.warnings.is_empty());
+        let proxied = [&tc[..], b"proxy=work\n"].concat();
+        let f = read_import(Path::new("wcx_ftp.ini"), &proxied, None).unwrap();
+        assert_eq!(f.warnings, [t!("import-w-proxy", name = "web")]);
         let hot = b"[DirMenu]\nmenu1=Work\ncmd1=cd /work\n";
         let f = read_import(Path::new("wincmd.ini"), hot, None).unwrap();
         assert_eq!(f.hotlist[0].path, "/work");

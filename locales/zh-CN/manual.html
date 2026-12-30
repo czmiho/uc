@@ -99,7 +99,7 @@
 </tbody>
 </table>
 <p>普通文件用系统为其指定的程序打开。输入的路径可以用 <code>~</code> 开头，代表您的主目录；也可以是文件的路径，这时光标会移到该文件上。</p>
-<p>切换回本窗口时，本地目录会重新读取。对于其他位置，或在您需要时，请按 {{key1:refresh}}。</p>
+<p>面板会自动跟随其他程序对本地目录所做的更改。对于服务器，或在您需要时，请按 {{key1:refresh}}。</p>
 
 <h3 id="quick-search">快速搜索</h3>
 <p>直接输入名称即可。光标会跳到下一个以这些字母开头的文件；如果输入某个字母后没有匹配的文件，该字母不会被接受。<kbd>Backspace</kbd> 删去一个字母，<kbd>Esc</kbd> 结束搜索。</p>
@@ -108,7 +108,7 @@
 <p>{{key:quick-filter}} 会在面板下方打开一个输入框，只有包含所输入文本的文件才保持可见。也可以使用通配符：<code>*.jpg</code>。<kbd>Enter</kbd> 返回列表并保留筛选，<kbd>Esc</kbd> 取消筛选。被筛掉的文件会失去标记，因此您绝不会操作到看不见的文件。</p>
 
 <h3 id="drives"><span data-os="linux mac">磁盘和卷</span><span data-os="windows">驱动器和共享</span></h3>
-<p>{{key:volumes-left}} 和 {{key:volumes-right}} 分别打开左侧和右侧面板的驱动器列表，按首字母即可选择。每个面板上方的栏中也有同样的位置，包括已连接的服务器。</p>
+<p>{{key:volumes-left}} 和 {{key:volumes-right}} 分别打开左侧和右侧面板的驱动器列表，按首字母即可选择。每个面板上方的栏中也有同样的位置，包括已连接的服务器。列表还可以带您前往<b>{{place-desktop}}</b>、<b>{{place-documents}}</b>、<b>{{place-downloads}}</b>和<a href="#trash">回收站</a>。</p>
 <p data-os="linux">Linux 没有盘符。栏中显示根目录 <code>/</code>、您的主目录 <code>~</code>，以及挂载在 <code>/media</code>、<code>/run/media</code> 和 <code>/mnt</code> 下的磁盘和网络共享。挂载由桌面环境完成，或由您自己完成；之后可以右键点击，选择<b>{{volume-eject}}</b>，对网络共享则是<b>{{volume-disconnect}}</b>。</p>
 <p data-os="mac">macOS 没有盘符。栏中显示根目录 <code>/</code>、您的主目录 <code>~</code> 和 <code>/Volumes</code> 中的所有内容。右键点击某个卷可以选择<b>{{volume-eject}}</b>。</p>
 <p data-os="mac">macOS 把程序和某些文稿显示为一个文件，其实它们是目录。{{key1:open}} 会像访达一样打开它们；右键菜单中的 <b>{{cmd-package-contents}}</b> 或 {{key:package-contents}} 可以进入其中。</p>
@@ -118,11 +118,12 @@
 <h3 id="tabs">标签页</h3>
 <p>{{key:new-tab}} 在新标签页中打开当前目录，{{key:close-tab}} 关闭标签页，{{key:next-tab}} 和 {{key:prev-tab}} 在标签页之间切换。鼠标中键关闭标签页，右键打开菜单。</p>
 <p>用<b>{{tab-lock}}</b>锁定的标签页会保持其目录不变。从那里转到别处时会打开新标签页；锁定的标签页在解锁之前无法关闭。</p>
+<p>选择<b>{{tab-lock-roams}}</b>后，可以在锁定的标签页中切换目录，<b>{{tab-home}}</b>会带您回到原处。{{key:open-in-new-tab}} 在新标签页中打开光标处的目录，{{key:tab-list}} 列出所有标签页，标签页也可以拖到别的位置。</p>
 <p>程序启动时会打开上次的标签页，或您指定的两个目录。服务器和压缩包不会重新打开；这样的标签页会回到当初打开它们时所在的目录。</p>
 
 <h3 id="hotlist">经常返回的位置</h3>
 <ul>
-<li><b>{{cmd-hotlist}}</b>（{{key:hotlist}}）：列出您最常用目录的菜单。<b>{{hotlist-add|plain}}</b>会把当前所在的目录加入其中。名称中的斜杠会创建子菜单：<code>工作/发票</code>。只能添加本机上的目录。</li>
+<li><b>{{cmd-hotlist}}</b>（{{key:hotlist}}）：列出您最常用目录的菜单。<b>{{hotlist-add|plain}}</b>会把当前所在的目录加入其中。名称中的斜杠会创建子菜单：<code>工作/发票</code>。也可以添加已保存服务器上的目录。<b>{{hotlist-edit|plain}}</b>可以重命名和排序。</li>
 <li><b>{{cmd-dir-history}}</b>（{{key:dir-history}}）：您最近到过的位置，包括服务器。</li>
 <li><b>{{cmd-dir-tree|plain}}</b>（{{key:dir-tree}}）：以层级方式显示所有目录。输入名称的一部分即可在整棵树中查找，箭头键展开和折叠分支。</li>
 </ul>
@@ -130,9 +131,10 @@
 <h3 id="views">视图和排序</h3>
 <p><b>{{cmd-view-full}}</b>（{{key:view-full}}）显示所有列，<b>{{cmd-view-brief}}</b>（{{key:view-brief}}）只显示名称，能排下几栏就排几栏。点击列标题，或用 {{key:sort-name}}、{{key:sort-ext}}、{{key:sort-date}} 和 {{key:sort-size}} 排序；再次执行同一命令则反转顺序。目录始终排在最前，名称中的数字按数值大小排序：<code>photo 9</code> 排在 <code>photo 10</code> 之前。</p>
 <p>{{key:toggle-hidden}} 显示或隐藏隐藏文件。<b>{{cmd-dir-sizes}}</b>（{{key:dir-sizes}}）会算出每个目录占用的空间，并显示在<b>{{column-size}}</b>列中。</p>
+<p>{{key:view-thumbs}} 以缩略图显示图片，{{key:tree-panel}} 在面板旁显示目录树。拖动列标题的边缘可以改变列宽，拖动两个面板之间的分隔线可以让其中一个更宽。启用<b>{{cmd-sync-browsing}}</b>后，两个面板会一起进入和离开目录。</p>
 
 <h3 id="branch-view">所有文件列在一起</h3>
-<p>{{key:branch-view}} 把当前目录及其下所有目录中的文件显示在同一个列表中，就像没有子目录一样。要找出项目中最大的文件，或者从许多目录中收集照片时，这很方便。再按一次同一快捷键即可返回普通视图。</p>
+<p>{{key:branch-view}} 把当前目录及其下所有目录中的文件显示在同一个列表中，就像没有子目录一样。要找出项目中最大的文件，或者从许多目录中收集照片时，这很方便。再按一次同一快捷键即可返回普通视图。{{key:branch-marked}} 只对已标记的目录这样做。</p>
 
 <h3 id="command-line">{{cmd-command-line}}</h3>
 <p>{{key:command-line}} 转到底部的输入框。在那里输入的内容会在活动面板的目录中运行。{{key:insert-name}} 插入光标处的名称，{{key:insert-path}} 插入完整路径。<kbd>↑</kbd> 和 <kbd>↓</kbd> 浏览以前的命令，<kbd>Esc</kbd> 返回文件列表。<code>cd</code> 加目录可以切换面板的目录，在服务器上也可以。其他命令只能在本机的目录中运行；如果面板显示的是服务器或压缩包，则不会运行任何命令，您输入的内容会留在输入框中。</p>
@@ -160,7 +162,7 @@
 
 <h3 id="mouse">使用鼠标</h3>
 <p>使用 Total Commander 快捷键时，<strong>用鼠标右键标记</strong>：点击一个文件，或拖过多个文件。按住右键半秒钟可打开快捷菜单。使用系统风格快捷键时，右键会立即打开菜单；按住 <kbd data-os="linux windows">Ctrl</kbd><kbd data-os="mac">⌘</kbd> 点击可标记一个文件，按住 <kbd data-os="linux windows">Shift</kbd><kbd data-os="mac">⇧</kbd> 点击可标记一段范围。您可以在<a href="#settings-control">{{page-control}}</a>页面中选择任意一种方式。</p>
-<p>拖到另一个面板的文件会被复制，从其他程序拖放到这里的文件也一样。拖放到某个目录上，就会复制到该目录中。磁盘上的文件也可以拖到其他程序中；在 Linux 上仅限 Wayland。</p>
+<p>拖到另一个面板的文件会被复制；按住 <kbd data-os="linux windows">Shift</kbd><kbd data-os="mac">⇧</kbd> 则会移动。也可以把文件拖放到目录、标签页、驱动器或面板上方的路径上，以及删除按钮上。文件可以拖到其他程序，也可以从其他程序拖来，甚至可以从压缩文件中拖出；在 Linux 上仅限 Wayland。</p>
 
 <h3 id="masks">通配符</h3>
 <p>通配符用来描述名称。<code>*</code> 代表任意内容，<code>?</code> 恰好代表一个字符。不区分大小写。在筛选、搜索以及其他所有可以输入通配符的地方，规则都相同。</p>
@@ -182,13 +184,14 @@
 <li><b>{{cmd-only-marked}}</b>会隐藏其他所有文件，直到您再次选择该命令。</li>
 <li><b>{{cmd-compare-dirs}}</b>会在两侧标记较新的文件，以及另一侧没有的文件。要比较整个目录树，请使用<a href="#sync">{{cmd-sync-dirs|plain}}</a>。</li>
 <li>{{key:copy-names}} 把名称放入剪贴板，每行一个。<b>{{cmd-copy-paths}}</b>则放入完整路径。</li>
+<li><b>{{cmd-selection-to-file|plain}}</b>和<b>{{cmd-selection-from-file|plain}}</b>把名称保存在文本文件中。{{key:next-marked}} 和 {{key:prev-marked}} 在已标记的文件之间跳转。</li>
 </ul>
 </section>
 
 <section id="copy">
 <h2>复制和移动</h2>
-<p>{{key:copy}} 复制，{{key:move}} 移动。对话框会建议使用另一个面板的目录，您可以更改。输入不带路径的名称，会在原文件旁边创建副本：输入 <code>letter-2.odt</code> 就能得到第二封信。处理多个文件时，如果目录尚不存在，请在路径末尾加上斜杠。如果目标目录本身已经不存在（例如缺少某个磁盘），程序会在创建之前询问。</p>
-<p>处理多个文件或目录时，对话框还会统计总量，<b>{{only-files|plain}}</b>中可以输入<a href="#masks">通配符</a>，例如只从整个目录树中复制 <code>*.pdf</code>。在平铺视图和搜索结果中，<b>{{keep-structure}}</b>会在目标位置创建同样的子目录。</p>
+<p>{{key:copy}} 复制，{{key:move}} 移动。对话框会建议使用另一个面板的目录，您可以更改。输入不带路径的名称，会在原文件旁边创建副本：输入 <code>letter-2.odt</code> 就能得到第二封信。处理多个文件时，如果目录尚不存在，请在路径末尾加上斜杠。如果目标目录本身已经不存在（例如缺少某个磁盘），程序会在创建之前询问。像 <code>*.bak</code> 这样的目标会给文件起新名称。{{key:copy-here}} 在同一目录内复制。</p>
+<p>处理多个文件或目录时，对话框还会统计总量，<b>{{only-files|plain}}</b>中可以输入<a href="#masks">通配符</a>，例如只从整个目录树中复制 <code>*.pdf</code>。在平铺视图和搜索结果中，<b>{{keep-structure}}</b>会在目标位置创建同样的子目录。<b>{{copy-also-to|plain}}</b>可以填写本机上的更多目录，这些目录都会得到文件。</p>
 <p><b>{{options}}</b>后面有：</p>
 <ul>
 <li><b>{{on-conflict|plain}}</b>：预先决定如何处理目标位置已有的文件。</li>
@@ -196,6 +199,9 @@
 <li><b>{{verify-copy}}</b>：重新读取每个副本，并与原文件比较。耗时大约加倍；如果您信不过某个磁盘或某条数据线，就值得这样做。</li>
 <li data-os="windows"><b>{{copy-security}}</b>：在本地磁盘和共享之间一并复制所有者和访问权限。不选此项时，副本会采用所在目录的权限。</li>
 </ul>
+
+<h3 id="clipboard">使用剪贴板</h3>
+<p>{{key:clip-copy}} 或 {{key:clip-cut}} 把已标记的文件放入剪贴板，{{key:clip-paste}} 把它们复制或移动到您所在的目录。剪贴板与系统共用：在<span data-os="linux"> Dolphin 或“文件”</span><span data-os="windows">文件资源管理器</span><span data-os="mac">访达</span>中复制的文件可以粘贴到这里，反之亦然。</p>
 
 <h3 id="conflicts">文件已存在时</h3>
 <p>程序会询问您。它会显示两个文件的大小和日期，指出哪个较新、哪个较大，对于本地的图像和文本还会显示预览。</p>
@@ -244,9 +250,10 @@
 <h2>新建和删除</h2>
 <h3 id="make-dir">{{cmd-make-dir}}</h3>
 <p>{{key:make-dir}} 会询问名称。<code>2026/spring</code> 在一个目录中创建另一个目录，<code>draft|final</code> 创建两个并列的目录。</p>
+<p>{{key:new-file}} 创建一个空文本文件并在编辑器中打开。<b>{{cmd-create-link|plain}}</b>在另一个面板中创建<span data-os="linux mac">符号链接</span><span data-os="windows">快捷方式</span>。</p>
 <h3 id="trash">{{cmd-delete}}</h3>
 <p>{{key:delete}} 把文件移到<span data-os="linux mac">回收站</span><span data-os="windows">回收站</span>。{{key:delete-permanent}} 则彻底删除文件。两者都会先询问，除非您在设置中关闭<b>{{confirm-delete}}</b>。删除链接绝不会影响它所指向的内容。如果要永久删除的目录中挂载了另一个磁盘，程序会在删除该磁盘上的内容之前询问。</p>
-<p>要从<span data-os="linux mac">回收站</span><span data-os="windows">回收站</span>中取回文件，请使用系统自带的工具；本程序没有相应的命令。</p>
+<p><b>{{menu-commands}} › {{cmd-trash-can|plain}}</b><span data-os="linux windows">列出已删除的内容。<b>{{trash-restore}}</b>把所选文件放回原处，但绝不会覆盖那里现有的文件。</span><span data-os="mac">在访达中打开废纸篓，您可以在那里把文件放回原处。</span></p>
 <aside class="warn"><p>服务器和压缩包没有回收站，因此在那里 {{key:delete}} 会永久删除。<span data-os="windows">网络共享和 U 盘等可移动磁盘也没有回收站。对于它们，即使关闭了确认，程序也总是会询问。</span>对话框会说明将执行的是哪一种。</p></aside>
 </section>
 
@@ -290,6 +297,9 @@
 <tr><td><code>[h]</code> <code>[m]</code> <code>[s]</code></td><td>时、分、秒</td><td>18 05 09</td></tr>
 <tr><td><code>[Y-M-D]</code></td><td>一次使用多个，也可以写成 <code>[YMD]</code></td><td>2026-07-14</td></tr>
 <tr><td><code>[d]</code> <code>[t]</code></td><td>完整日期、完整时间</td><td>2026-07-14 18-05-09</td></tr>
+<tr><td><code>[=taken]</code> <code>[=taken:Y-M-D_h-m]</code></td><td>照片的拍摄时间；各部分同上</td><td>2026-07-14 2026-07-14_18-05</td></tr>
+<tr><td><code>[=camera]</code> <code>[=width]</code> <code>[=height]</code></td><td>照片的相机和尺寸</td><td>Pixel 8 4080 3072</td></tr>
+<tr><td><code>[=artist]</code> <code>[=title]</code> <code>[=album]</code> <code>[=track]</code> <code>[=year]</code></td><td>歌曲的艺术家、标题、专辑、曲目号和年份</td><td>Nina Sky – Blue – Rain – 07 – 2019</td></tr>
 <tr><td><code>[U]</code> <code>[L]</code></td><td>从此处起全部大写、全部小写</td><td><code>[U][N]</code>: SUMMER PARTY</td></tr>
 <tr><td><code>[F]</code></td><td>从此处起每个单词首字母大写</td><td><code>[F][N]</code>: Summer Party</td></tr>
 <tr><td><code>[n]</code></td><td>从此处起字母保持不变</td><td><code>[U][N1-6][n][N7-]</code>: SUMMER party</td></tr>
@@ -335,6 +345,8 @@
 <tr><td><kbd>F7</kbd>, <kbd>F3</kbd></td><td>{{find}}、{{find-next}}；也可以查找十六进制字节</td></tr>
 <tr><td><kbd data-os="linux windows">Ctrl+G</kbd><kbd data-os="mac">⌘G</kbd></td><td>{{go-to-place}}：百分比位置或字节编号</td></tr>
 <tr><td><kbd data-os="linux windows">Ctrl+A</kbd><kbd data-os="mac">⌘A</kbd> <kbd data-os="linux windows">Ctrl+C</kbd><kbd data-os="mac">⌘C</kbd></td><td>全选、复制；用鼠标可以选择整行</td></tr>
+<tr><td><kbd>+</kbd> <kbd>-</kbd> <kbd>0</kbd> <kbd>F</kbd></td><td>放大或缩小图片，按实际大小显示，适应窗口</td></tr>
+<tr><td><kbd>R</kbd>, <kbd>L</kbd></td><td>将图片向右、向左旋转</td></tr>
 <tr><td><kbd>N</kbd>, <kbd>P</kbd></td><td>目录中的下一个和上一个文件</td></tr>
 <tr><td><kbd>F4</kbd></td><td>编辑该文件</td></tr>
 <tr><td><kbd>Esc</kbd></td><td>关闭</td></tr>
@@ -347,7 +359,7 @@
 
 <h3 id="edit">{{cmd-edit}}</h3>
 <p>{{key:edit}} 在编辑器中打开文件。您可以在<a href="#settings-operations">设置</a>中选择编辑器；否则使用变量 <code>VISUAL</code> 或 <code>EDITOR</code> 中指定的编辑器，或该文件的默认程序。</p>
-<p>服务器上的文件会先复制到本机。您在编辑器中保存后，程序会察觉到并提供<b>{{upload}}</b>。压缩包中的文件不能这样存回；会有消息告诉您更改后的副本在哪里，您可以自己把它复制到压缩包中。如果在此期间其他人更改了服务器上的文件，程序会在替换之前询问。退出时，它会提醒您还有哪些更改尚未存回。</p>
+<p>服务器上或压缩文件中的文件会先复制到本机。您在编辑器中保存后，程序会发现并提议把它存回原处。如果在此期间别人更改了该文件，程序会在替换前询问；退出时，程序会提醒您还有哪些更改没有存回。</p>
 
 <h3 id="compare-files">{{cmd-compare-content|plain}}</h3>
 <p>在一个面板中标记两个文件，或把两个面板的光标各放在一个文件上，然后按 {{key:compare-content}}。文本会并排显示，更改过的词会突出显示；其他文件和超过 32 MB 的文本会逐字节比较。</p>
@@ -358,7 +370,7 @@
 <li><kbd data-os="linux windows">Ctrl+F</kbd><kbd data-os="mac">⌘F</kbd> 在两个文件中查找文本，<kbd>F3</kbd> 查找下一个匹配项。</li>
 <li><kbd>F2</kbd> 重新读取文件，例如在您编辑了其中一个之后。</li>
 </ul>
-<p>此窗口只显示差异。要更改内容，请编辑文件本身。</p>
+<p>工具栏中的箭头，或 <kbd data-os="linux windows">Alt+←</kbd><kbd data-os="mac">⌥←</kbd> 和 <kbd data-os="linux windows">Alt+→</kbd><kbd data-os="mac">⌥→</kbd>，把当前差异复制到另一个文件。双击某一行即可编辑。<kbd data-os="linux windows">Ctrl+Z</kbd><kbd data-os="mac">⌘Z</kbd> 撤销更改，<kbd data-os="linux windows">Ctrl+S</kbd><kbd data-os="mac">⌘S</kbd> 保存两个文件。</p>
 </section>
 
 <section id="search">
@@ -421,6 +433,7 @@
 <li><b>{{mask}}</b>：只处理某些文件，例如 <code>* | *.tmp; cache\</code>。</li>
 </ul>
 <p>日期允许相差两秒，因为有些磁盘无法更精确地存储日期。只要<b>{{sync-trash}}</b>处于勾选状态，删除的文件就会进入回收站。比较之后发生更改的文件不会被改动。程序不记得以前的状态：如果某一侧缺少一个文件，它无法知道是您在那一侧删除了，还是在这一侧新增了。如果一侧为空，而另一侧的文件将被删除，开始前的询问会提醒您。</p>
+<p>任何一侧也可以是程序能够更改的压缩文件。<b>{{sync-presets}}</b>以一个名称保存目录和选项，<b>{{pause}}</b>可以暂时停止比较或传输。</p>
 </section>
 
 <section id="archives">
@@ -430,24 +443,24 @@
 <thead><tr><th>格式</th><th>打开和解压</th><th>创建</th><th>修改</th><th>密码</th></tr></thead>
 <tbody>
 <tr><td>ZIP</td><td>是</td><td>是</td><td>是</td><td>是</td></tr>
-<tr><td>7z</td><td>是</td><td>是</td><td>否</td><td>是，名称也会隐藏</td></tr>
-<tr><td>tar, tar.gz, tar.bz2, tar.xz, tar.zst</td><td>是</td><td>是</td><td>否</td><td>否</td></tr>
+<tr><td>7z</td><td>是</td><td>是</td><td>是</td><td>是，名称也会隐藏</td></tr>
+<tr><td>tar, tar.gz, tar.bz2, tar.xz, tar.zst</td><td>是</td><td>是</td><td>是</td><td>否</td></tr>
 <tr><td>gz、bz2、xz、zst（单个文件）</td><td>是</td><td>否</td><td>否</td><td>否</td></tr>
 <tr><td>RAR</td><td>是</td><td>否</td><td>否</td><td>是，仅限打开</td></tr>
 </tbody>
 </table>
-<p>程序根据扩展名识别压缩包。本质上是 ZIP 文件的文档（例如 <code>.docx</code>）会用它们自己的程序打开。</p>
+<p>程序根据扩展名识别压缩包。本质上是 ZIP 文件的文档（例如 <code>.docx</code>）会用它们自己的程序打开。{{key:package-contents}} 会把它们作为压缩文件打开，自解压程序也是如此。对于分成多个部分的压缩文件，请打开第一个（<code>.001</code>、<code>.part1.rar</code>）；对于分卷 ZIP，请打开最后一个，即 <code>.zip</code>。</p>
 
 <h3 id="pack">{{cmd-pack|plain}}</h3>
-<p>{{key:pack}} 把已标记的文件压缩到另一个面板。请选择格式和压缩级别（从<b>{{level-store}}</b>到<b>{{level-best}}</b>），ZIP 和 7z 还可以设置密码（AES-256）。<b>{{pack-each}}</b>会为每个项目创建一个压缩包。<b>{{pack-move}}</b>会在压缩包完整之后删除原文件。在此期间发生更改或未能压缩的原文件会保留。</p>
+<p>{{key:pack}} 把已标记的文件压缩到另一个面板。请选择格式和压缩级别（从<b>{{level-store}}</b>到<b>{{level-best}}</b>），ZIP 和 7z 还可以设置密码（AES-256）。<b>{{pack-each}}</b>会为每个项目创建一个压缩包。<b>{{pack-move}}</b>会在压缩包完整之后删除原文件。在此期间发生更改或未能压缩的原文件会保留。<b>{{pack-volume|plain}}</b>会创建多个限定大小的文件。</p>
 <aside class="warn"><p>在有密码的 ZIP 中，只有内容受到保护，任何人都能看到文件名。如果文件名也需要保密，请选择 7z。</p></aside>
 
-<h3 id="zip-change">修改 ZIP</h3>
-<p>用 {{key:copy}} 把文件复制到打开的 ZIP 中，或用 {{key:delete}} 从中删除文件。每次都会重新写入整个压缩包，完整之后才替换旧的，因此必须有足够的空间同时容纳两者。</p>
+<h3 id="zip-change">更改压缩文件</h3>
+<p>在打开的 ZIP、7z 或 tar 中，可以像在目录中一样操作：用 {{key:copy}} 把文件复制进去，用 {{key:delete}} 删除，还可以重命名、创建目录和编辑文件。压缩文件每次都会重新写入，完整后才替换旧文件，因此必须有足够空间同时容纳两者。</p>
 
 <h3 id="unpack">{{cmd-unpack|plain}}</h3>
 <p>{{key:unpack}} 不打开压缩包即可解压全部内容；标记多个压缩包，就可以一次全部解压。<b>{{unpack-own-dir}}</b>可以避免内容混在一起。{{key:test-archive}} 只检查压缩包是否完好。</p>
-<p>如果旧 ZIP 中的名称是乱码，说明它是用其他国家的字符集压缩的。程序会按自身界面语言的常用字符集来解读，因此切换语言可能会有帮助。</p>
+<p>如果旧 ZIP 中的名称是乱码，说明它是用其他国家的字符集压缩的。打开该压缩文件，通过<b>{{menu-files}} › {{cmd-archive-names|plain}}</b>选择正确的字符集。</p>
 </section>
 
 <section id="tools">
@@ -501,6 +514,7 @@
 <li><b>{{host|plain}}</b>也可以填写完整地址，例如 <code>sftp://joe@files.example.com:2222/srv</code>。地址会自动拆分到相应的输入框中。</li>
 <li><b>{{connection-folder|plain}}</b>把连接归入文件夹和子文件夹。</li>
 <li><b>{{remote-dir|plain}}</b>和<b>{{local-dir|plain}}</b>会在连接后打开，本地目录在另一个面板中打开。</li>
+<li><b>{{proxy|plain}}</b>使连接经过 SOCKS5 或 HTTP 代理。有些服务器通过证书识别您：<b>{{tls-certificate|plain}}</b>接受同时包含证书及其私钥的 PEM 文件。</li>
 </ul>
 
 <h3 id="protocols">选择哪种协议？</h3>
@@ -514,9 +528,11 @@
 <tr><td>FTP</td><td><strong>否</strong></td><td>取决于服务器是否支持</td><td>服务器支持时可续传</td></tr>
 <tr><td>WebDAV</td><td>是，WebDAV (HTTP) 除外</td><td>仅 Nextcloud 和 ownCloud</td><td>下载可续传；上传从头开始</td></tr>
 <tr><td>S3</td><td>是，S3 (HTTP) 除外</td><td>否，上传的文件采用当前时间</td><td>下载可续传；上传从头开始</td></tr>
+<tr><td>Google Drive</td><td>是</td><td>是</td><td>下载可续传；上传从头开始</td></tr>
+<tr><td>OneDrive</td><td>是</td><td>是</td><td>下载可续传；上传从头开始</td></tr>
 </tbody>
 </table>
-<p>向 S3 和 Nextcloud 上传大文件时会分块传输。这样，短暂的中断只会损失一块，而不是整个文件。</p>
+<p>向 S3、Nextcloud、Google Drive 和 OneDrive 上传大文件时会分块传输。这样，短暂的中断只会损失一块，而不是整个文件。</p>
 
 <h3 id="ssh">SFTP 和 SCP</h3>
 <p>两者都通过 SSH 运行，这是管理 Linux 服务器的常用方式。SCP 适用于允许登录但没有 SFTP 的服务器。</p>
@@ -535,6 +551,7 @@
 <h3 id="ftp">FTP 和 FTPS</h3>
 <p>普通 FTP 在发送密码和文件时不加密，传输途中的任何人都能读取。只有在没有其他选择时才使用它。FTPS 通常使用显式方式；隐式方式属于较旧的服务器，使用端口 990。</p>
 <p>请保持<b>{{ftp-passive}}</b>打开，除非无法列出目录。<b>{{ftp-ascii}}</b>会转换 <code>.txt</code>、<code>.html</code> 和 <code>.php</code> 等文件中的换行符；通常并不需要。</p>
+<p>FTP 也可以经过 SSH 服务器；请填写<b>{{jump-host|plain}}</b>。<b>{{menu-net}} › {{cmd-server-command|plain}}</b>向服务器发送任意命令，例如 <code>SITE HELP</code>，并显示回复。</p>
 
 <h3 id="webdav">WebDAV 和 Nextcloud</h3>
 <p>除了服务器，您还需要服务器上的路径。对于 Nextcloud，路径是 <code>remote.php/dav/files/</code> 加上您的用户名。最简单的方法是从 Nextcloud 文件页面的设置中复制 WebDAV 地址，粘贴到<b>{{host|plain}}</b>输入框中。</p>
@@ -543,6 +560,87 @@
 <h3 id="s3">S3 和兼容的存储</h3>
 <p>用户是访问密钥 ID，密码是私有密钥。<b>{{s3-bucket|plain}}</b>输入框留空时会显示所有存储桶；如果密钥只能使用其中一个，则需要在这里填写它的名称。对于亚马逊以外的服务，请在服务器一栏填写其地址。如果找不到存储桶，请试着切换<b>{{s3-bucket-in-host}}</b>。</p>
 <p>S3 没有真正的目录，只有包含斜杠的名称。因此，重命名目录时会逐个复制并删除其中的文件，需要一些时间。无法在这里创建或删除存储桶。</p>
+
+<h3 id="google-drive">Google Drive</h3>
+<p>只有已注册的程序，Google 才允许它处理您的文件。这种注册称为客户端。您为自己创建一个专用的客户端：免费，而且只需做一次。之后您在浏览器中的 Google 页面上登录。Ultimate Commander 永远看不到您的 Google 密码。</p>
+<p>Google 的页面以您帐户的语言显示。这里写的是英文名称；要看到它们，请在地址末尾加上 <code>?hl=en</code>。Google 会不时更改这些页面，因此有些地方可能略有不同。</p>
+<p><b>第一部分：创建客户端并开启文件访问</b></p>
+<ol>
+<li>在浏览器中打开 <a href="https://console.cloud.google.com/auth/overview/personal">console.cloud.google.com/auth/overview/personal</a>。这会设置个人模式，它正是为此用途而设的。请查看右上角的帐户头像：必须是您想查看其文件的帐户。以后其他帐户都无法登录。</li>
+<li>首次访问时，Google 会询问您所在的国家/地区，并要求同意 Google Cloud 的条款。无需输入付款卡。</li>
+<li>在 <b>Personal mode project</b> 中选择 <b>Create a new project</b>。可以将其命名为 <code>Ultimate Commander</code>。</li>
+<li><b>Application type</b> 选择 <b>Desktop app</b>。不要开启 <b>Use this client for an AI-powered agent</b>。</li>
+<li>同意条款并按 <b>Continue</b>。窗口 <b>OAuth client created</b> 会显示 <b>Client ID</b> 和 <b>Client secret</b>。请复制这两项，或按 <b>Download JSON</b> 并在该文件中查找。密钥以后不会再完整显示。</li>
+<li>打开 <a href="https://console.cloud.google.com/apis/library/drive.googleapis.com">console.cloud.google.com/apis/library/drive.googleapis.com</a>。这是 <b>Google Drive API</b> 的页面。页面顶部必须选中第三步中的项目；如果是其他项目，请点击其名称进行更改。</li>
+<li>按 <b>Enable</b>。如果看到的是 <b>Manage</b>，说明访问已经开启。没有这一步也能登录，但不会出现任何文件。</li>
+</ol>
+<p><b>第二部分：连接</b></p>
+<ol>
+<li>在 Ultimate Commander 中按 {{key:connections}}，然后按 <b>{{connection-new|plain}}</b>。协议选择 <b>Google Drive</b>。</li>
+<li>将客户端 ID 粘贴到 <b>{{cloud-client-id|plain}}</b>；它以 <code>.apps.googleusercontent.com</code> 结尾。将密钥粘贴到 <b>{{cloud-client-secret|plain}}</b>。按 <b>{{save}}</b>，然后按 <b>{{connect}}</b>。</li>
+<li>浏览器会打开。选择与之前相同的帐户，并允许 Ultimate Commander 查看、修改、创建和删除您的文件。如果旁边有复选框，请勾选。</li>
+<li>页面会提示您已登录，面板随即显示您的文件。下次不会再询问。</li>
+</ol>
+<aside class="tip"><p>使用您文件的权限保存在存放连接的加密文件中。您可以随时在 <a href="https://myaccount.google.com/connections">myaccount.google.com/connections</a> 撤销。</p></aside>
+<p><b>另一种方法：用于多个帐户，或没有提供个人模式时</b></p>
+<ol>
+<li>打开 <a href="https://console.cloud.google.com/auth/overview">console.cloud.google.com/auth/overview</a>，在顶部的项目列表中创建新项目，然后按 <b>Get started</b>。</li>
+<li>填写 <b>App name</b> 和 <b>User support email</b>。在 <b>Audience</b> 中选择 <b>External</b>。在 <b>Contact Information</b> 中输入您的电子邮件地址，同意政策并按 <b>Create</b>。</li>
+<li>在 <b>Audience</b> 页面按 <b>Publish app</b> 并确认。<b>Publishing status</b> 必须是 <b>In production</b>。如果仍是 <b>Testing</b>，则每七天都需要重新登录。</li>
+<li>在 <b>Clients</b> 页面按 <b>Create client</b>，选择 <b>Desktop app</b> 并按 <b>Create</b>。复制客户端 ID 和密钥。</li>
+<li>为此项目开启 <b>Google Drive API</b>，方法与第一部分的最后两步相同。</li>
+<li>继续第二部分。登录时 Google 会警告尚未验证此应用。这就是您刚刚创建的应用，因此可以继续：<b>Advanced</b>，然后 <b>Go to Ultimate Commander (unsafe)</b>。</li>
+</ol>
+<p>如果帐户属于公司或学校，可能需要其管理员先允许访问。</p>
+<p><b>Google Drive 的不同之处</b></p>
+<ul>
+<li>Google 的文档、表格和演示文稿没有自己的文件。它们显示为 <code>.docx</code>、<code>.xlsx</code> 和 <code>.pptx</code>，绘图显示为 <code>.pdf</code>；在您复制或查看时由 Google 生成这样的文件，最大 10 MB。它们不能被文件替换。表单和其他类型只能在浏览器中打开。</li>
+<li>一个目录中可以有多个同名文件。这时用花括号中的标记区分，例如 <code>report {1a2b3c4d}.txt</code>。名称中的斜杠显示为相似的字符 <code>∕</code>。</li>
+<li>您删除的所有内容都会进入 Google Drive 的回收站，使用 {{key:delete-permanent}} 也一样。在网页上清空回收站之前，它们仍会占用空间。</li>
+<li>您看到的是 <b>我的云端硬盘</b>。共享云端硬盘和 <b>与我共享</b> 中的文件目前还不显示，但您可以在网页上把它们的快捷方式添加到我的云端硬盘，然后打开它。</li>
+<li>不显示权限和所有者，共享需在网页上设置。被您替换的文件仍保持共享，并保留其旧版本。</li>
+</ul>
+<p><b>出现问题时</b></p>
+<ul>
+<li><b>“Google Drive API has not been used in project … or it is disabled”</b>：请完成第一部分的最后两步。开启后请等待几分钟。</li>
+<li><b>client_user_mismatch</b>：您登录的帐户不是创建客户端的帐户。</li>
+<li><b>invalid_client</b>，或关于 client secret 的消息：请重新复制 ID 和密钥。如果密钥已丢失，请打开 <b>Clients</b> 页面，点击该客户端并按 <b>Add secret</b>。</li>
+<li>每周都要重新登录：客户端是用另一种方法创建的，其状态仍是 <b>Testing</b>。按 <b>Publish app</b>，然后再登录一次。</li>
+</ul>
+
+<h3 id="onedrive">OneDrive</h3>
+<p>Microsoft 也要求每个程序都注册。您创建一次自己的注册，之后在浏览器中登录。Ultimate Commander 永远看不到您的 Microsoft 密码。</p>
+<p><b>工作或学校帐户</b> 通常可以直接使用，但管理员可能禁止了注册；这时请向其申请。<b>个人帐户</b> 则先需要一个目录 (directory)。在 <a href="https://azure.microsoft.com/free">azure.microsoft.com/free</a> 开通免费的 Azure 帐户即可获得。Microsoft 会要求提供电话号码和付款卡以核实您的身份；注册本身不收费。</p>
+<p><b>第一部分：注册程序</b></p>
+<ol>
+<li>登录 <a href="https://entra.microsoft.com">entra.microsoft.com</a>。在左侧菜单中打开 <b>Entra ID</b> › <b>App registrations</b>，然后按 <b>New registration</b>。如果页面提示不能再在目录 (directory) 之外创建应用程序，说明您还需要上一段所说的 Azure 帐户。</li>
+<li><b>Name</b> 输入 <code>Ultimate Commander</code>。</li>
+<li>在 <b>Supported account types</b> 中选择 <b>Any Entra ID Tenant + Personal Microsoft accounts</b>。Redirect URI 留空，然后按 <b>Register</b>。</li>
+<li>随即出现 <b>Overview</b> 页面。复制 <b>Application (client) ID</b>。程序只需要这一项；不要创建任何密钥。</li>
+<li>在注册的菜单中打开 <b>Manage</b> › <b>Authentication</b>，按 <b>Add Redirect URI</b>，旧版界面中为 <b>Add a platform</b>。选择 <b>Mobile and desktop applications</b>，而不是 <b>Web</b>。</li>
+<li>在 <b>Custom redirect URIs</b> 中准确输入 <code>http://localhost</code>，不带端口，末尾不带斜杠。按 <b>Configure</b>。</li>
+<li>无需添加任何权限。程序会在您登录时请求访问您的文件。</li>
+</ol>
+<p><b>第二部分：连接</b></p>
+<ol>
+<li>在 Ultimate Commander 中按 {{key:connections}}，然后按 <b>{{connection-new|plain}}</b>。协议选择 <b>OneDrive</b>。</li>
+<li>将 ID 粘贴到 <b>{{cloud-client-id|plain}}</b>，并将 <b>{{cloud-tenant|plain}}</b> 留空。只有选择了其他帐户类型时才填写：<b>Single tenant only</b> 填写 <b>Overview</b> 页面上的 <b>Directory (tenant) ID</b>，<b>Personal accounts only</b> 填写单词 <code>consumers</code>。</li>
+<li>按 <b>{{save}}</b>，然后按 <b>{{connect}}</b>。在浏览器中选择您的帐户并按 <b>Accept</b>。面板随即显示您的文件，下次不会再询问。</li>
+</ol>
+<p><b>OneDrive 的不同之处</b></p>
+<ul>
+<li>名称不能包含 <code>" * : &lt; &gt; ? / \ |</code> 中的任何字符，并且不区分大小写。</li>
+<li>您删除的所有内容都会进入 OneDrive 的回收站，使用 {{key:delete-permanent}} 也一样。</li>
+<li>他人与您共享的目录和 OneNote 笔记本会出现在列表中，但只能在网页上打开。</li>
+<li>您可以在 <a href="https://account.microsoft.com/privacy/app-access">account.microsoft.com/privacy/app-access</a> 撤销权限；工作帐户则在 <a href="https://myapps.microsoft.com">myapps.microsoft.com</a>。</li>
+</ul>
+<p><b>出现问题时</b></p>
+<ul>
+<li>关于 <b>redirect_uri</b> 的消息，或关于缺少密钥的 <b>AADSTS7000218</b>：请检查 <code>http://localhost</code> 是否位于 <b>Mobile and desktop applications</b> 下，并且写法完全一致。</li>
+<li><b>AADSTS50194</b>，应用程序不是多租户 (multi-tenant)：请在连接中输入 <b>Directory (tenant) ID</b>。</li>
+<li><b>unauthorized_client</b>，客户端未对个人用户 (consumers) 启用：该注册不允许个人帐户。最简单的办法是用正确的帐户类型新建一个。</li>
+<li><b>Need admin approval</b>：在您的组织中只有管理员才能允许新程序。请把应用程序 ID 发给管理员。</li>
+</ul>
 
 <h3 id="import">导入和导出</h3>
 <p><b>{{menu-net}} › {{cmd-import|plain}}</b>可以从其他程序导入连接：</p>
@@ -570,7 +668,6 @@
 <table>
 <thead><tr><th>命令</th><th>{{profile-native}}</th></tr></thead>
 <tbody>
-<tr><td>{{cmd-copy}}, {{cmd-move}}</td><td><kbd data-os="linux windows">Ctrl+C</kbd><kbd data-os="mac">⌘C</kbd>、<kbd data-os="linux windows">Ctrl+X</kbd><kbd data-os="mac">⌘X</kbd>（会立即打开对话框，无需粘贴）</td></tr>
 <tr><td>{{cmd-rename-inline}}, {{cmd-refresh}}</td><td><kbd>F2</kbd>, <kbd>F5</kbd></td></tr>
 <tr><td>{{cmd-search|plain}}</td><td><kbd data-os="linux windows">Ctrl+F</kbd><kbd data-os="mac">⌘F</kbd></td></tr>
 <tr><td>{{cmd-make-dir}}</td><td><kbd data-os="linux windows">Ctrl+Shift+N</kbd><kbd data-os="mac">⇧⌘N</kbd></td></tr>
@@ -599,6 +696,11 @@
 
 <h3 id="settings-connections">{{page-connections}}</h3>
 <p>何时锁定连接，等待服务器多少秒，以及连接中断后重试多少次。</p>
+
+<h3 id="settings-plugins">{{page-plugins}}</h3>
+<p>{{plugins-help}}</p>
+<p>将插件解压到固定位置，用 <b>{{plugin-add}}</b> 选择其 <code>.wcx</code> 或 <code>.wcx64</code> 文件，并检查它要打开的扩展名。其他扩展名的文件可用 {{key1:package-contents}} 交给插件。</p>
+<p data-os="linux mac">{{plugins-wine}}</p>
 
 <h3 id="settings-updates">{{cmd-check-updates}}</h3>
 <p><b>{{menu-help}} › {{cmd-check-updates}}</b>会向 GitHub 查询，并显示您当前版本之后所有版本的变化。不会下载或安装任何内容；可用按钮打开新版本的下载页面。</p>
@@ -636,18 +738,24 @@
 <tr><td>{{cmd-go-root}}</td><td>{{key:go-root}}</td></tr>
 <tr><td>{{cmd-open-in-left}}</td><td>{{key:open-in-left}}</td></tr>
 <tr><td>{{cmd-open-in-right}}</td><td>{{key:open-in-right}}</td></tr>
+<tr><td>{{cmd-open-in-new-tab}}</td><td>{{key:open-in-new-tab}}</td></tr>
 <tr><td>{{cmd-volumes-left}}</td><td>{{key:volumes-left}}</td></tr>
 <tr><td>{{cmd-volumes-right}}</td><td>{{key:volumes-right}}</td></tr>
 <tr><td>{{cmd-toggle-select}}</td><td>{{key:toggle-select}}</td></tr>
 <tr><td>{{cmd-toggle-select-size}}</td><td>{{key:toggle-select-size}}</td></tr>
 <tr><td>{{cmd-select-up}}</td><td>{{key:select-up}}</td></tr>
 <tr><td>{{cmd-select-down}}</td><td>{{key:select-down}}</td></tr>
+<tr><td>{{cmd-select-page-up}}</td><td>{{key:select-page-up}}</td></tr>
+<tr><td>{{cmd-select-page-down}}</td><td>{{key:select-page-down}}</td></tr>
+<tr><td>{{cmd-select-home}}</td><td>{{key:select-home}}</td></tr>
+<tr><td>{{cmd-select-end}}</td><td>{{key:select-end}}</td></tr>
 <tr><td>{{cmd-next-tab}}</td><td>{{key:next-tab}}</td></tr>
 <tr><td>{{cmd-prev-tab}}</td><td>{{key:prev-tab}}</td></tr>
 <tr><td>{{cmd-command-line}}</td><td>{{key:command-line}}</td></tr>
 <tr><td>{{cmd-insert-name}}</td><td>{{key:insert-name}}</td></tr>
 <tr><td>{{cmd-insert-path}}</td><td>{{key:insert-path}}</td></tr>
 <tr><td>{{cmd-main-menu}}</td><td>{{key:main-menu}}</td></tr>
+<tr><td>{{cmd-context-menu}}</td><td>{{key:context-menu}}</td></tr>
 </tbody>
 </table>
 
@@ -657,12 +765,19 @@
 <tbody>
 <tr><td>{{cmd-view}}</td><td>{{key:view}}</td></tr>
 <tr><td>{{cmd-edit}}</td><td>{{key:edit}}</td></tr>
+<tr><td>{{cmd-new-file}}</td><td>{{key:new-file}}</td></tr>
 <tr><td>{{cmd-copy}}</td><td>{{key:copy}}</td></tr>
 <tr><td>{{cmd-move}}</td><td>{{key:move}}</td></tr>
 <tr><td>{{cmd-rename-inline}}</td><td>{{key:rename-inline}}</td></tr>
 <tr><td>{{cmd-make-dir}}</td><td>{{key:make-dir}}</td></tr>
 <tr><td>{{cmd-delete}}</td><td>{{key:delete}}</td></tr>
 <tr><td>{{cmd-delete-permanent}}</td><td>{{key:delete-permanent}}</td></tr>
+<tr><td>{{cmd-clip-copy}}</td><td>{{key:clip-copy}}</td></tr>
+<tr><td>{{cmd-clip-cut}}</td><td>{{key:clip-cut}}</td></tr>
+<tr><td>{{cmd-clip-paste}}</td><td>{{key:clip-paste}}</td></tr>
+<tr><td>{{cmd-copy-here}}</td><td>{{key:copy-here}}</td></tr>
+<tr><td>{{cmd-create-link|plain}}</td><td>{{key:create-link}}</td></tr>
+<tr><td>{{cmd-open-with|plain}}</td><td>{{key:open-with}}</td></tr>
 <tr data-os="linux mac"><td>{{cmd-permissions|plain}}</td><td>{{key:properties}}</td></tr>
 <tr data-os="windows"><td>{{cmd-attributes|plain}}</td><td>{{key:permissions}}</td></tr>
 <tr data-os="windows"><td>{{cmd-properties|plain}}</td><td>{{key:properties}}</td></tr>
@@ -671,6 +786,7 @@
 <tr><td>{{cmd-pack|plain}}</td><td>{{key:pack}}</td></tr>
 <tr><td>{{cmd-unpack|plain}}</td><td>{{key:unpack}}</td></tr>
 <tr><td>{{cmd-test-archive}}</td><td>{{key:test-archive}}</td></tr>
+<tr><td>{{cmd-archive-names}}</td><td>{{key:archive-names}}</td></tr>
 <tr><td>{{cmd-split-file|plain}}</td><td>{{key:split-file}}</td></tr>
 <tr><td>{{cmd-combine-files|plain}}</td><td>{{key:combine-files}}</td></tr>
 <tr><td>{{cmd-checksum|plain}}</td><td>{{key:checksum}}</td></tr>
@@ -690,8 +806,17 @@
 <tr><td>{{cmd-unselect-all}}</td><td>{{key:unselect-all}}</td></tr>
 <tr><td>{{cmd-invert-selection}}</td><td>{{key:invert-selection}}</td></tr>
 <tr><td>{{cmd-select-same-ext}}</td><td>{{key:select-same-ext}}</td></tr>
+<tr><td>{{cmd-unselect-same-ext}}</td><td>{{key:unselect-same-ext}}</td></tr>
+<tr><td>{{cmd-select-same-name}}</td><td>{{key:select-same-name}}</td></tr>
+<tr><td>{{cmd-select-files}}</td><td>{{key:select-files}}</td></tr>
+<tr><td>{{cmd-select-dirs}}</td><td>{{key:select-dirs}}</td></tr>
+<tr><td>{{cmd-next-marked}}</td><td>{{key:next-marked}}</td></tr>
+<tr><td>{{cmd-prev-marked}}</td><td>{{key:prev-marked}}</td></tr>
 <tr><td>{{cmd-save-selection}}</td><td>{{key:save-selection}}</td></tr>
 <tr><td>{{cmd-restore-selection}}</td><td>{{key:restore-selection}}</td></tr>
+<tr><td>{{cmd-selection-to-file|plain}}</td><td>{{key:selection-to-file}}</td></tr>
+<tr><td>{{cmd-selection-from-file|plain}}</td><td>{{key:selection-from-file}}</td></tr>
+<tr><td>{{cmd-selection-from-clip}}</td><td>{{key:selection-from-clip}}</td></tr>
 <tr><td>{{cmd-compare-dirs}}</td><td>{{key:compare-dirs}}</td></tr>
 <tr><td>{{cmd-copy-names}}</td><td>{{key:copy-names}}</td></tr>
 <tr><td>{{cmd-copy-paths}}</td><td>{{key:copy-paths}}</td></tr>
@@ -713,8 +838,10 @@
 <tr><td>{{cmd-history-back}}</td><td>{{key:history-back}}</td></tr>
 <tr><td>{{cmd-history-forward}}</td><td>{{key:history-forward}}</td></tr>
 <tr><td>{{cmd-edit-path}}</td><td>{{key:edit-path}}</td></tr>
+<tr><td>{{cmd-trash-can|plain}}</td><td>{{key:trash-can}}</td></tr>
 <tr><td>{{cmd-swap-panels}}</td><td>{{key:swap-panels}}</td></tr>
 <tr><td>{{cmd-same-path}}</td><td>{{key:same-path}}</td></tr>
+<tr><td>{{cmd-sync-browsing}}</td><td>{{key:sync-browsing}}</td></tr>
 </tbody>
 </table>
 
@@ -724,6 +851,7 @@
 <tbody>
 <tr><td>{{cmd-connections|plain}}</td><td>{{key:connections}}</td></tr>
 <tr><td>{{cmd-disconnect}}</td><td>{{key:disconnect}}</td></tr>
+<tr><td>{{cmd-server-command|plain}}</td><td>{{key:server-command}}</td></tr>
 <tr data-os="windows"><td>{{cmd-map-drive|plain}}</td><td>{{key:map-drive}}</td></tr>
 <tr><td>{{cmd-import|plain}}</td><td>{{key:import}}</td></tr>
 </tbody>
@@ -735,8 +863,11 @@
 <tbody>
 <tr><td>{{cmd-view-brief}}</td><td>{{key:view-brief}}</td></tr>
 <tr><td>{{cmd-view-full}}</td><td>{{key:view-full}}</td></tr>
+<tr><td>{{cmd-view-thumbs}}</td><td>{{key:view-thumbs}}</td></tr>
+<tr><td>{{cmd-tree-panel}}</td><td>{{key:tree-panel}}</td></tr>
 <tr><td>{{cmd-quick-view}}</td><td>{{key:quick-view}}</td></tr>
 <tr><td>{{cmd-branch-view}}</td><td>{{key:branch-view}}</td></tr>
+<tr><td>{{cmd-branch-marked}}</td><td>{{key:branch-marked}}</td></tr>
 <tr><td>{{cmd-toggle-hidden}}</td><td>{{key:toggle-hidden}}</td></tr>
 <tr><td>{{cmd-only-marked}}</td><td>{{key:only-marked}}</td></tr>
 <tr><td>{{cmd-quick-filter}}</td><td>{{key:quick-filter}}</td></tr>
@@ -748,6 +879,8 @@
 <tr><td>{{cmd-sort-reverse}}</td><td>{{key:sort-reverse}}</td></tr>
 <tr><td>{{cmd-new-tab}}</td><td>{{key:new-tab}}</td></tr>
 <tr><td>{{cmd-close-tab}}</td><td>{{key:close-tab}}</td></tr>
+<tr><td>{{cmd-close-all-tabs}}</td><td>{{key:close-all-tabs}}</td></tr>
+<tr><td>{{cmd-tab-list}}</td><td>{{key:tab-list}}</td></tr>
 <tr><td>{{cmd-refresh}}</td><td>{{key:refresh}}</td></tr>
 </tbody>
 </table>
@@ -772,8 +905,7 @@
 <ul>
 <li><strong>插件</strong>无法使用。不过，人们安装插件所要的许多功能已经内置：SFTP、WebDAV、S3、7z 和校验和。</li>
 <li><strong>没有可编辑的按钮栏</strong>，也没有用户菜单和自定义列。</li>
-<li><strong>没有缩略图视图</strong>；查看图像请使用 {{key:quick-view}}。</li>
-<li>只能修改 ZIP 压缩包。对于其他格式，请先解压，再重新压缩。</li>
+<li>RAR 压缩文件只能读取。ZIP、7z 和 tar 可以更改。</li>
 <li>{{key:edit-path}} 用来编辑路径。要查看文件占用多少空间，请使用<b>{{cmd-occupied-space|plain}}</b>，或在目录上按 {{key:toggle-select-size}}。</li>
 <li>命令行不显示输出；{{key:terminal}} 打开终端。</li>
 <li>S3、WebDAV 和其他所有服务器都在同一个列表中：{{key:connections}}。</li>

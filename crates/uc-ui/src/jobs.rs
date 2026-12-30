@@ -101,7 +101,7 @@ impl Commander {
 
     fn tick(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.jobs.jobs(); // starts waiting jobs
-        // Progress must not cover a question.
+        // Progress must not cover a question, nor take the focus from a form.
         let mut question =
             self.watches.iter().any(|w| w.asked.is_some() || w.job.question().is_some());
         for mut w in std::mem::take(&mut self.watches) {
@@ -110,6 +110,7 @@ impl Commander {
                 if let Some(d) = w.dialog.take() {
                     window.close_dialog_by_id(d, cx);
                 }
+                crate::clip::changed();
                 self.finished(&w, &state, window, cx);
                 if let Some(f) = w.done.take() {
                     f(self, state == JobState::Done, window, cx);
@@ -118,6 +119,7 @@ impl Commander {
             }
             if w.show == Show::Dialog
                 && !question
+                && !window.has_active_dialog(cx)
                 && w.dialog.is_none()
                 && w.since.elapsed() >= PATIENCE
             {

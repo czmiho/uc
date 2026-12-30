@@ -15,6 +15,7 @@ uc-core.workspace = true
 uc-i18n.workspace = true
 uc-io.workspace = true
 uc-ops.workspace = true
+uc-plugin.workspace = true
 jiff.workspace = true
 encoding_rs.workspace = true
 parking_lot.workspace = true

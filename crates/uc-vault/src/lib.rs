@@ -9,6 +9,6 @@ mod crypto;
 pub mod keychain;
 mod vault;
 
-pub use connection::{Connection, Jump, Protocol, Secret};
+pub use connection::{Connection, Jump, Protocol, Proxy, ProxyKind, Secret};
 pub use crypto::{KdfParams, VaultError};
 pub use vault::{Vault, export_encrypted, export_plain, import};

@@ -372,10 +372,13 @@ impl WebDavVfs {
 
 impl Vfs for WebDavVfs {
     fn id(&self) -> String {
-        self.0.c.url()
+        crate::way::web_id(&self.0.c)
     }
     fn label(&self) -> String {
         self.0.c.url()
+    }
+    fn address(&self, path: &VfsPath) -> Option<String> {
+        crate::way::address(&self.0.c, path)
     }
     fn capabilities(&self) -> VfsCapabilities {
         VfsCapabilities {
@@ -671,7 +674,10 @@ impl Write for Writer {
 }
 
 impl VfsWrite for Writer {
-    fn finish(mut self: Box<Self>) -> VfsResult<()> {
+    fn finish(self: Box<Self>) -> VfsResult<()> {
+        self.finish_while(&|_| Ok(()))
+    }
+    fn finish_while(mut self: Box<Self>, check: &dyn Fn(u64) -> VfsResult<()>) -> VfsResult<()> {
         let s = self.s.clone();
         let file = match &mut self.body {
             Upload::Parts { total: 0, .. } => {
@@ -719,6 +725,10 @@ impl VfsWrite for Writer {
             b.truncate(n);
             if n == 0 {
                 break;
+            }
+            if let Err(e) = check(n as u64) {
+                sending.abort();
+                return Err(e);
             }
             if block(tx.send(b.into())).is_err() {
                 return Err(block(early(&mut sending)));

@@ -99,7 +99,7 @@
 </tbody>
 </table>
 <p>通常のファイルは、システムで関連付けられたプログラムで開きます。入力するパスは、ホームディレクトリを表す <code>~</code> で始めることができます。ファイルのパスを入力することもでき、その場合はカーソルがそのファイルに移ります。</p>
-<p>このウィンドウに戻ると、ローカルのディレクトリは読み込み直されます。それ以外の場所や、好きなときに更新したい場合は {{key1:refresh}} を押してください。</p>
+<p>ほかのプログラムがローカルのディレクトリに加えた変更は、パネルに自動で反映されます。サーバーの場合や、好きなときに更新したい場合は {{key1:refresh}} を押してください。</p>
 
 <h3 id="quick-search">クイック検索</h3>
 <p>そのまま名前を入力し始めてください。カーソルは、その文字で始まる次のファイルに移ります。該当するファイルがなくなる文字は受け付けられません。<kbd>Backspace</kbd> で 1 文字取り消し、<kbd>Esc</kbd> で検索を終えます。</p>
@@ -108,7 +108,7 @@
 <p>{{key:quick-filter}} を押すとパネルの下に入力欄が開き、入力したテキストを含むファイルだけが表示されます。<code>*.jpg</code> のようなワイルドカードも使えます。<kbd>Enter</kbd> はフィルターを残したまま一覧に戻り、<kbd>Esc</kbd> はフィルターを解除します。隠れたファイルのマークは外れるので、見えないファイルを操作してしまうことはありません。</p>
 
 <h3 id="drives"><span data-os="linux mac">ディスクとボリューム</span><span data-os="windows">ドライブと共有</span></h3>
-<p>{{key:volumes-left}} と {{key:volumes-right}} で、それぞれ左と右のパネルのドライブ一覧が開き、先頭の文字で選べます。同じ場所は各パネルの上のバーにも並び、接続中のサーバーも含まれます。</p>
+<p>{{key:volumes-left}} と {{key:volumes-right}} で、それぞれ左と右のパネルのドライブ一覧が開き、先頭の文字で選べます。同じ場所は各パネルの上のバーにも並び、接続中のサーバーも含まれます。この一覧からは<b>{{place-desktop}}</b>、<b>{{place-documents}}</b>、<b>{{place-downloads}}</b>、<a href="#trash">ごみ箱</a>へも移動できます。</p>
 <p data-os="linux">Linux にはドライブ文字がありません。バーには、ルート <code>/</code>、ホームディレクトリ <code>~</code>、そして <code>/media</code>、<code>/run/media</code>、<code>/mnt</code> の下にマウントされたディスクとネットワーク共有が表示されます。ディスクのマウントは、デスクトップ環境または手動で行います。右クリックすると<b>{{volume-eject}}</b>、ネットワーク共有の場合は<b>{{volume-disconnect}}</b>を選べます。</p>
 <p data-os="mac">macOS にはドライブ文字がありません。バーには、ルート <code>/</code>、ホームディレクトリ <code>~</code>、そして <code>/Volumes</code> の中のすべてが表示されます。ボリュームを右クリックすると<b>{{volume-eject}}</b>を選べます。</p>
 <p data-os="mac">macOS では、プログラムや一部の書類は実際にはディレクトリですが、1 つのファイルとして表示されます。{{key1:open}} を押すと Finder と同じように開きます。中に入るには、コンテキストメニューの <b>{{cmd-package-contents}}</b> か {{key:package-contents}} を使います。</p>
@@ -118,11 +118,12 @@
 <h3 id="tabs">タブ</h3>
 <p>{{key:new-tab}} で現在のディレクトリを新しいタブに開き、{{key:close-tab}} でタブを閉じ、{{key:next-tab}} と {{key:prev-tab}} でタブを切り替えます。マウスの中ボタンはタブを閉じ、右ボタンはメニューを開きます。</p>
 <p><b>{{tab-lock}}</b>でロックしたタブは、そのディレクトリのまま変わりません。そこから別の場所へ移動すると新しいタブが開きます。ロックを解除するまで、タブを閉じることもできません。</p>
+<p><b>{{tab-lock-roams}}</b>を選ぶと、ロックしたタブの中でもディレクトリを移動でき、<b>{{tab-home}}</b>で元に戻れます。{{key:open-in-new-tab}} でカーソル位置のディレクトリを新しいタブに開き、{{key:tab-list}} ですべてのタブを一覧表示します。タブはドラッグして別の場所へ移せます。</p>
 <p>起動時には、前回のタブか、指定した 2 つのディレクトリが開きます。サーバーと書庫は開き直されません。そのようなタブは、それらを開いた元のディレクトリに戻ります。</p>
 
 <h3 id="hotlist">よく使う場所</h3>
 <ul>
-<li><b>{{cmd-hotlist}}</b>（{{key:hotlist}}）は、よく使うディレクトリのメニューです。<b>{{hotlist-add|plain}}</b>で現在のディレクトリを加えられます。名前にスラッシュを入れるとサブメニューになります。例：<code>仕事/請求書</code>。追加できるのは、このコンピューターのディレクトリだけです。</li>
+<li><b>{{cmd-hotlist}}</b>（{{key:hotlist}}）は、よく使うディレクトリのメニューです。<b>{{hotlist-add|plain}}</b>で現在のディレクトリを加えられます。名前にスラッシュを入れるとサブメニューになります。例：<code>仕事/請求書</code>。保存したサーバーのディレクトリも加えられます。<b>{{hotlist-edit|plain}}</b>で名前や並び順を変更できます。</li>
 <li><b>{{cmd-dir-history}}</b>（{{key:dir-history}}）には、最近開いた場所が、サーバー上のものも含めて並びます。</li>
 <li><b>{{cmd-dir-tree|plain}}</b>（{{key:dir-tree}}）は、ディレクトリをツリーで表示します。名前の一部を入力するとツリー全体から検索し、矢印キーで枝を開閉します。</li>
 </ul>
@@ -130,9 +131,10 @@
 <h3 id="views">表示形式と並べ替え</h3>
 <p><b>{{cmd-view-full}}</b>（{{key:view-full}}）にはすべての列があり、<b>{{cmd-view-brief}}</b>（{{key:view-brief}}）には名前だけが、幅に収まるだけの段数で並びます。並べ替えるには、列見出しをクリックするか、{{key:sort-name}}、{{key:sort-ext}}、{{key:sort-date}}、{{key:sort-size}} を使います。同じコマンドをもう一度実行すると逆順になります。ディレクトリは常に先頭に並び、名前の中の数字は数値として扱われるので、<code>photo 9</code> は <code>photo 10</code> より前に来ます。</p>
 <p>{{key:toggle-hidden}} で隠しファイルの表示と非表示を切り替えます。<b>{{cmd-dir-sizes}}</b>（{{key:dir-sizes}}）は、各ディレクトリが使っている容量を数え、<b>{{column-size}}</b>の列に表示します。</p>
+<p>{{key:view-thumbs}} で画像をサムネイル表示し、{{key:tree-panel}} でパネルの横にディレクトリツリーを表示します。見出しの端をドラッグすると列の幅が、パネルの間の線をドラッグするとパネルの幅が変わります。<b>{{cmd-sync-browsing}}</b>をオンにすると、両方のパネルが一緒にディレクトリを移動します。</p>
 
 <h3 id="branch-view">サブディレクトリをまとめて表示する</h3>
-<p>{{key:branch-view}} を押すと、現在のディレクトリとその下のすべてのファイルが、サブディレクトリがないかのように 1 つの一覧に並びます。プロジェクトの中で最も大きいファイルを探したり、多くのディレクトリから写真を集めたりするときに便利です。同じショートカットで通常の表示に戻ります。</p>
+<p>{{key:branch-view}} を押すと、現在のディレクトリとその下のすべてのファイルが、サブディレクトリがないかのように 1 つの一覧に並びます。プロジェクトの中で最も大きいファイルを探したり、多くのディレクトリから写真を集めたりするときに便利です。同じショートカットで通常の表示に戻ります。{{key:branch-marked}} は、マークしたディレクトリだけを対象にします。</p>
 
 <h3 id="command-line">{{cmd-command-line}}</h3>
 <p>{{key:command-line}} で下部の入力欄に移ります。そこに入力したコマンドは、アクティブなパネルのディレクトリで実行されます。{{key:insert-name}} はカーソル位置の名前を、{{key:insert-path}} はパス全体を挿入します。<kbd>↑</kbd> と <kbd>↓</kbd> で以前のコマンドをたどり、<kbd>Esc</kbd> でファイルの一覧に戻ります。<code>cd</code> の後にディレクトリを付けると、パネルがそこへ移動します。これはサーバー上でも使えます。ほかのコマンドを実行できるのは、このコンピューターのディレクトリだけです。パネルがサーバーや書庫を表示しているときは何も実行されず、入力したテキストは欄に残ります。</p>
@@ -160,7 +162,7 @@
 
 <h3 id="mouse">マウスでの操作</h3>
 <p>Total Commander のショートカットでは、<strong>右ボタンでマーク</strong>します。ファイルをクリックするか、複数のファイルの上をドラッグしてください。右ボタンを 0.5 秒間押し続けると、コンテキストメニューが開きます。システム標準のショートカットでは、右ボタンですぐにメニューが開き、<kbd data-os="linux windows">Ctrl</kbd><kbd data-os="mac">⌘</kbd> を押しながらクリックすると 1 つのファイルを、<kbd data-os="linux windows">Shift</kbd><kbd data-os="mac">⇧</kbd> を押しながらクリックすると範囲をマークします。どちらの方式にするかは、<a href="#settings-control">{{page-control}}</a>のページで選べます。</p>
-<p>もう一方のパネルへドラッグしたファイルはコピーされます。ほかのプログラムからここへドロップしたファイルも同じです。ディレクトリの上で放すと、その中にコピーされます。ディスク上のファイルは、ほかのプログラムへドラッグすることもできます（Linux では Wayland の場合のみ）。</p>
+<p>もう一方のパネルへドラッグしたファイルはコピーされ、<kbd data-os="linux windows">Shift</kbd><kbd data-os="mac">⇧</kbd> を押しながらだと移動されます。ディレクトリ、タブ、ドライブ、パネルの上のパス、削除ボタンの上で放すこともできます。ファイルは、書庫の中からでも、ほかのプログラムとの間でドラッグできます（Linux では Wayland の場合のみ）。</p>
 
 <h3 id="masks">ワイルドカード</h3>
 <p>ワイルドカードは名前の条件を表します。<code>*</code> は任意の文字列、<code>?</code> はちょうど 1 文字に当たります。大文字と小文字は区別されません。フィルターでも検索でも、ワイルドカードを入力するところではすべて同じ規則が使われます。</p>
@@ -182,13 +184,14 @@
 <li><b>{{cmd-only-marked}}</b>は、もう一度選ぶまで、ほかのファイルをすべて隠します。</li>
 <li><b>{{cmd-compare-dirs}}</b>は、反対側より新しいファイルや反対側にないファイルを、両方のパネルでマークします。ツリー全体を比べるには<a href="#sync">{{cmd-sync-dirs|plain}}</a>を使ってください。</li>
 <li>{{key:copy-names}} は名前を 1 行に 1 つずつクリップボードに入れます。<b>{{cmd-copy-paths}}</b>はパス全体を入れます。</li>
+<li><b>{{cmd-selection-to-file|plain}}</b>と<b>{{cmd-selection-from-file|plain}}</b>で、名前をテキストファイルに保存して使えます。{{key:next-marked}} と {{key:prev-marked}} で、マークしたファイルの間を移動します。</li>
 </ul>
 </section>
 
 <section id="copy">
 <h2>コピーと移動</h2>
-<p>{{key:copy}} でコピーし、{{key:move}} で移動します。ダイアログにはもう一方のパネルのディレクトリが入力されていて、変更できます。パスのない名前を入力すると、元のファイルの隣にコピーができます。たとえば <code>letter-2.odt</code> と入力すれば、2 通目の手紙になります。複数のファイルで、行き先のディレクトリがまだない場合は、パスの最後にスラッシュを付けてください。コピー先のディレクトリ自体がなくなっている場合（ディスクが接続されていないときなど）は、作成する前に確認します。</p>
-<p>複数のファイルやディレクトリの場合、ダイアログは全体の量も数えます。<b>{{only-files|plain}}</b>には<a href="#masks">ワイルドカード</a>を入力でき、たとえばツリー全体から <code>*.pdf</code> だけをコピーできます。サブディレクトリをまとめた表示や検索結果では、<b>{{keep-structure}}</b>を選ぶと、行き先に同じサブディレクトリが作られます。</p>
+<p>{{key:copy}} でコピーし、{{key:move}} で移動します。ダイアログにはもう一方のパネルのディレクトリが入力されていて、変更できます。パスのない名前を入力すると、元のファイルの隣にコピーができます。たとえば <code>letter-2.odt</code> と入力すれば、2 通目の手紙になります。複数のファイルで、行き先のディレクトリがまだない場合は、パスの最後にスラッシュを付けてください。コピー先のディレクトリ自体がなくなっている場合（ディスクが接続されていないときなど）は、作成する前に確認します。コピー先を <code>*.bak</code> のように書くと、ファイルに新しい名前が付きます。{{key:copy-here}} は同じディレクトリの中でコピーします。</p>
+<p>複数のファイルやディレクトリの場合、ダイアログは全体の量も数えます。<b>{{only-files|plain}}</b>には<a href="#masks">ワイルドカード</a>を入力でき、たとえばツリー全体から <code>*.pdf</code> だけをコピーできます。サブディレクトリをまとめた表示や検索結果では、<b>{{keep-structure}}</b>を選ぶと、行き先に同じサブディレクトリが作られます。<b>{{copy-also-to|plain}}</b>にはこのコンピューターの別のディレクトリを指定でき、そのすべてにファイルがコピーされます。</p>
 <p><b>{{options}}</b>の中には次の項目があります。</p>
 <ul>
 <li><b>{{on-conflict|plain}}</b>：既にあるファイルをどう扱うかを、あらかじめ決めておきます。</li>
@@ -196,6 +199,9 @@
 <li><b>{{verify-copy}}</b>：コピーをすべて読み直し、元のファイルと比較します。時間は約 2 倍かかりますが、信頼できないディスクやケーブルを使うときには役立ちます。</li>
 <li data-os="windows"><b>{{copy-security}}</b>：ローカルディスクや共有の間で、所有者とアクセス許可も引き継ぎます。選ばない場合、コピーには行き先のディレクトリのアクセス許可が適用されます。</li>
 </ul>
+
+<h3 id="clipboard">クリップボードを使う</h3>
+<p>{{key:clip-copy}} または {{key:clip-cut}} で、マークしたファイルをクリップボードに入れ、{{key:clip-paste}} で現在のディレクトリにコピーまたは移動します。クリップボードはシステムと共通です。<span data-os="linux">Dolphin や「ファイル」</span><span data-os="windows">エクスプローラー</span><span data-os="mac">Finder</span>でコピーしたファイルをここに貼り付けられ、その逆もできます。</p>
 
 <h3 id="conflicts">ファイルが既に存在する場合</h3>
 <p>プログラムが確認を求めます。両方のファイルのサイズと日付、どちらが新しいか、どちらが大きいかが表示され、ローカルの画像とテキストではプレビューも表示されます。</p>
@@ -244,9 +250,10 @@
 <h2>作成と削除</h2>
 <h3 id="make-dir">{{cmd-make-dir}}</h3>
 <p>{{key:make-dir}} を押すと名前を尋ねられます。<code>2026/spring</code> は入れ子のディレクトリを、<code>draft|final</code> は並んだ 2 つのディレクトリを作ります。</p>
+<p>{{key:new-file}} は空のテキストファイルを作り、エディターで開きます。<b>{{cmd-create-link|plain}}</b>は、もう一方のパネルに<span data-os="linux mac">シンボリックリンク</span><span data-os="windows">ショートカット</span>を作ります。</p>
 <h3 id="trash">{{cmd-delete}}</h3>
 <p>{{key:delete}} はファイルを<span data-os="linux mac">ごみ箱</span><span data-os="windows">ごみ箱</span>に移動し、{{key:delete-permanent}} は完全に削除します。設定で<b>{{confirm-delete}}</b>をオフにしない限り、どちらも先に確認します。リンクを削除しても、リンク先には影響しません。完全に削除するディレクトリの中に別のディスクが接続されている場合は、その中身を削除する前に確認します。</p>
-<p><span data-os="linux mac">ごみ箱</span><span data-os="windows">ごみ箱</span>からファイルを戻すには、システムの機能を使ってください。このプログラムにはそのためのコマンドがありません。</p>
+<p><b>{{menu-commands}} › {{cmd-trash-can|plain}}</b><span data-os="linux windows">で、削除したものの一覧が表示されます。<b>{{trash-restore}}</b>は選んだファイルを元の場所に戻しますが、今そこにあるものを上書きすることはありません。</span><span data-os="mac">で、Finder のごみ箱が開きます。そこでファイルを元に戻せます。</span></p>
 <aside class="warn"><p>サーバーと書庫にはごみ箱がないため、そこでは {{key:delete}} で完全に削除されます。<span data-os="windows">ネットワーク共有や、USB メモリーなどのリムーバブルディスクにもごみ箱はありません。これらについては、確認をオフにしていても必ず確認します。</span>どちらになるかはダイアログに表示されます。</p></aside>
 </section>
 
@@ -290,6 +297,9 @@
 <tr><td><code>[h]</code> <code>[m]</code> <code>[s]</code></td><td>時、分、秒</td><td>18 05 09</td></tr>
 <tr><td><code>[Y-M-D]</code></td><td>複数をまとめて。<code>[YMD]</code> も可</td><td>2026-07-14</td></tr>
 <tr><td><code>[d]</code> <code>[t]</code></td><td>日付全体、時刻全体</td><td>2026-07-14 18-05-09</td></tr>
+<tr><td><code>[=taken]</code> <code>[=taken:Y-M-D_h-m]</code></td><td>写真の撮影日時。各部分は上と同じ</td><td>2026-07-14 2026-07-14_18-05</td></tr>
+<tr><td><code>[=camera]</code> <code>[=width]</code> <code>[=height]</code></td><td>写真のカメラと大きさ</td><td>Pixel 8 4080 3072</td></tr>
+<tr><td><code>[=artist]</code> <code>[=title]</code> <code>[=album]</code> <code>[=track]</code> <code>[=year]</code></td><td>曲のアーティスト、タイトル、アルバム、トラック番号、年</td><td>Nina Sky – Blue – Rain – 07 – 2019</td></tr>
 <tr><td><code>[U]</code> <code>[L]</code></td><td>ここから先を大文字、小文字にする</td><td><code>[U][N]</code>: SUMMER PARTY</td></tr>
 <tr><td><code>[F]</code></td><td>ここから先の各単語の先頭を大文字にする</td><td><code>[F][N]</code>: Summer Party</td></tr>
 <tr><td><code>[n]</code></td><td>ここから先は変更しない</td><td><code>[U][N1-6][n][N7-]</code>: SUMMER party</td></tr>
@@ -335,6 +345,8 @@
 <tr><td><kbd>F7</kbd>, <kbd>F3</kbd></td><td>{{find}}、{{find-next}}。16 進のバイトも可</td></tr>
 <tr><td><kbd data-os="linux windows">Ctrl+G</kbd><kbd data-os="mac">⌘G</kbd></td><td>{{go-to-place}}（位置はパーセントまたはバイト番号）</td></tr>
 <tr><td><kbd data-os="linux windows">Ctrl+A</kbd><kbd data-os="mac">⌘A</kbd> <kbd data-os="linux windows">Ctrl+C</kbd><kbd data-os="mac">⌘C</kbd></td><td>すべて選択、コピー。マウスで行全体も選択可</td></tr>
+<tr><td><kbd>+</kbd> <kbd>-</kbd> <kbd>0</kbd> <kbd>F</kbd></td><td>画像を拡大・縮小する、実際の大きさで表示する、ウィンドウに合わせる</td></tr>
+<tr><td><kbd>R</kbd>, <kbd>L</kbd></td><td>画像を右、左に回転する</td></tr>
 <tr><td><kbd>N</kbd>, <kbd>P</kbd></td><td>ディレクトリ内の次のファイル、前のファイル</td></tr>
 <tr><td><kbd>F4</kbd></td><td>ファイルを編集</td></tr>
 <tr><td><kbd>Esc</kbd></td><td>閉じる</td></tr>
@@ -347,7 +359,7 @@
 
 <h3 id="edit">{{cmd-edit}}</h3>
 <p>{{key:edit}} は、ファイルをエディターで開きます。エディターは<a href="#settings-operations">設定</a>で選べます。選んでいない場合は、変数 <code>VISUAL</code> または <code>EDITOR</code> のエディターか、そのファイルの既定のプログラムが使われます。</p>
-<p>サーバー上のファイルは、まずこのコンピューターにコピーされます。エディターで保存するとプログラムが気付き、<b>{{upload}}</b>を提案します。書庫の中のファイルは、この方法では保存し直せません。変更したコピーの場所がメッセージに表示されるので、ご自分で書庫にコピーしてください。その間に他の人がサーバー上のファイルを変更していた場合は、置き換える前に確認します。終了時には、まだ元の場所に保存していない変更を知らせます。</p>
+<p>サーバー上や書庫の中のファイルは、まずこのコンピューターにコピーされます。エディターで保存すると、プログラムがそれに気付き、元の場所へ戻すかどうかを尋ねます。その間にほかの人がファイルを変更していた場合は置き換える前に確認し、終了時にはまだ戻していない変更を知らせます。</p>
 
 <h3 id="compare-files">{{cmd-compare-content|plain}}</h3>
 <p>一方のパネルで 2 つのファイルをマークするか、両方のパネルで 1 つずつカーソルを合わせて、{{key:compare-content}} を押します。テキストは左右に並び、変更された語が強調表示されます。それ以外のファイルと 32 MB を超えるテキストは、バイト単位で表示されます。</p>
@@ -358,7 +370,7 @@
 <li><kbd data-os="linux windows">Ctrl+F</kbd><kbd data-os="mac">⌘F</kbd> で両方のファイルからテキストを検索し、<kbd>F3</kbd> で次を検索します。</li>
 <li><kbd>F2</kbd> は、たとえば一方を編集した後などに、ファイルを読み込み直します。</li>
 </ul>
-<p>このウィンドウは違いを表示するだけです。変更するにはファイルを編集してください。</p>
+<p>バーの矢印、または <kbd data-os="linux windows">Alt+←</kbd><kbd data-os="mac">⌥←</kbd> と <kbd data-os="linux windows">Alt+→</kbd><kbd data-os="mac">⌥→</kbd> で、現在の違いをもう一方のファイルへ写します。行をダブルクリックすると編集できます。<kbd data-os="linux windows">Ctrl+Z</kbd><kbd data-os="mac">⌘Z</kbd> で変更を取り消し、<kbd data-os="linux windows">Ctrl+S</kbd><kbd data-os="mac">⌘S</kbd> で両方のファイルを保存します。</p>
 </section>
 
 <section id="search">
@@ -421,6 +433,7 @@
 <li><b>{{mask}}</b>：一部のファイルだけを対象にします。例：<code>* | *.tmp; cache\</code>。</li>
 </ul>
 <p>ディスクによっては日時をそれ以上細かく記録できないため、2 秒までの差は許容されます。<b>{{sync-trash}}</b>にチェックが入っている限り、削除したファイルはごみ箱に入ります。比較の後に変更されたファイルには手を付けません。プログラムは以前の状態を記憶しません。片側にファイルがない場合、そちらで削除したのか、こちらで追加したのかは判断できません。片側が空で、反対側のファイルが削除される場合は、開始前の確認で警告します。</p>
+<p>どちらの側も、このプログラムで変更できる書庫にできます。<b>{{sync-presets}}</b>はディレクトリとオプションを名前を付けて保存し、<b>{{pause}}</b>は比較や転送を一時的に止めます。</p>
 </section>
 
 <section id="archives">
@@ -430,24 +443,24 @@
 <thead><tr><th>形式</th><th>開く、展開</th><th>作成</th><th>変更</th><th>パスワード</th></tr></thead>
 <tbody>
 <tr><td>ZIP</td><td>可</td><td>可</td><td>可</td><td>可</td></tr>
-<tr><td>7z</td><td>可</td><td>可</td><td>不可</td><td>可、名前も隠す</td></tr>
-<tr><td>tar, tar.gz, tar.bz2, tar.xz, tar.zst</td><td>可</td><td>可</td><td>不可</td><td>不可</td></tr>
+<tr><td>7z</td><td>可</td><td>可</td><td>可</td><td>可、名前も隠す</td></tr>
+<tr><td>tar, tar.gz, tar.bz2, tar.xz, tar.zst</td><td>可</td><td>可</td><td>可</td><td>不可</td></tr>
 <tr><td>gz、bz2、xz、zst（1 つのファイル）</td><td>可</td><td>不可</td><td>不可</td><td>不可</td></tr>
 <tr><td>RAR</td><td>可</td><td>不可</td><td>不可</td><td>可、開く場合のみ</td></tr>
 </tbody>
 </table>
-<p>書庫は拡張子で判別されます。<code>.docx</code> のように中身が ZIP の文書は、それぞれのプログラムで開きます。</p>
+<p>書庫は拡張子で判別されます。<code>.docx</code> のように中身が ZIP の文書は、それぞれのプログラムで開きます。{{key:package-contents}} を押すと書庫として開きます。自己解凍形式のプログラムも同じです。複数に分かれた書庫は最初の部分（<code>.001</code>、<code>.part1.rar</code>）を、分割 ZIP は最後の <code>.zip</code> を開いてください。</p>
 
 <h3 id="pack">{{cmd-pack|plain}}</h3>
-<p>{{key:pack}} は、マークしたファイルをもう一方のパネルに圧縮します。形式と、<b>{{level-store}}</b>から<b>{{level-best}}</b>までの圧縮レベルを選び、ZIP と 7z ではパスワード（AES-256）も設定できます。<b>{{pack-each}}</b>は、項目ごとに 1 つの書庫を作ります。<b>{{pack-move}}</b>は、書庫が完成してから元のファイルを削除します。その間に変更された元のファイルや、圧縮できなかった元のファイルは残ります。</p>
+<p>{{key:pack}} は、マークしたファイルをもう一方のパネルに圧縮します。形式と、<b>{{level-store}}</b>から<b>{{level-best}}</b>までの圧縮レベルを選び、ZIP と 7z ではパスワード（AES-256）も設定できます。<b>{{pack-each}}</b>は、項目ごとに 1 つの書庫を作ります。<b>{{pack-move}}</b>は、書庫が完成してから元のファイルを削除します。その間に変更された元のファイルや、圧縮できなかった元のファイルは残ります。<b>{{pack-volume|plain}}</b>を指定すると、決まった大きさの複数のファイルになります。</p>
 <aside class="warn"><p>パスワード付きの ZIP で保護されるのは内容だけで、ファイルの名前は誰でも読めます。名前も秘密にしたい場合は 7z を選んでください。</p></aside>
 
-<h3 id="zip-change">ZIP の変更</h3>
-<p>{{key:copy}} で開いた ZIP にファイルをコピーし、{{key:delete}} でその中のファイルを削除できます。書庫は毎回書き直され、完成してから古いものと置き換わるので、両方が入るだけの空き容量が必要です。</p>
+<h3 id="zip-change">書庫を変更する</h3>
+<p>開いている ZIP、7z、tar の中では、ディレクトリと同じように作業できます。{{key:copy}} でファイルをコピーして入れ、{{key:delete}} で削除し、名前の変更、ディレクトリの作成、ファイルの編集もできます。書庫は毎回新しく書き直され、完成してから古いものと置き換わるので、両方が入る空き容量が必要です。</p>
 
 <h3 id="unpack">{{cmd-unpack|plain}}</h3>
 <p>{{key:unpack}} は、書庫を開かずに全体を展開します。複数をマークすれば、まとめて展開できます。<b>{{unpack-own-dir}}</b>を選ぶと、内容が混ざりません。{{key:test-archive}} は、書庫が壊れていないかを確認するだけです。</p>
-<p>古い ZIP の名前が文字化けする場合は、別の国の文字コードで圧縮されています。プログラムは表示言語で一般的な文字コードを想定するので、言語を切り替えると直ることがあります。</p>
+<p>古い ZIP の名前が文字化けする場合は、別の国の文字コードで圧縮されています。書庫を開き、<b>{{menu-files}} › {{cmd-archive-names|plain}}</b>で正しいものを選んでください。</p>
 </section>
 
 <section id="tools">
@@ -501,6 +514,7 @@
 <li><b>{{host|plain}}</b>には、<code>sftp://joe@files.example.com:2222/srv</code> のようなアドレス全体も入力できます。アドレスは自動的に各欄に振り分けられます。</li>
 <li><b>{{connection-folder|plain}}</b>で、接続をフォルダーとサブフォルダーに整理します。</li>
 <li><b>{{remote-dir|plain}}</b>と<b>{{local-dir|plain}}</b>は、接続した後に開くディレクトリです。ローカルのほうはもう一方のパネルに開きます。</li>
+<li><b>{{proxy|plain}}</b>を設定すると、SOCKS5 または HTTP のプロキシを通して接続します。証明書で利用者を確認するサーバーもあります。<b>{{tls-certificate|plain}}</b>には、証明書とその秘密鍵を含む PEM ファイルを指定します。</li>
 </ul>
 
 <h3 id="protocols">どのプロトコルを使うか</h3>
@@ -514,9 +528,11 @@
 <tr><td>FTP</td><td><strong>なし</strong></td><td>サーバーが対応していれば可</td><td>サーバーが対応していれば続きから</td></tr>
 <tr><td>WebDAV</td><td>あり。WebDAV (HTTP) を除く</td><td>Nextcloud と ownCloud のみ</td><td>ダウンロードは続きから、アップロードは最初から</td></tr>
 <tr><td>S3</td><td>あり。S3 (HTTP) を除く</td><td>不可。アップロードしたファイルは現在の日時になる</td><td>ダウンロードは続きから、アップロードは最初から</td></tr>
+<tr><td>Google Drive</td><td>可</td><td>可</td><td>ダウンロードは続きから、アップロードは最初から</td></tr>
+<tr><td>OneDrive</td><td>可</td><td>可</td><td>ダウンロードは続きから、アップロードは最初から</td></tr>
 </tbody>
 </table>
-<p>S3 と Nextcloud へは、大きなファイルは分割して送られます。短い切断で失われるのは 1 つの部分だけで、ファイル全体ではありません。</p>
+<p>S3、Nextcloud、Google Drive、OneDrive へは、大きなファイルは分割して送られます。短い切断で失われるのは 1 つの部分だけで、ファイル全体ではありません。</p>
 
 <h3 id="ssh">SFTP と SCP</h3>
 <p>どちらも、Linux サーバーの管理に広く使われている SSH 上で動作します。SCP は、ログインはできるものの SFTP がないサーバー向けです。</p>
@@ -535,6 +551,7 @@
 <h3 id="ftp">FTP と FTPS</h3>
 <p>通常の FTP では、パスワードもファイルも、経路上の誰もが読める形で送られます。ほかに手段がない場合だけ使ってください。FTPS は明示的 (explicit) な方式が一般的で、暗黙的 (implicit) な方式は古いサーバーのもので、ポート 990 を使います。</p>
 <p>ディレクトリを一覧できない場合を除き、<b>{{ftp-passive}}</b>はオンのままにしてください。<b>{{ftp-ascii}}</b>は <code>.txt</code>、<code>.html</code>、<code>.php</code> などのファイルの改行コードを変換しますが、通常は必要ありません。</p>
+<p>FTP も SSH サーバーを経由できます。<b>{{jump-host|plain}}</b>に入力してください。<b>{{menu-net}} › {{cmd-server-command|plain}}</b>では、<code>SITE HELP</code> など任意のコマンドをサーバーに送り、応答を表示します。</p>
 
 <h3 id="webdav">WebDAV と Nextcloud</h3>
 <p>サーバー名のほかに、サーバー上のパスが必要です。Nextcloud では、<code>remote.php/dav/files/</code> の後にユーザー名を付けたものです。最も簡単なのは、Nextcloud のファイルのページにある設定から WebDAV のアドレスをコピーし、<b>{{host|plain}}</b>の欄に貼り付ける方法です。</p>
@@ -543,6 +560,87 @@
 <h3 id="s3">S3 と互換ストレージ</h3>
 <p>ユーザーはアクセスキー ID、パスワードはシークレットキーです。<b>{{s3-bucket|plain}}</b>の欄を空にすると、すべてのバケットが表示されます。1 つのバケットだけを使える鍵の場合は、ここにその名前を入力する必要があります。Amazon 以外のサービスでは、サーバーの欄にそのアドレスを入力してください。バケットが見つからない場合は、<b>{{s3-bucket-in-host}}</b>のオンとオフを切り替えてみてください。</p>
 <p>S3 には本当のディレクトリはなく、スラッシュを含む名前があるだけです。そのため、ディレクトリの名前を変えると、中のファイルが 1 つずつコピーされてから削除され、時間がかかります。ここでバケットを作成したり削除したりすることはできません。</p>
+
+<h3 id="google-drive">Google Drive</h3>
+<p>Google は、登録されたプログラムにだけファイルの操作を許可します。この登録をクライアントと呼びます。自分専用のクライアントを作成します。無料で、作業は一度だけです。その後、ブラウザーの Google のページでサインインします。Ultimate Commander が Google のパスワードを見ることはありません。</p>
+<p>Google のページはアカウントの言語で表示されます。ここでは英語の名称を記載しています。英語で表示するには、アドレスの末尾に <code>?hl=en</code> を付けます。Google はこれらのページをときどき変更するため、少し違って見えることがあります。</p>
+<p><b>第 1 部：クライアントを作成し、ファイルへのアクセスを有効にする</b></p>
+<ol>
+<li>ブラウザーで <a href="https://console.cloud.google.com/auth/overview/personal">console.cloud.google.com/auth/overview/personal</a> を開きます。まさにこの用途のための個人モードを設定します。右上のアカウントの画像を確認してください。ファイルを表示したいアカウントでなければなりません。後からほかのアカウントでサインインすることはできません。</li>
+<li>初めての場合、Google が国と、Google Cloud の規約への同意を求めます。支払いカードの入力は不要です。</li>
+<li><b>Personal mode project</b> で <b>Create a new project</b> を選びます。名前は <code>Ultimate Commander</code> などにします。</li>
+<li><b>Application type</b> は <b>Desktop app</b> を選びます。<b>Use this client for an AI-powered agent</b> はオフのままにします。</li>
+<li>規約に同意して <b>Continue</b> を押します。<b>OAuth client created</b> ウィンドウに <b>Client ID</b> と <b>Client secret</b> が表示されます。両方をコピーするか、<b>Download JSON</b> を押してそのファイルで確認します。シークレットの全体は二度と表示されません。</li>
+<li><a href="https://console.cloud.google.com/apis/library/drive.googleapis.com">console.cloud.google.com/apis/library/drive.googleapis.com</a> を開きます。<b>Google Drive API</b> のページです。上部で手順 3 のプロジェクトが選ばれている必要があります。別のプロジェクトの場合は、その名前をクリックして変更します。</li>
+<li><b>Enable</b> を押します。代わりに <b>Manage</b> と表示されていれば、すでに有効です。この手順を省くと、サインインはできてもファイルは表示されません。</li>
+</ol>
+<p><b>第 2 部：接続する</b></p>
+<ol>
+<li>Ultimate Commander で {{key:connections}} を押し、続いて <b>{{connection-new|plain}}</b> を押します。プロトコルは <b>Google Drive</b> を選びます。</li>
+<li>クライアント ID を <b>{{cloud-client-id|plain}}</b> に貼り付けます。末尾は <code>.apps.googleusercontent.com</code> です。シークレットは <b>{{cloud-client-secret|plain}}</b> に貼り付けます。<b>{{save}}</b>、続いて <b>{{connect}}</b> を押します。</li>
+<li>ブラウザーが開きます。先ほどと同じアカウントを選び、ファイルの表示、編集、作成、削除を Ultimate Commander に許可します。横にチェックボックスがあれば、オンにします。</li>
+<li>ページにサインインしたことが表示され、パネルにファイルが表示されます。次回からは何も聞かれません。</li>
+</ol>
+<aside class="tip"><p>ファイルを使う許可は、接続を保存する暗号化されたファイルに保管されます。<a href="https://myaccount.google.com/connections">myaccount.google.com/connections</a> でいつでも取り消せます。</p></aside>
+<p><b>別の方法：複数のアカウントで使う場合や、個人モードが表示されない場合</b></p>
+<ol>
+<li><a href="https://console.cloud.google.com/auth/overview">console.cloud.google.com/auth/overview</a> を開き、上部のプロジェクト一覧から新しいプロジェクトを作成して <b>Get started</b> を押します。</li>
+<li><b>App name</b> と <b>User support email</b> を入力します。<b>Audience</b> では <b>External</b> を選びます。<b>Contact Information</b> に自分のメールアドレスを入力し、ポリシーに同意して <b>Create</b> を押します。</li>
+<li><b>Audience</b> ページで <b>Publish app</b> を押して確認します。<b>Publishing status</b> は <b>In production</b> でなければなりません。<b>Testing</b> のままだと、7 日ごとにサインインし直すことになります。</li>
+<li><b>Clients</b> ページで <b>Create client</b> を押し、<b>Desktop app</b> を選んで <b>Create</b> を押します。クライアント ID とシークレットをコピーします。</li>
+<li>第 1 部の最後の 2 つの手順と同様に、このプロジェクトで <b>Google Drive API</b> を有効にします。</li>
+<li>第 2 部に進みます。サインイン時に、アプリが未確認であると Google が警告します。これはたった今自分で作成したものなので、続行できます。<b>Advanced</b>、続いて <b>Go to Ultimate Commander (unsafe)</b> を選びます。</li>
+</ol>
+<p>会社や学校のアカウントの場合は、先に管理者がアクセスを許可する必要があるかもしれません。</p>
+<p><b>Google Drive で異なる点</b></p>
+<ul>
+<li>Google のドキュメント、スプレッドシート、スライドには固有のファイルがありません。<code>.docx</code>、<code>.xlsx</code>、<code>.pptx</code>、図形描画は <code>.pdf</code> として表示され、コピーや表示の際に Google がそのファイルを作成します（10 MB まで）。ファイルで置き換えることはできません。フォームなどの種類はブラウザーでのみ開けます。</li>
+<li>1 つのディレクトリに同じ名前のファイルが複数あることがあります。その場合は <code>report {1a2b3c4d}.txt</code> のように、波かっこ内の記号で区別します。名前に含まれるスラッシュは、よく似た文字 <code>∕</code> で表示されます。</li>
+<li>削除したものは、{{key:delete-permanent}} を使った場合も、すべて Google Drive のごみ箱に入ります。ウェブでごみ箱を空にするまで容量を使います。</li>
+<li>表示されるのは <b>マイドライブ</b> です。共有ドライブと <b>共有アイテム</b> のファイルはまだ表示されませんが、ウェブでマイドライブにショートカットを追加すれば、それを開けます。</li>
+<li>権限と所有者は表示されず、共有の設定はウェブで行います。置き換えたファイルは共有されたままで、以前の版も残ります。</li>
+</ul>
+<p><b>うまくいかないとき</b></p>
+<ul>
+<li><b>「Google Drive API has not been used in project … or it is disabled」</b>：第 1 部の最後の 2 つの手順を行ってください。有効にした後、数分待ちます。</li>
+<li><b>client_user_mismatch</b>：クライアントを作成したものとは別のアカウントでサインインしています。</li>
+<li><b>invalid_client</b>、または client secret に関するメッセージ：ID とシークレットをもう一度コピーしてください。シークレットが手元にない場合は、<b>Clients</b> ページを開き、クライアントをクリックして <b>Add secret</b> を押します。</li>
+<li>毎週サインインが必要になる：クライアントを別の方法で作成し、状態が <b>Testing</b> のままです。<b>Publish app</b> を押し、もう一度サインインしてください。</li>
+</ul>
+
+<h3 id="onedrive">OneDrive</h3>
+<p>Microsoft でも、すべてのプログラムの登録が必要です。自分用の登録を一度作成し、その後ブラウザーでサインインします。Ultimate Commander が Microsoft のパスワードを見ることはありません。</p>
+<p><b>職場または学校のアカウント</b> は多くの場合そのまま使えますが、管理者が登録を禁止していることがあります。その場合は管理者に依頼してください。<b>個人アカウント</b> には、先にディレクトリ (directory) が必要です。<a href="https://azure.microsoft.com/free">azure.microsoft.com/free</a> の無料の Azure アカウントを作ると用意されます。本人確認のため、電話番号と支払いカードを求められます。登録自体は無料です。</p>
+<p><b>第 1 部：プログラムを登録する</b></p>
+<ol>
+<li><a href="https://entra.microsoft.com">entra.microsoft.com</a> にサインインします。左のメニューで <b>Entra ID</b> › <b>App registrations</b> を開き、<b>New registration</b> を押します。ディレクトリ (directory) の外ではアプリケーションを作成できなくなったと表示される場合は、上の段落の Azure アカウントがまだ必要です。</li>
+<li><b>Name</b> に <code>Ultimate Commander</code> と入力します。</li>
+<li><b>Supported account types</b> で <b>Any Entra ID Tenant + Personal Microsoft accounts</b> を選びます。Redirect URI は空欄のまま <b>Register</b> を押します。</li>
+<li><b>Overview</b> ページが表示されます。<b>Application (client) ID</b> をコピーします。プログラムに必要なのはこれだけです。シークレットは作成しません。</li>
+<li>登録のメニューで <b>Manage</b> › <b>Authentication</b> を開き、<b>Add Redirect URI</b>（以前の画面では <b>Add a platform</b>）を押します。<b>Web</b> ではなく <b>Mobile and desktop applications</b> を選びます。</li>
+<li><b>Custom redirect URIs</b> に正確に <code>http://localhost</code> と入力します。ポートも末尾のスラッシュも付けません。<b>Configure</b> を押します。</li>
+<li>アクセス許可を追加する必要はありません。ファイルへのアクセスは、サインイン時にプログラムが求めます。</li>
+</ol>
+<p><b>第 2 部：接続する</b></p>
+<ol>
+<li>Ultimate Commander で {{key:connections}} を押し、続いて <b>{{connection-new|plain}}</b> を押します。プロトコルは <b>OneDrive</b> を選びます。</li>
+<li>ID を <b>{{cloud-client-id|plain}}</b> に貼り付け、<b>{{cloud-tenant|plain}}</b> は空欄のままにします。ほかのアカウントの種類を選んだ場合だけ入力します。<b>Single tenant only</b> では <b>Overview</b> ページの <b>Directory (tenant) ID</b>、<b>Personal accounts only</b> では <code>consumers</code> という語です。</li>
+<li><b>{{save}}</b>、続いて <b>{{connect}}</b> を押します。ブラウザーでアカウントを選び、<b>Accept</b> を押します。パネルにファイルが表示され、次回からは何も聞かれません。</li>
+</ol>
+<p><b>OneDrive で異なる点</b></p>
+<ul>
+<li>名前に <code>" * : &lt; &gt; ? / \ |</code> の文字は使えません。また、大文字と小文字は区別されません。</li>
+<li>削除したものは、{{key:delete-permanent}} を使った場合も、すべて OneDrive のごみ箱に入ります。</li>
+<li>ほかの人が共有したディレクトリと OneNote のノートブックは一覧に表示されますが、開けるのはウェブだけです。</li>
+<li>許可は <a href="https://account.microsoft.com/privacy/app-access">account.microsoft.com/privacy/app-access</a> で取り消せます。職場のアカウントでは <a href="https://myapps.microsoft.com">myapps.microsoft.com</a> です。</li>
+</ul>
+<p><b>うまくいかないとき</b></p>
+<ul>
+<li><b>redirect_uri</b> に関するメッセージ、またはシークレットがないという <b>AADSTS7000218</b>：<code>http://localhost</code> が <b>Mobile and desktop applications</b> にあり、このとおりに書かれているか確認してください。</li>
+<li><b>AADSTS50194</b>、アプリケーションがマルチテナントではない：接続に <b>Directory (tenant) ID</b> を入力してください。</li>
+<li><b>unauthorized_client</b>、クライアントが個人ユーザー (consumers) に対して有効ではない：その登録では個人アカウントが許可されていません。正しいアカウントの種類で新しく作成するのが最も簡単です。</li>
+<li><b>Need admin approval</b>：組織では、新しいプログラムを許可できるのは管理者だけです。アプリケーションの ID を管理者に送ってください。</li>
+</ul>
 
 <h3 id="import">インポートとエクスポート</h3>
 <p><b>{{menu-net}} › {{cmd-import|plain}}</b>は、ほかのプログラムから接続を取り込みます。</p>
@@ -570,7 +668,6 @@
 <table>
 <thead><tr><th>コマンド</th><th>{{profile-native}}</th></tr></thead>
 <tbody>
-<tr><td>{{cmd-copy}}, {{cmd-move}}</td><td><kbd data-os="linux windows">Ctrl+C</kbd><kbd data-os="mac">⌘C</kbd>、<kbd data-os="linux windows">Ctrl+X</kbd><kbd data-os="mac">⌘X</kbd>（すぐにダイアログが開き、貼り付けの操作はありません）</td></tr>
 <tr><td>{{cmd-rename-inline}}, {{cmd-refresh}}</td><td><kbd>F2</kbd>, <kbd>F5</kbd></td></tr>
 <tr><td>{{cmd-search|plain}}</td><td><kbd data-os="linux windows">Ctrl+F</kbd><kbd data-os="mac">⌘F</kbd></td></tr>
 <tr><td>{{cmd-make-dir}}</td><td><kbd data-os="linux windows">Ctrl+Shift+N</kbd><kbd data-os="mac">⇧⌘N</kbd></td></tr>
@@ -599,6 +696,11 @@
 
 <h3 id="settings-connections">{{page-connections}}</h3>
 <p>接続をロックするまでの時間、サーバーの応答を待つ秒数、接続が切れた後に再試行する回数です。</p>
+
+<h3 id="settings-plugins">{{page-plugins}}</h3>
+<p>{{plugins-help}}</p>
+<p>プラグインを移動しない場所に展開し、<b>{{plugin-add}}</b> でその <code>.wcx</code> または <code>.wcx64</code> ファイルを選び、開く拡張子を確認してください。ほかの拡張子のファイルは {{key1:package-contents}} でプラグインに渡せます。</p>
+<p data-os="linux mac">{{plugins-wine}}</p>
 
 <h3 id="settings-updates">{{cmd-check-updates}}</h3>
 <p><b>{{menu-help}} › {{cmd-check-updates}}</b>は GitHub に問い合わせ、お使いのバージョン以降のすべてのバージョンの変更点を表示します。ダウンロードやインストールは行いません。ボタンで新しいバージョンのページを開けます。</p>
@@ -636,18 +738,24 @@
 <tr><td>{{cmd-go-root}}</td><td>{{key:go-root}}</td></tr>
 <tr><td>{{cmd-open-in-left}}</td><td>{{key:open-in-left}}</td></tr>
 <tr><td>{{cmd-open-in-right}}</td><td>{{key:open-in-right}}</td></tr>
+<tr><td>{{cmd-open-in-new-tab}}</td><td>{{key:open-in-new-tab}}</td></tr>
 <tr><td>{{cmd-volumes-left}}</td><td>{{key:volumes-left}}</td></tr>
 <tr><td>{{cmd-volumes-right}}</td><td>{{key:volumes-right}}</td></tr>
 <tr><td>{{cmd-toggle-select}}</td><td>{{key:toggle-select}}</td></tr>
 <tr><td>{{cmd-toggle-select-size}}</td><td>{{key:toggle-select-size}}</td></tr>
 <tr><td>{{cmd-select-up}}</td><td>{{key:select-up}}</td></tr>
 <tr><td>{{cmd-select-down}}</td><td>{{key:select-down}}</td></tr>
+<tr><td>{{cmd-select-page-up}}</td><td>{{key:select-page-up}}</td></tr>
+<tr><td>{{cmd-select-page-down}}</td><td>{{key:select-page-down}}</td></tr>
+<tr><td>{{cmd-select-home}}</td><td>{{key:select-home}}</td></tr>
+<tr><td>{{cmd-select-end}}</td><td>{{key:select-end}}</td></tr>
 <tr><td>{{cmd-next-tab}}</td><td>{{key:next-tab}}</td></tr>
 <tr><td>{{cmd-prev-tab}}</td><td>{{key:prev-tab}}</td></tr>
 <tr><td>{{cmd-command-line}}</td><td>{{key:command-line}}</td></tr>
 <tr><td>{{cmd-insert-name}}</td><td>{{key:insert-name}}</td></tr>
 <tr><td>{{cmd-insert-path}}</td><td>{{key:insert-path}}</td></tr>
 <tr><td>{{cmd-main-menu}}</td><td>{{key:main-menu}}</td></tr>
+<tr><td>{{cmd-context-menu}}</td><td>{{key:context-menu}}</td></tr>
 </tbody>
 </table>
 
@@ -657,12 +765,19 @@
 <tbody>
 <tr><td>{{cmd-view}}</td><td>{{key:view}}</td></tr>
 <tr><td>{{cmd-edit}}</td><td>{{key:edit}}</td></tr>
+<tr><td>{{cmd-new-file}}</td><td>{{key:new-file}}</td></tr>
 <tr><td>{{cmd-copy}}</td><td>{{key:copy}}</td></tr>
 <tr><td>{{cmd-move}}</td><td>{{key:move}}</td></tr>
 <tr><td>{{cmd-rename-inline}}</td><td>{{key:rename-inline}}</td></tr>
 <tr><td>{{cmd-make-dir}}</td><td>{{key:make-dir}}</td></tr>
 <tr><td>{{cmd-delete}}</td><td>{{key:delete}}</td></tr>
 <tr><td>{{cmd-delete-permanent}}</td><td>{{key:delete-permanent}}</td></tr>
+<tr><td>{{cmd-clip-copy}}</td><td>{{key:clip-copy}}</td></tr>
+<tr><td>{{cmd-clip-cut}}</td><td>{{key:clip-cut}}</td></tr>
+<tr><td>{{cmd-clip-paste}}</td><td>{{key:clip-paste}}</td></tr>
+<tr><td>{{cmd-copy-here}}</td><td>{{key:copy-here}}</td></tr>
+<tr><td>{{cmd-create-link|plain}}</td><td>{{key:create-link}}</td></tr>
+<tr><td>{{cmd-open-with|plain}}</td><td>{{key:open-with}}</td></tr>
 <tr data-os="linux mac"><td>{{cmd-permissions|plain}}</td><td>{{key:properties}}</td></tr>
 <tr data-os="windows"><td>{{cmd-attributes|plain}}</td><td>{{key:permissions}}</td></tr>
 <tr data-os="windows"><td>{{cmd-properties|plain}}</td><td>{{key:properties}}</td></tr>
@@ -671,6 +786,7 @@
 <tr><td>{{cmd-pack|plain}}</td><td>{{key:pack}}</td></tr>
 <tr><td>{{cmd-unpack|plain}}</td><td>{{key:unpack}}</td></tr>
 <tr><td>{{cmd-test-archive}}</td><td>{{key:test-archive}}</td></tr>
+<tr><td>{{cmd-archive-names}}</td><td>{{key:archive-names}}</td></tr>
 <tr><td>{{cmd-split-file|plain}}</td><td>{{key:split-file}}</td></tr>
 <tr><td>{{cmd-combine-files|plain}}</td><td>{{key:combine-files}}</td></tr>
 <tr><td>{{cmd-checksum|plain}}</td><td>{{key:checksum}}</td></tr>
@@ -690,8 +806,17 @@
 <tr><td>{{cmd-unselect-all}}</td><td>{{key:unselect-all}}</td></tr>
 <tr><td>{{cmd-invert-selection}}</td><td>{{key:invert-selection}}</td></tr>
 <tr><td>{{cmd-select-same-ext}}</td><td>{{key:select-same-ext}}</td></tr>
+<tr><td>{{cmd-unselect-same-ext}}</td><td>{{key:unselect-same-ext}}</td></tr>
+<tr><td>{{cmd-select-same-name}}</td><td>{{key:select-same-name}}</td></tr>
+<tr><td>{{cmd-select-files}}</td><td>{{key:select-files}}</td></tr>
+<tr><td>{{cmd-select-dirs}}</td><td>{{key:select-dirs}}</td></tr>
+<tr><td>{{cmd-next-marked}}</td><td>{{key:next-marked}}</td></tr>
+<tr><td>{{cmd-prev-marked}}</td><td>{{key:prev-marked}}</td></tr>
 <tr><td>{{cmd-save-selection}}</td><td>{{key:save-selection}}</td></tr>
 <tr><td>{{cmd-restore-selection}}</td><td>{{key:restore-selection}}</td></tr>
+<tr><td>{{cmd-selection-to-file|plain}}</td><td>{{key:selection-to-file}}</td></tr>
+<tr><td>{{cmd-selection-from-file|plain}}</td><td>{{key:selection-from-file}}</td></tr>
+<tr><td>{{cmd-selection-from-clip}}</td><td>{{key:selection-from-clip}}</td></tr>
 <tr><td>{{cmd-compare-dirs}}</td><td>{{key:compare-dirs}}</td></tr>
 <tr><td>{{cmd-copy-names}}</td><td>{{key:copy-names}}</td></tr>
 <tr><td>{{cmd-copy-paths}}</td><td>{{key:copy-paths}}</td></tr>
@@ -713,8 +838,10 @@
 <tr><td>{{cmd-history-back}}</td><td>{{key:history-back}}</td></tr>
 <tr><td>{{cmd-history-forward}}</td><td>{{key:history-forward}}</td></tr>
 <tr><td>{{cmd-edit-path}}</td><td>{{key:edit-path}}</td></tr>
+<tr><td>{{cmd-trash-can|plain}}</td><td>{{key:trash-can}}</td></tr>
 <tr><td>{{cmd-swap-panels}}</td><td>{{key:swap-panels}}</td></tr>
 <tr><td>{{cmd-same-path}}</td><td>{{key:same-path}}</td></tr>
+<tr><td>{{cmd-sync-browsing}}</td><td>{{key:sync-browsing}}</td></tr>
 </tbody>
 </table>
 
@@ -724,6 +851,7 @@
 <tbody>
 <tr><td>{{cmd-connections|plain}}</td><td>{{key:connections}}</td></tr>
 <tr><td>{{cmd-disconnect}}</td><td>{{key:disconnect}}</td></tr>
+<tr><td>{{cmd-server-command|plain}}</td><td>{{key:server-command}}</td></tr>
 <tr data-os="windows"><td>{{cmd-map-drive|plain}}</td><td>{{key:map-drive}}</td></tr>
 <tr><td>{{cmd-import|plain}}</td><td>{{key:import}}</td></tr>
 </tbody>
@@ -735,8 +863,11 @@
 <tbody>
 <tr><td>{{cmd-view-brief}}</td><td>{{key:view-brief}}</td></tr>
 <tr><td>{{cmd-view-full}}</td><td>{{key:view-full}}</td></tr>
+<tr><td>{{cmd-view-thumbs}}</td><td>{{key:view-thumbs}}</td></tr>
+<tr><td>{{cmd-tree-panel}}</td><td>{{key:tree-panel}}</td></tr>
 <tr><td>{{cmd-quick-view}}</td><td>{{key:quick-view}}</td></tr>
 <tr><td>{{cmd-branch-view}}</td><td>{{key:branch-view}}</td></tr>
+<tr><td>{{cmd-branch-marked}}</td><td>{{key:branch-marked}}</td></tr>
 <tr><td>{{cmd-toggle-hidden}}</td><td>{{key:toggle-hidden}}</td></tr>
 <tr><td>{{cmd-only-marked}}</td><td>{{key:only-marked}}</td></tr>
 <tr><td>{{cmd-quick-filter}}</td><td>{{key:quick-filter}}</td></tr>
@@ -748,6 +879,8 @@
 <tr><td>{{cmd-sort-reverse}}</td><td>{{key:sort-reverse}}</td></tr>
 <tr><td>{{cmd-new-tab}}</td><td>{{key:new-tab}}</td></tr>
 <tr><td>{{cmd-close-tab}}</td><td>{{key:close-tab}}</td></tr>
+<tr><td>{{cmd-close-all-tabs}}</td><td>{{key:close-all-tabs}}</td></tr>
+<tr><td>{{cmd-tab-list}}</td><td>{{key:tab-list}}</td></tr>
 <tr><td>{{cmd-refresh}}</td><td>{{key:refresh}}</td></tr>
 </tbody>
 </table>
@@ -772,8 +905,7 @@
 <ul>
 <li><strong>プラグイン</strong>は使えません。プラグインがよく使われる機能の多くは、SFTP、WebDAV、S3、7z、チェックサムのように組み込まれています。</li>
 <li><strong>編集できるボタンバーはありません</strong>。ユーザーメニューや独自の列もありません。</li>
-<li><strong>縮小表示はありません</strong>。画像を見るには {{key:quick-view}} を使ってください。</li>
-<li>変更できるのは ZIP 書庫だけです。ほかの形式は、展開してから圧縮し直してください。</li>
+<li>RAR の書庫は読み取り専用です。ZIP、7z、tar は変更できます。</li>
 <li>{{key:edit-path}} はパスを編集します。ファイルが使っている容量は、<b>{{cmd-occupied-space|plain}}</b>を選ぶか、ディレクトリの上で {{key:toggle-select-size}} を押すと表示されます。</li>
 <li>コマンドラインには出力が表示されません。{{key:terminal}} でターミナルを開きます。</li>
 <li>S3、WebDAV、ほかのすべてのサーバーは、1 つの一覧 {{key:connections}} にあります。</li>

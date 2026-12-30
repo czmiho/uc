@@ -38,6 +38,8 @@ pub struct ScpVfs {
     net: Arc<Reconnect<Live>>,
     id: String,
     url: String,
+    /// What the user has called the server.
+    c: Connection,
 }
 
 const EXISTS: u32 = 91;
@@ -179,7 +181,7 @@ impl ScpVfs {
         let session = Session::new(c, o, prompter)?;
         let id = session.id(c.protocol);
         let net = Arc::new(Reconnect::<Live>::new(session));
-        let v = Self { net, id, url: c.url() };
+        let v = Self { net, id, url: c.url(), c: c.without_secrets() };
         let home = v.command(false, "pwd")?;
         Ok((v, names::decode(&home).trim_end_matches('\n').into()))
     }
@@ -370,6 +372,9 @@ impl Vfs for ScpVfs {
     }
     fn label(&self) -> String {
         self.url.clone()
+    }
+    fn address(&self, path: &VfsPath) -> Option<String> {
+        crate::way::address(&self.c, path)
     }
     fn capabilities(&self) -> VfsCapabilities {
         VfsCapabilities {

@@ -1,14 +1,18 @@
+mod com;
 mod locks;
+mod menu;
 mod ntfs;
 mod security;
 mod server;
 mod shell;
 mod volumes;
+pub use com::shortcut;
 pub use locks::explain;
+pub use menu::system_menu;
 pub use ntfs::{copy_attributes, copy_link, data_segments, make_sparse, try_clone};
 pub use security::{access_list, copy_security, keep_security, reset_access};
 pub use server::shares;
-pub use shell::{log_in, map_drive, show_properties};
+pub use shell::{log_in, map_drive, open_with, show_properties};
 use volumes::control;
 pub use volumes::{VolumeWatcher, describe, eject, has_trash, is_network, list_volumes, share_of};
 

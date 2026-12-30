@@ -15,6 +15,7 @@ pub enum Find {
     File,
     /// The same for a directory.
     Folder,
+    Folders,
 }
 
 pub enum Field {
@@ -41,9 +42,12 @@ pub enum Field {
         list: bool,
     },
     Note(String),
+    Link(String, Follow),
     /// Something of its own among the fields.
     View(AnyView),
 }
+
+type Follow = Rc<dyn Fn(&mut Window, &mut App)>;
 
 pub fn text(key: &'static str, label: String, value: impl Into<String>) -> Field {
     let value = value.into();
@@ -58,6 +62,11 @@ pub fn file(key: &'static str, label: String, value: impl Into<String>) -> Field
 pub fn folder(key: &'static str, label: String, value: impl Into<String>) -> Field {
     let value = value.into();
     Field::Text { key, label, value, secret: false, earlier: Vec::new(), find: Find::Folder }
+}
+/// Several of them, with `;` between.
+pub fn folders(key: &'static str, label: String) -> Field {
+    let value = String::new();
+    Field::Text { key, label, value, secret: false, earlier: Vec::new(), find: Find::Folders }
 }
 /// Text with a list of earlier values.
 pub fn combo(
@@ -102,6 +111,11 @@ pub fn note(text: impl Into<String>) -> Field {
     Field::Note(text.into())
 }
 
+/// Text that leads somewhere, e.g. to the manual.
+pub fn link(label: String, follow: impl Fn(&mut Window, &mut App) + 'static) -> Field {
+    Field::Link(label, Rc::new(follow))
+}
+
 pub fn view(view: impl Into<AnyView>) -> Field {
     Field::View(view.into())
 }
@@ -110,7 +124,7 @@ pub fn view(view: impl Into<AnyView>) -> Field {
 pub struct Values {
     text: HashMap<&'static str, String>,
     flag: HashMap<&'static str, bool>,
-    index: HashMap<&'static str, usize>,
+    pub(crate) index: HashMap<&'static str, usize>,
 }
 
 impl Values {
@@ -301,6 +315,7 @@ enum RowState {
         list: bool,
     },
     Note(String),
+    Link(String, Follow),
     View(AnyView),
 }
 
@@ -353,6 +368,7 @@ impl FormView {
                     RowState::Choice { key, label, options, selected, list }
                 }
                 Field::Note(s) => RowState::Note(s),
+                Field::Link(s, f) => RowState::Link(s, f),
                 Field::View(v) => RowState::View(v),
             })
             .collect();
@@ -398,7 +414,7 @@ impl FormView {
                 RowState::Choice { key, selected, .. } => {
                     v.index.insert(key, *selected);
                 }
-                RowState::Note(_) | RowState::View(_) => {}
+                RowState::Note(_) | RowState::Link(..) | RowState::View(_) => {}
             }
         }
         v
@@ -437,6 +453,12 @@ impl FormView {
             // This form may be gone by then.
             window.defer(cx, f);
         }
+    }
+
+    /// It is not needed any more, whatever the user has done with it.
+    pub fn dismiss(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.closed = true;
+        self.close(window, cx);
     }
 
     fn close(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -536,8 +558,9 @@ impl Render for FormView {
                                                 cx.weak_entity(),
                                             )),
                                             Find::File => field.child(file_button(find_id, input)),
-                                            Find::Folder => {
-                                                field.child(folder_button(find_id, input, false))
+                                            Find::Folder | Find::Folders => {
+                                                let many = matches!(find, Find::Folders);
+                                                field.child(folder_button(find_id, input, many))
                                             }
                                         })
                                         .into_any_element()
@@ -597,6 +620,18 @@ impl Render for FormView {
                                     .text_sm()
                                     .child(s.clone())
                                     .into_any_element(),
+                                RowState::Link(s, follow) => {
+                                    let follow = follow.clone();
+                                    h_flex()
+                                        .child(
+                                            Button::new(("link", i))
+                                                .small()
+                                                .link()
+                                                .label(s.clone())
+                                                .on_click(move |_, window, cx| follow(window, cx)),
+                                        )
+                                        .into_any_element()
+                                }
                                 RowState::View(v) => v.clone().into_any_element(),
                             },
                         ),

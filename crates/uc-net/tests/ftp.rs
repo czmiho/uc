@@ -1,4 +1,7 @@
 mod common;
+#[cfg(unix)]
+#[path = "common/ssh_server.rs"]
+mod ssh_server;
 
 use common::*;
 use std::{
@@ -15,7 +18,7 @@ use std::{
 };
 use uc_core::{VfsErrorKind as K, *};
 use uc_net::*;
-use uc_vault::{Connection, Protocol, Secret};
+use uc_vault::{Connection, Protocol, ProxyKind, Secret};
 
 fn conn(port: u16, protocol: Protocol) -> Connection {
     Connection {
@@ -376,11 +379,170 @@ fn jump_host_is_refused() {
     // Also an incomplete one: the user counts on a tunnel.
     for host in ["gate", ""] {
         for protocol in Protocol::ALL.into_iter().filter(|p| !p.is_ssh()) {
+            if protocol.is_ftp() && !host.is_empty() {
+                continue;
+            }
             let jump = uc_vault::Jump { host: host.into(), ..Default::default() };
             let c = Connection { jump: Some(jump), ..conn(1, protocol) };
             let e = connect(&c, &options(o.path()), Script::new(true, &[])).err().unwrap();
-            assert_eq!(e.kind, K::Unsupported, "{protocol:?}");
+            let kind = if protocol.is_ftp() { K::InvalidInput } else { K::Unsupported };
+            assert_eq!(e.kind, kind, "{protocol:?}");
         }
+    }
+}
+
+#[test]
+fn through_a_proxy() {
+    let (d, o) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let (port, _rt) = unftp(d.path().into(), None);
+    let (at, log) = proxy();
+    for kind in [ProxyKind::Socks5, ProxyKind::Http] {
+        // An active connection is not possible there.
+        let mut c = Connection { passive: false, ..conn(port, Protocol::Ftp) };
+        c.proxy = Some(through_proxy(at, kind, "no"));
+        let e = connect(&c, &options(o.path()), Script::new(true, &[])).err().unwrap();
+        assert!(e.message.contains("wrong name or password"), "{e}");
+        log.lock().unwrap().clear();
+        c.proxy = Some(through_proxy(at, kind, "pw"));
+        let (v, home) = connect(&c, &options(o.path()), Script::new(true, &[])).unwrap();
+        conformance(&*v, &home);
+        let log = log.lock().unwrap();
+        assert_eq!(log[0], format!("127.0.0.1:{port}"));
+        assert!(log.len() > 5, "data connections as well");
+    }
+}
+
+/// Protocols over HTTP as well.
+#[test]
+fn web_through_a_proxy() {
+    let o = tempfile::tempdir().unwrap();
+    let (at, log) = proxy();
+    let ways = [(Protocol::WebDavHttp, ProxyKind::Socks5), (Protocol::WebDav, ProxyKind::Http)];
+    for (protocol, kind) in ways {
+        let l = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = l.local_addr().unwrap().port();
+        thread::spawn(move || {
+            for mut c in l.incoming().flatten() {
+                let _ = c.write_all(b"HTTP/1.1 403 No\r\nContent-Length: 0\r\n\r\n");
+            }
+        });
+        let c = Connection {
+            proxy: Some(through_proxy(at, kind, "pw")),
+            host: "localhost".into(),
+            ..conn(port, protocol)
+        };
+        assert!(connect(&c, &options(o.path()), Script::new(true, &[])).is_err());
+        assert_eq!(log.lock().unwrap().pop().unwrap(), format!("localhost:{port}"));
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn through_a_tunnel() {
+    let (d, o) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let (port, _rt) = unftp(d.path().into(), None);
+    let gate =
+        ssh_server::start(ssh_server::Rules { password: Some("gate"), ..Default::default() });
+    let jump = uc_vault::Jump {
+        host: "127.0.0.1".into(),
+        port: gate.port,
+        user: "g".into(),
+        ..Default::default()
+    };
+    let c = Connection { jump: Some(jump), ..conn(port, Protocol::Ftp) };
+    let p = Script::new(true, &["gate"]);
+    let (v, home) = connect(&c, &options(o.path()), p.clone()).unwrap();
+    assert!(v.id().contains("g@127.0.0.1"), "{}", v.id());
+    conformance(&*v, &home);
+    let logins = gate.logins.lock().unwrap();
+    assert_eq!(logins[..2], ["password", "forward 127.0.0.1"]);
+    assert_eq!(logins.iter().filter(|l| *l == "password").count(), 1);
+    assert_eq!(p.asked.lock().unwrap().len(), 1);
+}
+
+#[test]
+fn commands_of_the_user() {
+    let (d, o) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let (port, _rt) = unftp(d.path().into(), None);
+    let c = conn(port, Protocol::Ftp);
+    let (v, home) = connect(&c, &options(o.path()), Script::new(true, &[])).unwrap();
+    assert!(v.takes_commands());
+    assert!(v.command(&home, " syst ").unwrap().starts_with("215 "));
+    let e = v.command(&home, "nonsense").unwrap();
+    assert!(e.starts_with('5'), "{e}");
+    assert!(v.command(&home, "MKD made").unwrap().starts_with("257"));
+    assert!(d.path().join("made").is_dir());
+    for bad in ["", "LIST", "quit", "NOOP\r\nDELE x"] {
+        assert_eq!(v.command(&home, bad).err().unwrap().kind, K::InvalidInput, "{bad}");
+    }
+    assert!(v.exists(&home.join("made")).unwrap());
+}
+
+/// The server learns who we are from a certificate.
+#[test]
+fn certificate_of_the_user() {
+    let o = tempfile::tempdir().unwrap();
+    let k = rcgen::generate_simple_self_signed(vec!["localhost".into()]).unwrap();
+    let mine = rcgen::generate_simple_self_signed(vec!["joe".into()]).unwrap();
+    #[allow(deprecated)]
+    let ring = Arc::new(rustls::crypto::ring::default_provider());
+    let mut roots = rustls::RootCertStore::empty();
+    roots.add(mine.cert.der().clone()).unwrap();
+    let judge =
+        rustls::server::WebPkiClientVerifier::builder_with_provider(roots.into(), ring.clone());
+    let key = rustls::pki_types::PrivatePkcs8KeyDer::from(k.signing_key.serialize_der());
+    let config = rustls::ServerConfig::builder_with_provider(ring)
+        .with_protocol_versions(rustls::ALL_VERSIONS)
+        .unwrap()
+        .with_client_cert_verifier(judge.build().unwrap())
+        .with_single_cert(vec![k.cert.der().clone()], key.into())
+        .unwrap();
+    let config = Arc::new(config);
+    let l = TcpListener::bind("127.0.0.1:0").unwrap();
+    let c = conn(l.local_addr().unwrap().port(), Protocol::FtpsImplicit);
+    let seen = Arc::new(Mutex::new(Vec::new()));
+    let log = seen.clone();
+    thread::spawn(move || {
+        for mut s in l.incoming().flatten() {
+            let mut t = rustls::ServerConnection::new(config.clone()).unwrap();
+            let ok = t.complete_io(&mut s).is_ok() && !t.is_handshaking();
+            log.lock().unwrap().push(ok && t.peer_certificates().is_some());
+        }
+    });
+    let plain = o.path().join("me.pem");
+    fs::write(&plain, mine.cert.pem() + &mine.signing_key.serialize_pem()).unwrap();
+    let try_with = |file: &Path, answers: &[&'static str]| {
+        let c = Connection { certificate: file.to_string_lossy().into(), ..c.clone() };
+        let p = Script::new(true, answers);
+        let e = connect(&c, &options(o.path()), p).err().unwrap();
+        let wait = std::time::Instant::now();
+        while seen.lock().unwrap().is_empty() && wait.elapsed() < Duration::from_millis(500) {
+            thread::sleep(Duration::from_millis(5));
+        }
+        (e.kind, seen.lock().unwrap().pop())
+    };
+    assert_eq!(try_with(Path::new(""), &[]).1, Some(false));
+    assert_eq!(try_with(&plain, &[]).1, Some(true));
+    assert_eq!(try_with(&o.path().join("none"), &[]), (K::NotFound, None));
+    let empty = o.path().join("empty.pem");
+    fs::write(&empty, mine.cert.pem()).unwrap();
+    assert_eq!(try_with(&empty, &[]), (K::InvalidInput, None));
+    // As openssl writes it, newer and older ones.
+    let locked = |how: &[&str]| {
+        let mut c = std::process::Command::new("openssl");
+        c.args(["pkcs8", "-topk8", "-passout", "pass:secret", "-in"]).arg(&plain).args(how);
+        let text = c.output().ok().and_then(|o| String::from_utf8(o.stdout).ok())?;
+        let file = o.path().join("locked.pem");
+        fs::write(&file, mine.cert.pem() + &text).unwrap();
+        text.contains("ENCRYPTED").then_some(file)
+    };
+    for how in ["aes256", "des3"] {
+        let Some(file) = locked(&["-v2", how]) else { continue };
+        assert_eq!(try_with(&file, &["bad", "secret"]).1, Some(true), "{how}");
+        assert_eq!(try_with(&file, &[]).1, None);
+    }
+    if let Some(file) = locked(&["-v1", "PBE-MD5-DES"]) {
+        assert_eq!(try_with(&file, &["secret"]), (K::InvalidInput, None));
     }
 }
 

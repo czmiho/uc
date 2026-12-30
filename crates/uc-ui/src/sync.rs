@@ -1,18 +1,19 @@
 //! Shift+F2: compare two directories and make them equal.
 
 use crate::{
-    commander::{Commander, parse_path},
+    commander::{Commander, in_main, parse_path},
     form::{self, Form},
     jobs::Show,
     prelude::*,
 };
-use component::menu::ContextMenuExt as _;
+use component::menu::{ContextMenuExt as _, DropdownMenu as _};
 use parking_lot::Mutex;
 use std::{ffi::OsString, ops::Range, sync::Arc};
-use uc_core::{FileEntry, VfsPath, format, mask::Mask};
+use uc_archive::{ArchiveVfs, Archives};
+use uc_core::{FileEntry, VfsPath, config::SyncPreset, format, mask::Mask};
 use uc_ops::{
     Job, JobState, Start,
-    sync::{Action, Side, SyncItem, SyncOptions, compare, execute},
+    sync::{Action, Side, SyncItem, SyncOptions, compare},
 };
 
 struct SyncView {
@@ -32,6 +33,10 @@ struct SyncView {
     shown: Vec<usize>,
     show: Shown,
     result: Arc<Mutex<Option<Vec<SyncItem>>>>,
+    /// Archives that were changed have to be opened again before the next
+    /// comparison.
+    stale: [bool; 2],
+    again: Arc<Mutex<[Option<Arc<ArchiveVfs>>; 2]>>,
     job: Option<Arc<Job>>,
     was_running: bool,
     error: Option<String>,
@@ -72,6 +77,7 @@ pub fn open(a: &mut Commander, cx: &mut Context<Commander>) {
         Side { vfs, path }
     };
     let (left, right) = (side(0), side(1));
+    let stale = [&left, &right].map(|s| a.stale_archives.contains(&s.vfs.id()));
     // Exact, since flat lists and results have files of many directories.
     let marked: [Vec<Vec<OsString>>; 2] = [0, 1].map(|i| {
         let (p, base) = (a.panel(i), a.place(i).1);
@@ -113,10 +119,17 @@ pub fn open(a: &mut Commander, cx: &mut Context<Commander>) {
             }
             let focus = cx.focus_handle();
             focus.focus(window, cx);
-            cx.on_release(|v: &mut SyncView, _| {
+            cx.on_release(|v: &mut SyncView, cx| {
                 // The comparison ends with the window, copying does not.
                 if let Some(j) = v.job.as_ref().filter(|j| j.queue == "compare") {
                     j.cancel();
+                }
+                // The panels have to open them by themselves then.
+                if v.stale != [false; 2] {
+                    let sides = [&v.left, &v.right].into_iter().zip(v.stale);
+                    let ids: Vec<_> = sides.filter(|s| s.1).map(|s| s.0.vfs.id()).collect();
+                    v.app.update(cx, |a, _| a.stale_archives.extend(ids));
+                    refresh_panels(v.app.clone(), cx);
                 }
             })
             .detach();
@@ -140,6 +153,8 @@ pub fn open(a: &mut Commander, cx: &mut Context<Commander>) {
                     singles: true,
                 },
                 result: Arc::default(),
+                stale,
+                again: Arc::default(),
                 job: None,
                 was_running: false,
                 error: None,
@@ -149,6 +164,15 @@ pub fn open(a: &mut Commander, cx: &mut Context<Commander>) {
                 _subs: subs,
             }
         })
+    });
+}
+
+fn refresh_panels(app: Entity<Commander>, cx: &mut App) {
+    cx.defer(move |cx| {
+        let main = app.read(cx).window;
+        let _ = main.update(cx, |_, window, cx| {
+            app.update(cx, |a, cx| a.refresh_all(window, cx));
+        });
     });
 }
 
@@ -180,34 +204,52 @@ impl SyncView {
         self.shown.clear();
     }
 
+    /// What the field says. A name that text cannot express stays as long as it
+    /// is not touched. Others always start from the same place, also the second
+    /// time.
+    fn typed_path(&self, n: usize, cx: &App) -> VfsPath {
+        let (text, start) = (self.paths[n].read(cx).value(), &self.start[n]);
+        if *text == start.to_string() {
+            return start.clone();
+        }
+        parse_path(&text, &*[&self.left, &self.right][n].vfs, start)
+    }
+
     fn compare(&mut self, cx: &mut Context<Self>) {
         if self.running() {
             return;
         }
         self.was_running = true;
         self.error = None;
-        let sides = [&mut self.left, &mut self.right].into_iter().enumerate();
-        for ((n, s), i) in sides.zip(&self.paths) {
-            let (text, start) = (i.read(cx).value(), &self.start[n]);
-            // A name that text cannot express stays as long as it is not touched.
-            // Others always start from the same place, also the second time.
-            s.path = if *text == start.to_string() {
-                start.clone()
-            } else {
-                parse_path(&text, &*s.vfs, start)
-            };
-        }
+        let [l, r] = [0, 1].map(|n| self.typed_path(n, cx));
+        (self.left.path, self.right.path) = (l, r);
         let mask = self.mask.read(cx).value().trim().to_string();
         self.o.mask = (!mask.is_empty()).then(|| Mask::parse(&mask));
-        let (l, r, o, out) =
-            (self.left.clone(), self.right.clone(), self.o.clone(), self.result.clone());
+        let mut sides = [self.left.clone(), self.right.clone()];
+        let (o, out) = (self.o.clone(), self.result.clone());
         *out.lock() = None;
+        let (stale, again) = (self.stale, self.again.clone());
+        let old = self.archives(cx);
         self.items.clear();
         self.shown.clear();
+        let [l, r] = &sides;
         let title = t!("job-compare", left = l.path.to_string(), right = r.path.to_string());
         self.job = Some(self.app.update(cx, |a, cx| {
             let job = a.jobs.submit(title, "compare", Start::Now, move |ctx| {
-                *out.lock() = Some(compare(ctx, &l, &r, &o)?);
+                let same = sides[0].vfs.id() == sides[1].vfs.id();
+                for n in 0..2 {
+                    if let Some(a) = old[n].as_ref().filter(|_| stale[n]) {
+                        // Both sides may be in one archive.
+                        let known = again.lock()[0].clone().filter(|_| same);
+                        let a = match known {
+                            Some(a) => a,
+                            None => Arc::new(a.again(&|| ctx.check())?),
+                        };
+                        sides[n].vfs = a.clone();
+                        again.lock()[n] = Some(a);
+                    }
+                }
+                *out.lock() = Some(compare(ctx, &sides[0], &sides[1], &o)?);
                 Ok(())
             });
             a.watch(job.clone(), Show::Nothing, cx, |_, _, _, _| {});
@@ -221,6 +263,22 @@ impl SyncView {
         let running = self.running();
         if !std::mem::replace(&mut self.was_running, running) {
             return;
+        }
+        if running {
+            return cx.notify();
+        }
+        // The panels and this window go on with the same one, which can be
+        // changed again.
+        if self.job.as_ref().is_some_and(|j| j.queue == "compare") && self.stale != [false; 2] {
+            let new = std::mem::take(&mut *self.again.lock());
+            for (n, new) in new.into_iter().enumerate() {
+                if let Some(new) = new {
+                    self.app.update(cx, |a, _| a.add_archive(new.clone()));
+                    [&mut self.left, &mut self.right][n].vfs = new;
+                    self.stale[n] = false;
+                }
+            }
+            refresh_panels(self.app.clone(), cx);
         }
         let new = self.result.lock().take();
         if let Some(items) = new {
@@ -319,11 +377,25 @@ impl SyncView {
         self.shown.iter().filter(|i| f(self.items[**i].action)).count() as i64
     }
 
+    /// The archives that the actions would change.
+    fn archives(&self, cx: &App) -> [Option<Arc<ArchiveVfs>>; 2] {
+        let a = self.app.read(cx);
+        [&self.left, &self.right].map(|s| a.archive(&s.vfs))
+    }
+
     fn synchronize(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let copy = self.count(|a| matches!(a, Action::ToLeft | Action::ToRight));
         let delete = self.count(|a| matches!(a, Action::DeleteLeft | Action::DeleteRight));
         if self.running() || copy + delete == 0 {
             return info(t!("sync-nothing"), window, cx);
+        }
+        let to = [
+            self.count(|a| matches!(a, Action::ToLeft | Action::DeleteLeft)),
+            self.count(|a| matches!(a, Action::ToRight | Action::DeleteRight)),
+        ];
+        let fixed = |a: &Option<Arc<ArchiveVfs>>| a.as_ref().is_some_and(|a| !a.can_change());
+        if self.archives(cx).iter().zip(to).any(|(a, n)| n > 0 && fixed(a)) {
+            return info(t!("archive-read-only"), window, cx);
         }
         let this = cx.entity();
         let mut f = Form::new(t!("cmd-sync-dirs"))
@@ -365,23 +437,143 @@ impl SyncView {
         let (l, r) = (self.left.clone(), self.right.clone());
         self.was_running = true;
         let title = t!("job-sync", left = l.path.to_string(), right = r.path.to_string());
+        let archives: Archives = self.archives(cx);
         let options = self.app.read(cx).transfer_options();
         let queue = uc_ops::queue_name(&[&l.vfs, &r.vfs]);
+        let ids = archives.each_ref().map(|a| a.as_ref().map(|a| uc_core::Vfs::id(&**a)));
+        let changed: Arc<Mutex<[bool; 2]>> = Arc::default();
+        let out = changed.clone();
         let view = cx.weak_entity();
         self.job = Some(self.app.update(cx, |a, cx| {
             let job = a.jobs.submit(title, queue, Start::Now, move |ctx| {
-                execute(ctx, &l, &r, &items, trash, &options)
+                let pack = uc_archive::PackOptions { temp_dir: temp_dir(), ..Default::default() };
+                let (to, mut done) = ([&l, &r], [false; 2]);
+                let r =
+                    uc_archive::sync(ctx, to, &archives, &items, trash, &options, &pack, &mut done);
+                // Also when only the first one was finished before it was stopped.
+                *out.lock() = done;
+                r
             });
             a.watch(job.clone(), Show::Quiet, cx, move |a, _, window, cx| {
-                a.refresh_all(window, cx);
+                let mut changed = *changed.lock();
+                if ids[0] == ids[1] {
+                    changed = [changed[0] || changed[1]; 2];
+                }
+                if view.upgrade().is_none() {
+                    let ids = ids.into_iter().zip(changed).filter_map(|(id, c)| id.filter(|_| c));
+                    a.stale_archives.extend(ids);
+                }
+                // Otherwise the comparison opens them, and then the panels follow.
+                if view.upgrade().is_none() || changed == [false; 2] {
+                    a.refresh_all(window, cx);
+                }
                 // Show what is left.
                 cx.defer(move |cx| {
-                    let _ = view.update(cx, |v, cx| v.compare(cx));
+                    let _ = view.update(cx, |v, cx| {
+                        v.stale = [0, 1].map(|n| v.stale[n] || changed[n]);
+                        v.compare(cx)
+                    });
                 });
             });
             job
         }));
         cx.notify();
+    }
+
+    fn save_preset(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let place = |n: usize| {
+            let vfs = &[&self.left, &self.right][n].vfs;
+            [vfs.label(), self.typed_path(n, cx).to_string()]
+        };
+        let o = &self.o;
+        let preset = SyncPreset {
+            name: String::new(),
+            left: place(0),
+            right: place(1),
+            mask: self.mask.read(cx).value().trim().to_string(),
+            subdirs: o.subdirs,
+            by_content: o.by_content,
+            ignore_time: o.ignore_time,
+            asymmetric: o.asymmetric,
+            ignore_case: o.ignore_case,
+        };
+        let app = self.app.clone();
+        let names = app.read(cx).config.sync.iter().map(|p| p.name.clone()).collect();
+        Form::new(t!("sync-save-preset"))
+            .field(form::combo("name", t!("sync-preset-name"), String::new(), names))
+            .button("ok", t!("save"))
+            .open(window, cx, move |_, v, _, cx| {
+                let name = v.text("name").trim().to_string();
+                if name.is_empty() {
+                    return Err(String::new());
+                }
+                let new = SyncPreset { name, ..preset.clone() };
+                in_main(&app, cx, move |a, window, cx| {
+                    match a.config.sync.iter_mut().find(|p| p.name == new.name) {
+                        Some(p) => *p = new,
+                        None => a.config.sync.push(new),
+                    }
+                    a.save_config(window, cx);
+                });
+                Ok(())
+            });
+    }
+
+    fn use_preset(&mut self, p: &SyncPreset, window: &mut Window, cx: &mut Context<Self>) {
+        if self.running() {
+            return;
+        }
+        (self.o.subdirs, self.o.by_content, self.o.ignore_time) =
+            (p.subdirs, p.by_content, p.ignore_time);
+        (self.o.asymmetric, self.o.ignore_case, self.o.only) = (p.asymmetric, p.ignore_case, None);
+        self.mask.update(cx, |i, cx| i.set_value(p.mask.clone(), window, cx));
+        let sides = [(&self.left, &p.left), (&self.right, &p.right)];
+        if sides.iter().all(|(s, p)| s.vfs.label() == p[0]) {
+            for (i, p) in self.paths.iter().zip([&p.left, &p.right]) {
+                i.update(cx, |i, cx| i.set_value(p[1].clone(), window, cx));
+            }
+        } else {
+            info(t!("sync-preset-elsewhere"), window, cx);
+        }
+        self.outdated();
+        cx.notify();
+    }
+
+    fn presets(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let (this, app) = (cx.entity(), self.app.clone());
+        Button::new("presets").small().label(t!("sync-presets")).dropdown_caret(true).dropdown_menu(
+            move |mut menu, _, cx| {
+                let presets = app.read(cx).config.sync.clone();
+                let v = this.clone();
+                menu = menu.item(PopupMenuItem::new(t!("sync-save-preset")).on_click(
+                    move |_, window, cx| v.update(cx, |v, cx| v.save_preset(window, cx)),
+                ));
+                if presets.is_empty() {
+                    return menu;
+                }
+                menu = menu.separator();
+                for p in &presets {
+                    let (v, p) = (this.clone(), p.clone());
+                    menu = menu.item(PopupMenuItem::new(p.name.clone()).on_click(
+                        move |_, window, cx| v.update(cx, |v, cx| v.use_preset(&p, window, cx)),
+                    ));
+                }
+                menu = menu.separator().label(t!("sync-delete-preset"));
+                for p in presets {
+                    let app = app.clone();
+                    menu = menu.item(PopupMenuItem::new(format!("✗ {}", p.name)).on_click(
+                        move |_, _, cx| {
+                            let name = p.name.clone();
+                            in_main(&app, cx, move |a, window, cx| {
+                                a.config.sync.retain(|p| p.name != name);
+                                a.save_config(window, cx);
+                            })
+                        },
+                    ));
+                }
+                menu
+            },
+        )
     }
 
     fn compare_files(&mut self, row: usize, cx: &mut Context<Self>) {
@@ -636,6 +828,9 @@ impl Render for SyncView {
                     .gap_2()
                     .child(t!("mask"))
                     .child(Input::new(&self.mask).id("mask").small().w(px(220.)))
+                    .when_some(self.job.as_ref().filter(|_| running), |d, j| {
+                        d.child(crate::transfers::pause_button(j))
+                    })
                     .child(if running {
                         Button::new("stop").small().danger().label(t!("stop")).on_click(
                             move |_, _, _| {
@@ -658,6 +853,7 @@ impl Render for SyncView {
                             .disabled(running || self.items.is_empty())
                             .on_click(cx.listener(|v, _, w, cx| v.synchronize(w, cx))),
                     )
+                    .child(self.presets(cx))
                     .child(div().flex_1())
                     .child(t!("sync-show"))
                     .child(toggle(

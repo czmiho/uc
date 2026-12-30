@@ -1,6 +1,6 @@
 //! Directory traversal without recursion, so depth cannot exhaust the stack.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use uc_core::{FileEntry, FileId, Vfs, VfsError, VfsPath, VfsResult};
 use uc_i18n::t;
 
@@ -203,14 +203,20 @@ pub fn totals(
     Ok(t)
 }
 
-/// Branch view: all files below `path`, labelled with their relative path.
+/// Branch view: all files below `path`, or only in some of what it has in it,
+/// labelled with their relative path.
 pub fn flat(
     vfs: &dyn Vfs,
     path: &VfsPath,
+    only: Option<&[VfsPath]>,
     check: &dyn Fn() -> VfsResult<()>,
 ) -> VfsResult<Vec<FileEntry>> {
     let mut out = Vec::new();
     let mut roots = vfs.read_dir(path)?;
+    if let Some(only) = only {
+        let only: HashSet<&VfsPath> = only.iter().collect();
+        roots.retain(|e| only.contains(&e.path));
+    }
     roots.sort_by(|a, b| a.name.cmp(&b.name));
     walk(vfs, roots, check, &mut |_| Ok(false), &mut |mut e| {
         if !e.meta.is_dir() {

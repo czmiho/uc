@@ -19,8 +19,9 @@ jiff.workspace = true
 http-body = "1"
 parking_lot.workspace = true
 percent-encoding = "2"
+pkcs8 = { version = "0.11", features = ["3des", "encryption", "pem", "sha1-insecure"] }
 quick-xml = "0.41"
-reqwest = { version = "0.12", default-features = false, features = ["rustls-tls-manual-roots-no-provider"] }
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls-manual-roots-no-provider", "socks"] }
 russh = { version = "0.67", default-features = false, features = ["ring", "flate2", "cipher-aes-cbc", "cipher-aes-ctr", "cipher-aes-gcm", "kex-dh", "kex-ecdh", "kex-mlkem", "key-ecdsa", "key-rsa", "key-encryption", "hash-sha1"] }
 ring = "0.17"
 semver = "1"
@@ -35,6 +36,7 @@ tokio = { version = "1", features = ["rt-multi-thread", "net", "time", "io-util"
 
 [dev-dependencies]
 uc-io.workspace = true
+uc-mrt.workspace = true
 uc-ops.workspace = true
 libunftp = { version = "0.27", default-features = false, features = ["ring"] }
 rcgen = { version = "0.14", default-features = false, features = ["ring", "pem"] }

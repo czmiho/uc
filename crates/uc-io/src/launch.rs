@@ -1,7 +1,7 @@
 //! Starting other programs.
 
 use std::{
-    ffi::OsStr,
+    ffi::{OsStr, OsString},
     io,
     path::Path,
     process::{Command, Stdio},
@@ -13,6 +13,25 @@ fn spawn(mut c: Command) -> io::Result<()> {
     // Reap it, otherwise it stays as a zombie.
     std::thread::spawn(move || child.wait());
     Ok(())
+}
+
+/// Start a program and do not wait for it.
+pub fn program(program: &OsStr, args: &[OsString], dir: Option<&Path>) -> io::Result<()> {
+    let mut c = Command::new(program);
+    c.args(args);
+    if let Some(d) = dir {
+        c.current_dir(d);
+    }
+    spawn(c)
+}
+
+/// What the user has typed: a program with its arguments, then the file.
+pub fn typed(line: &str, file: &Path) -> io::Result<()> {
+    let parts = split_command(line);
+    let (p, args) = parts.split_first().ok_or(io::ErrorKind::InvalidInput)?;
+    let mut args: Vec<OsString> = args.iter().map(OsString::from).collect();
+    args.push(file.into());
+    program(p.as_ref(), &args, file.parent())
 }
 
 /// Open with the default application.

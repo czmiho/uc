@@ -2,31 +2,38 @@
 //! differs between them is hidden in `uc-io` and in the GUI toolkit.
 
 mod attributes;
+mod clip;
 mod commander;
 mod compare;
 mod conflict;
 mod connect;
 mod dialogs;
 mod form;
+mod hotlist;
 mod icons;
 mod jobs;
 mod keys;
 mod lister;
 #[cfg(target_os = "macos")]
 mod mac;
+mod marks;
 mod menus;
+mod open_with;
 mod pane;
 mod rename;
 mod search;
 mod settings;
 mod sync;
 mod theme;
+mod thumbs;
 mod totals;
 mod transfers;
+mod trashcan;
 mod tree;
 mod updates;
 mod util;
 mod volumes;
+mod watch;
 mod widgets;
 
 pub use commander::{Commander, Start};

@@ -17,6 +17,9 @@ pub struct Script {
     pub answers: Mutex<Vec<&'static str>>,
     pub asked: Mutex<Vec<Ask>>,
     pub hosts: Mutex<Vec<HostCheck>>,
+    /// Plays the browser, which gets the address to open.
+    pub browser: Option<fn(String)>,
+    pub kept: Mutex<Vec<(String, String)>>,
 }
 
 impl Script {
@@ -36,6 +39,18 @@ impl Prompter for Script {
         self.asked.lock().unwrap().push(a.clone());
         a.fields.iter().map(|_| self.answers.lock().unwrap().pop().map(Secret::new)).collect()
     }
+    fn browse(&self, b: Browse) {
+        let Some(open) = self.browser else { return };
+        std::thread::spawn(move || {
+            open(b.url);
+            // The dialog stays until signing in is over.
+            let _ = b.done.blocking_recv();
+            drop(b.cancel);
+        });
+    }
+    fn keep(&self, _: &[Secret], token: &Secret, account: &str) {
+        self.kept.lock().unwrap().push((token.expose().into(), account.into()));
+    }
 }
 
 pub fn options(dir: &Path) -> NetOptions {
@@ -45,6 +60,7 @@ pub fn options(dir: &Path) -> NetOptions {
         trusted_certificates: Some(dir.join("certificates")),
         timeout: Duration::from_secs(5),
         keepalive: Duration::from_secs(5),
+        ..Default::default()
     }
 }
 
@@ -257,5 +273,86 @@ pub mod wire {
             }
         });
         w
+    }
+}
+
+/// A proxy for SOCKS5 and `CONNECT` that wants the name `me` and password
+/// `pw`. Tells where it was asked to go.
+pub fn proxy() -> (u16, std::sync::Arc<std::sync::Mutex<Vec<String>>>) {
+    use std::{
+        io::{Read, Write},
+        net::{Shutdown, TcpListener, TcpStream},
+        thread::spawn,
+    };
+    fn serve(mut c: TcpStream, log: &std::sync::Mutex<Vec<String>>) -> std::io::Result<()> {
+        fn some(c: &mut TcpStream, n: usize) -> std::io::Result<Vec<u8>> {
+            let mut b = vec![0; n];
+            c.read_exact(&mut b).map(|()| b)
+        }
+        let first = some(&mut c, 1)?;
+        let (to, http) = if first == [5] {
+            let n = some(&mut c, 1)?[0];
+            some(&mut c, n as usize)?;
+            c.write_all(&[5, 2])?;
+            let n = some(&mut c, 2)?[1];
+            let user = some(&mut c, n as usize)?;
+            let n = some(&mut c, 1)?[0];
+            let ok = (user, some(&mut c, n as usize)?) == (b"me".to_vec(), b"pw".to_vec());
+            c.write_all(&[1, !ok as u8])?;
+            let host = match some(&mut c, 4)?[3] {
+                1 => some(&mut c, 4)?.iter().map(u8::to_string).collect::<Vec<_>>().join("."),
+                _ => {
+                    let n = some(&mut c, 1)?[0];
+                    String::from_utf8(some(&mut c, n as usize)?).unwrap()
+                }
+            };
+            let port = some(&mut c, 2)?;
+            (format!("{host}:{}", u16::from_be_bytes([port[0], port[1]])), false)
+        } else {
+            let mut head = first;
+            while !head.ends_with(b"\r\n\r\n") {
+                head.extend(some(&mut c, 1)?);
+            }
+            let head = String::from_utf8(head).unwrap();
+            if !head.to_lowercase().contains("proxy-authorization: basic bwu6chc=") {
+                return c.write_all(b"HTTP/1.1 407 No\r\nContent-Length: 0\r\n\r\n");
+            }
+            (head.split(' ').nth(1).unwrap().to_string(), true)
+        };
+        log.lock().unwrap().push(to.clone());
+        let mut s = TcpStream::connect(to)?;
+        c.write_all(if http {
+            b"HTTP/1.1 200 OK\r\n\r\n"
+        } else {
+            &[5, 0, 0, 1, 0, 0, 0, 0, 0, 0]
+        })?;
+        let (mut a, mut b) = (c.try_clone()?, s.try_clone()?);
+        spawn(move || {
+            let _ = std::io::copy(&mut a, &mut b);
+            b.shutdown(Shutdown::Write)
+        });
+        let _ = std::io::copy(&mut s, &mut c);
+        c.shutdown(Shutdown::Write)
+    }
+    let l = TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = l.local_addr().unwrap().port();
+    let log = std::sync::Arc::<std::sync::Mutex<Vec<String>>>::default();
+    let seen = log.clone();
+    spawn(move || {
+        for c in l.incoming().flatten() {
+            let log = log.clone();
+            spawn(move || serve(c, &log));
+        }
+    });
+    (port, seen)
+}
+
+pub fn through_proxy(port: u16, kind: uc_vault::ProxyKind, password: &str) -> uc_vault::Proxy {
+    uc_vault::Proxy {
+        kind,
+        host: "127.0.0.1".into(),
+        port,
+        user: "me".into(),
+        password: Secret::new(password),
     }
 }

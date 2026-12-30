@@ -99,7 +99,7 @@
 </tbody>
 </table>
 <p>Obyčejné soubory se otevřou v programu, který pro ně používá váš systém. Zapsaná cesta může začínat znakem <code>~</code>, který znamená domovský adresář, a může to být i cesta k souboru: kurzor se pak postaví na něj.</p>
-<p>Místní adresáře se v panelech načtou znovu, když se do okna vrátíte. Pro ostatní, nebo kdykoli chcete, stiskněte {{key1:refresh}}.</p>
+<p>Panely samy sledují, co jiné programy mění v místních adresářích. U serverů, nebo kdykoli chcete, stiskněte {{key1:refresh}}.</p>
 
 <h3 id="quick-search">Rychlé hledání</h3>
 <p>Prostě začněte psát název. Kurzor skočí na nejbližší soubor, který těmi písmeny začíná; písmeno, které by nikam nevedlo, se nepřijme. <kbd>Backspace</kbd> poslední písmeno smaže a <kbd>Esc</kbd> hledání ukončí.</p>
@@ -108,7 +108,7 @@
 <p>{{key:quick-filter}} otevře pole pod panelem a viditelné zůstanou jen soubory, které text obsahují. Fungují i masky: <code>*.jpg</code>. <kbd>Enter</kbd> se vrátí do seznamu a filtr ponechá, <kbd>Esc</kbd> ho zruší. Soubory, které filtr skryje, ztratí označení, takže nikdy nepracujete s něčím, co nevidíte.</p>
 
 <h3 id="drives"><span data-os="linux mac">Disky a svazky</span><span data-os="windows">Jednotky a sdílené složky</span></h3>
-<p>{{key:volumes-left}} a {{key:volumes-right}} otevřou seznam disků pro levý a pravý panel; vybírá se prvním písmenem. Stejná místa jsou na liště nad každým panelem, včetně připojených serverů.</p>
+<p>{{key:volumes-left}} a {{key:volumes-right}} otevřou seznam disků pro levý a pravý panel; vybírá se prvním písmenem. Stejná místa jsou na liště nad každým panelem, včetně připojených serverů. Seznam vede také na místa <b>{{place-desktop}}</b>, <b>{{place-documents}}</b>, <b>{{place-downloads}}</b> a do <a href="#trash">koše</a>.</p>
 <p data-os="linux">V Linuxu nejsou písmena jednotek. Lišta ukazuje kořen <code>/</code>, domovský adresář <code>~</code> a disky a síťové svazky připojené pod <code>/media</code>, <code>/run/media</code> a <code>/mnt</code>. Disky musí připojit pracovní prostředí, nebo vy ručně; pravé tlačítko pak nabídne <b>{{volume-eject}}</b>, u síťového svazku <b>{{volume-disconnect}}</b>.</p>
 <p data-os="mac">V macOS nejsou písmena jednotek. Lišta ukazuje kořen <code>/</code>, domovský adresář <code>~</code> a všechno ve <code>/Volumes</code>. Pravé tlačítko na svazku nabídne <b>{{volume-eject}}</b>.</p>
 <p data-os="mac">macOS ukazuje programy a některé dokumenty jako jeden soubor, i když jsou to adresáře. {{key1:open}} je otevře stejně jako Finder; dovnitř vede <b>{{cmd-package-contents}}</b> v kontextovém menu nebo {{key:package-contents}}.</p>
@@ -118,11 +118,12 @@
 <h3 id="tabs">Záložky</h3>
 <p>{{key:new-tab}} otevře aktuální adresář v nové záložce, {{key:close-tab}} ji zavře a {{key:next-tab}} a {{key:prev-tab}} mezi nimi přecházejí. Prostřední tlačítko myši záložku zavře, pravé otevře nabídku.</p>
 <p>Záložka zamčená příkazem <b>{{tab-lock}}</b> drží svůj adresář. Když z ní přejdete jinam, otevře se nová, a zavřít ji nejde, dokud ji neodemknete.</p>
+<p>Volba <b>{{tab-lock-roams}}</b> dovolí v zamčené záložce procházet a <b>{{tab-home}}</b> vás vrátí. {{key:open-in-new-tab}} otevře adresář pod kurzorem v nové záložce, {{key:tab-list}} ukáže seznam záložek a záložky lze přetáhnout jinam.</p>
 <p>Program začíná se záložkami, které jste měli naposled, nebo se dvěma adresáři podle vlastního výběru. Servery a archivy se znovu neotvírají; taková záložka se vrátí do adresáře, ze kterého byly otevřené.</p>
 
 <h3 id="hotlist">Místa, kam se vracíte</h3>
 <ul>
-<li><b>{{cmd-hotlist}}</b> ({{key:hotlist}}) jsou nabídka adresářů, které používáte nejčastěji. Aktuální do ní vložíte volbou <b>{{hotlist-add|plain}}</b>. Lomítko v názvu vytvoří podnabídku: <code>Práce/Faktury</code>. Přidat jde jen adresáře tohoto počítače.</li>
+<li><b>{{cmd-hotlist}}</b> ({{key:hotlist}}) jsou nabídka adresářů, které používáte nejčastěji. Aktuální do ní vložíte volbou <b>{{hotlist-add|plain}}</b>. Lomítko v názvu vytvoří podnabídku: <code>Práce/Faktury</code>. Přidat lze i adresáře na uložených serverech. <b>{{hotlist-edit|plain}}</b> je přejmenuje a seřadí.</li>
 <li><b>{{cmd-dir-history}}</b> ({{key:dir-history}}) vypíše, kde jste v poslední době byli, i na serverech.</li>
 <li><b>{{cmd-dir-tree|plain}}</b> ({{key:dir-tree}}) ukáže strom adresářů. Napište část názvu a bude se hledat v celém stromu; šipky větve otevírají a zavírají.</li>
 </ul>
@@ -130,9 +131,10 @@
 <h3 id="views">Zobrazení a řazení</h3>
 <p><b>{{cmd-view-full}}</b> ({{key:view-full}}) má všechny sloupce, <b>{{cmd-view-brief}}</b> ({{key:view-brief}}) jen názvy, v tolika sloupcích, kolik se jich vejde. Řadíte klepnutím na záhlaví nebo klávesami {{key:sort-name}}, {{key:sort-ext}}, {{key:sort-date}} a {{key:sort-size}}; stejný příkaz podruhé pořadí obrátí. Adresáře jsou vždycky první a čísla v názvech se řadí podle hodnoty, takže <code>photo 9</code> je před <code>photo 10</code>.</p>
 <p>{{key:toggle-hidden}} ukáže a zase skryje skryté soubory. <b>{{cmd-dir-sizes}}</b> ({{key:dir-sizes}}) zjistí, kolik který adresář zabírá, a zobrazí to ve sloupci <b>{{column-size}}</b>.</p>
+<p>{{key:view-thumbs}} ukáže obrázky jako náhledy a {{key:tree-panel}} strom adresářů vedle panelů. Tažením okrajů v hlavičce měníte šířku sloupců a tažením předělu mezi panely dáte jednomu z nich víc místa. Se zapnutým <b>{{cmd-sync-browsing}}</b> procházejí adresáři oba panely společně.</p>
 
 <h3 id="branch-view">Zobrazení včetně podadresářů</h3>
-<p>{{key:branch-view}} vypíše všechny soubory aktuálního adresáře a všeho pod ním do jednoho seznamu, jako by podadresáře neexistovaly. Hodí se to k nalezení největších souborů v projektu nebo k posbírání fotografií z mnoha adresářů. Stejnou zkratkou se vrátíte do běžného zobrazení.</p>
+<p>{{key:branch-view}} vypíše všechny soubory aktuálního adresáře a všeho pod ním do jednoho seznamu, jako by podadresáře neexistovaly. Hodí se to k nalezení největších souborů v projektu nebo k posbírání fotografií z mnoha adresářů. Stejnou zkratkou se vrátíte do běžného zobrazení. {{key:branch-marked}} to udělá jen s označenými adresáři.</p>
 
 <h3 id="command-line">{{cmd-command-line}}</h3>
 <p>{{key:command-line}} přejde do pole dole. Co tam napíšete, spustí se v adresáři aktivního panelu. {{key:insert-name}} tam vloží název pod kurzorem, {{key:insert-path}} celou cestu. Šipkami <kbd>↑</kbd> a <kbd>↓</kbd> procházíte dřívější příkazy, <kbd>Esc</kbd> se vrátí k souborům. Příkaz <code>cd</code> s adresářem přejde v panelu jinam, i na serveru. Ostatní příkazy se spouštějí jen v adresářích tohoto počítače; když panel ukazuje server nebo archiv, nic se nespustí a text v poli zůstane.</p>
@@ -160,7 +162,7 @@
 
 <h3 id="mouse">Myší</h3>
 <p>Se zkratkami Total Commanderu <strong>označuje pravé tlačítko</strong>: klepněte na soubor, nebo táhněte přes několik. Když tlačítko půl sekundy podržíte, otevře se místní nabídka. S nativními zkratkami otevře pravé tlačítko nabídku hned, klepnutí s klávesou <kbd data-os="linux windows">Ctrl</kbd><kbd data-os="mac">⌘</kbd> označí jeden soubor a s klávesou <kbd data-os="linux windows">Shift</kbd><kbd data-os="mac">⇧</kbd> celý rozsah. Způsob si můžete vybrat na stránce <a href="#settings-control">{{page-control}}</a>.</p>
-<p>Soubory přetažené do druhého panelu se zkopírují, stejně jako soubory puštěné sem z jiného programu. Když je pustíte na adresář, uloží se do něj. Soubory z disku jde přetáhnout i ven do jiných programů, na Linuxu jen ve Waylandu.</p>
+<p>Soubory přetažené do druhého panelu se zkopírují, se <kbd data-os="linux windows">Shift</kbd><kbd data-os="mac">⇧</kbd> se přesunou. Pustit je můžete i na adresář, záložku, disk nebo cestu nad panelem a na tlačítko pro smazání. Soubory lze táhnout do jiných programů i z nich, dokonce i z archivů; na Linuxu jen s Waylandem.</p>
 
 <h3 id="masks">Masky</h3>
 <p>Maska popisuje názvy. <code>*</code> zastupuje cokoli a <code>?</code> právě jeden znak. Na velikosti písmen nezáleží. Stejná pravidla platí ve filtrech, při hledání a všude jinde, kde se program na masku ptá.</p>
@@ -182,13 +184,14 @@
 <li><b>{{cmd-only-marked}}</b> skryje všechno ostatní, dokud příkaz nezvolíte znovu.</li>
 <li><b>{{cmd-compare-dirs}}</b> označí v obou panelech, co je novější nebo co na druhé straně chybí. Na celé stromy použijte příkaz <a href="#sync">{{cmd-sync-dirs|plain}}</a>.</li>
 <li>{{key:copy-names}} vloží názvy do schránky, každý na samostatný řádek. <b>{{cmd-copy-paths}}</b> udělá totéž s celými cestami.</li>
+<li><b>{{cmd-selection-to-file|plain}}</b> a <b>{{cmd-selection-from-file|plain}}</b> ukládají a čtou jména v textovém souboru. {{key:next-marked}} a {{key:prev-marked}} přecházejí mezi označenými soubory.</li>
 </ul>
 </section>
 
 <section id="copy">
 <h2>Kopírování a přesouvání</h2>
-<p>{{key:copy}} kopíruje a {{key:move}} přesouvá. Dialog nabídne adresář druhého panelu; můžete ho změnit. Název bez cesty vytvoří kopii vedle originálu: napište <code>letter-2.odt</code> a máte druhý dopis. U více souborů zakončete cestu lomítkem, pokud adresář ještě neexistuje. Pokud cílový adresář sám zmizel, třeba protože chybí disk, program se před jeho vytvořením zeptá.</p>
-<p>U více souborů nebo adresáře dialog také spočítá, kolik toho je, a do pole <b>{{only-files|plain}}</b> lze zadat <a href="#masks">masku</a>: z celého stromu tak zkopírujete třeba jen <code>*.pdf</code>. Při zobrazení včetně podadresářů a ve výsledcích hledání vytvoří volba <b>{{keep-structure}}</b> v cíli stejné podadresáře.</p>
+<p>{{key:copy}} kopíruje a {{key:move}} přesouvá. Dialog nabídne adresář druhého panelu; můžete ho změnit. Název bez cesty vytvoří kopii vedle originálu: napište <code>letter-2.odt</code> a máte druhý dopis. U více souborů zakončete cestu lomítkem, pokud adresář ještě neexistuje. Pokud cílový adresář sám zmizel, třeba protože chybí disk, program se před jeho vytvořením zeptá. Cíl jako <code>*.bak</code> dá souborům nová jména. {{key:copy-here}} kopíruje v rámci stejného adresáře.</p>
+<p>U více souborů nebo adresáře dialog také spočítá, kolik toho je, a do pole <b>{{only-files|plain}}</b> lze zadat <a href="#masks">masku</a>: z celého stromu tak zkopírujete třeba jen <code>*.pdf</code>. Při zobrazení včetně podadresářů a ve výsledcích hledání vytvoří volba <b>{{keep-structure}}</b> v cíli stejné podadresáře. <b>{{copy-also-to|plain}}</b> přijme další adresáře tohoto počítače a soubory dostanou všechny.</p>
 <p>Pod tlačítkem <b>{{options}}</b> najdete:</p>
 <ul>
 <li><b>{{on-conflict|plain}}</b> předem určí, co se soubory, které v cíli už jsou.</li>
@@ -196,6 +199,9 @@
 <li><b>{{verify-copy}}</b> každou kopii znovu přečte a porovná s originálem. Trvá to asi dvakrát déle a vyplatí se u disku nebo kabelu, kterému nevěříte.</li>
 <li data-os="windows"><b>{{copy-security}}</b> přenese vlastníka a přístupová práva, a to mezi místními disky a sdílenými složkami. Bez této volby dostane kopie práva adresáře, do kterého přijde.</li>
 </ul>
+
+<h3 id="clipboard">Přes schránku</h3>
+<p>{{key:clip-copy}} nebo {{key:clip-cut}} vloží označené soubory do schránky a {{key:clip-paste}} je zkopíruje nebo přesune do adresáře, kde právě jste. Schránka je společná se systémem: soubory zkopírované v programu <span data-os="linux">Dolphin nebo Soubory</span><span data-os="windows">Průzkumník</span><span data-os="mac">Finder</span> vložíte tady a naopak.</p>
 
 <h3 id="conflicts">Když soubor už existuje</h3>
 <p>Program se zeptá. Ukáže oba soubory s velikostí a datem, řekne, který je novější a který větší, a u místních obrázků a textů přidá i náhled.</p>
@@ -244,9 +250,10 @@
 <h2>Vytváření a mazání</h2>
 <h3 id="make-dir">{{cmd-make-dir}}</h3>
 <p>{{key:make-dir}} se zeptá na název. <code>2026/spring</code> vytvoří jeden adresář uvnitř druhého, <code>draft|final</code> vytvoří dva vedle sebe.</p>
+<p>{{key:new-file}} vytvoří prázdný textový soubor a otevře ho v editoru. <b>{{cmd-create-link|plain}}</b> vytvoří ve druhém panelu <span data-os="linux mac">symbolický odkaz</span><span data-os="windows">zástupce</span>.</p>
 <h3 id="trash">{{cmd-delete}}</h3>
 <p>{{key:delete}} přesune soubory do <span data-os="linux mac">koše</span><span data-os="windows">koše</span>. {{key:delete-permanent}} je smaže natrvalo. Obojí se nejdřív zeptá, pokud v nastavení nevypnete volbu <b>{{confirm-delete}}</b>. Smazání odkazu se nikdy nedotkne toho, kam odkaz vede. Pokud je uvnitř adresáře, který mažete natrvalo, připojený jiný disk, program se před smazáním jeho obsahu zeptá.</p>
-<p>Když chcete soubor z <span data-os="linux mac">koše</span><span data-os="windows">koše</span> vrátit, použijte nástroje systému; samotný program na to příkaz nemá.</p>
+<p><b>{{menu-commands}} › {{cmd-trash-can|plain}}</b> <span data-os="linux windows">ukáže, co bylo smazáno. <b>{{trash-restore}}</b> vrátí vybrané soubory tam, kde byly, ale nikdy nepřepíše to, co tam je teď.</span><span data-os="mac">otevře koš ve Finderu, kde lze soubory vrátit zpět.</span></p>
 <aside class="warn"><p>Servery a archivy koš nemají, takže tam {{key:delete}} maže natrvalo. <span data-os="windows">Nemají ho ani síťové disky a vyměnitelná zařízení, jako jsou flash disky. Tam se program zeptá vždy, i když je potvrzování vypnuté.</span> Dialog řekne, která z obou možností nastane.</p></aside>
 </section>
 
@@ -290,6 +297,9 @@
 <tr><td><code>[h]</code> <code>[m]</code> <code>[s]</code></td><td>hodiny, minuty, sekundy</td><td>18 05 09</td></tr>
 <tr><td><code>[Y-M-D]</code></td><td>několik najednou, také <code>[YMD]</code></td><td>2026-07-14</td></tr>
 <tr><td><code>[d]</code> <code>[t]</code></td><td>celé datum, celý čas</td><td>2026-07-14 18-05-09</td></tr>
+<tr><td><code>[=taken]</code> <code>[=taken:Y-M-D_h-m]</code></td><td>kdy fotka vznikla; části jako výše</td><td>2026-07-14 2026-07-14_18-05</td></tr>
+<tr><td><code>[=camera]</code> <code>[=width]</code> <code>[=height]</code></td><td>fotoaparát a rozměry fotky</td><td>Pixel 8 4080 3072</td></tr>
+<tr><td><code>[=artist]</code> <code>[=title]</code> <code>[=album]</code> <code>[=track]</code> <code>[=year]</code></td><td>interpret, název, album, číslo a rok skladby</td><td>Nina Sky – Blue – Rain – 07 – 2019</td></tr>
 <tr><td><code>[U]</code> <code>[L]</code></td><td>odtud dál velká písmena, malá písmena</td><td><code>[U][N]</code>: SUMMER PARTY</td></tr>
 <tr><td><code>[F]</code></td><td>odtud dál velké první písmeno každého slova</td><td><code>[F][N]</code>: Summer Party</td></tr>
 <tr><td><code>[n]</code></td><td>odtud dál písmena beze změny</td><td><code>[U][N1-6][n][N7-]</code>: SUMMER party</td></tr>
@@ -335,6 +345,8 @@
 <tr><td><kbd>F7</kbd>, <kbd>F3</kbd></td><td>{{find}}, {{find-next}}; i šestnáctkové bajty</td></tr>
 <tr><td><kbd data-os="linux windows">Ctrl+G</kbd><kbd data-os="mac">⌘G</kbd></td><td>{{go-to-place}} místo v procentech nebo určitý bajt</td></tr>
 <tr><td><kbd data-os="linux windows">Ctrl+A</kbd><kbd data-os="mac">⌘A</kbd> <kbd data-os="linux windows">Ctrl+C</kbd><kbd data-os="mac">⌘C</kbd></td><td>vybrat vše, kopírovat; myší lze vybírat celé řádky</td></tr>
+<tr><td><kbd>+</kbd> <kbd>-</kbd> <kbd>0</kbd> <kbd>F</kbd></td><td>obrázek zvětšit, zmenšit, ukázat ve skutečné velikosti, přizpůsobit oknu</td></tr>
+<tr><td><kbd>R</kbd>, <kbd>L</kbd></td><td>otočit obrázek doprava, doleva</td></tr>
 <tr><td><kbd>N</kbd>, <kbd>P</kbd></td><td>další a předchozí soubor v adresáři</td></tr>
 <tr><td><kbd>F4</kbd></td><td>upravit soubor</td></tr>
 <tr><td><kbd>Esc</kbd></td><td>zavřít</td></tr>
@@ -347,7 +359,7 @@
 
 <h3 id="edit">{{cmd-edit}}</h3>
 <p>{{key:edit}} otevře soubor ve vašem editoru. Vybrat si ho můžete v <a href="#settings-operations">nastavení</a>; jinak se použije ten z proměnných <code>VISUAL</code> nebo <code>EDITOR</code>, případně výchozí program pro daný soubor.</p>
-<p>Soubor na serveru se nejdřív zkopíruje do tohoto počítače. Když ho v editoru uložíte, program si toho všimne a nabídne tlačítko <b>{{upload}}</b>. Soubor z archivu takto vrátit nejde; zpráva vám řekne, kde je změněná kopie, abyste ji mohli do archivu zkopírovat sami. Pokud mezitím soubor na serveru změnil někdo jiný, program se před jeho nahrazením zeptá. Při ukončení vám připomene změny, které jste nenahráli zpět.</p>
+<p>Soubor ze serveru nebo z archivu se nejprve zkopíruje do tohoto počítače. Když ho v editoru uložíte, program si toho všimne a nabídne uložení zpět. Pokud ho mezitím změnil někdo jiný, program se před přepsáním zeptá, a při ukončení připomene změny, které se zpět neuložily.</p>
 
 <h3 id="compare-files">{{cmd-compare-content|plain}}</h3>
 <p>Označte dva soubory v jednom panelu, nebo v každém panelu postavte kurzor na jeden, a stiskněte {{key:compare-content}}. Texty se ukážou vedle sebe se zvýrazněnými změněnými slovy, jiné soubory a texty nad 32 MB bajt po bajtu.</p>
@@ -358,7 +370,7 @@
 <li><kbd data-os="linux windows">Ctrl+F</kbd><kbd data-os="mac">⌘F</kbd> hledá text v obou souborech, <kbd>F3</kbd> najde další výskyt.</li>
 <li><kbd>F2</kbd> načte soubory znovu, například když jste jeden upravili.</li>
 </ul>
-<p>Okno rozdíly jen ukazuje. Když chcete něco změnit, upravte soubory.</p>
+<p>Šipky v liště, nebo <kbd data-os="linux windows">Alt+←</kbd><kbd data-os="mac">⌥←</kbd> a <kbd data-os="linux windows">Alt+→</kbd><kbd data-os="mac">⌥→</kbd>, přenesou aktuální rozdíl do druhého souboru. Dvojitým kliknutím řádek upravíte. <kbd data-os="linux windows">Ctrl+Z</kbd><kbd data-os="mac">⌘Z</kbd> vrátí změnu a <kbd data-os="linux windows">Ctrl+S</kbd><kbd data-os="mac">⌘S</kbd> uloží oba soubory.</p>
 </section>
 
 <section id="search">
@@ -421,6 +433,7 @@
 <li><b>{{mask}}</b>: jen některé soubory, například <code>* | *.tmp; cache\</code>.</li>
 </ul>
 <p>Data se smějí lišit o dvě sekundy, protože některé disky je přesněji neukládají. Mazané soubory jdou do koše, dokud je zaškrtnutá volba <b>{{sync-trash}}</b>. Soubor, který se od porovnání změnil, zůstane beze změny. Program si nepamatuje předchozí stav: když soubor na jedné straně chybí, nemůže vědět, jestli jste ho tam smazali, nebo tady přidali. Pokud je jedna strana prázdná a na druhé by se mazalo, dotaz před spuštěním vás na to upozorní.</p>
+<p>Kteroukoli stranou může být i archiv, který program umí měnit. <b>{{sync-presets}}</b> si pamatuje adresáře a volby pod jménem a <b>{{pause}}</b> porovnávání nebo přenos na chvíli zastaví.</p>
 </section>
 
 <section id="archives">
@@ -430,24 +443,24 @@
 <thead><tr><th>Formát</th><th>Otevřít a rozbalit</th><th>Vytvořit</th><th>Změnit</th><th>Heslo</th></tr></thead>
 <tbody>
 <tr><td>ZIP</td><td>ano</td><td>ano</td><td>ano</td><td>ano</td></tr>
-<tr><td>7z</td><td>ano</td><td>ano</td><td>ne</td><td>ano, skryje i názvy</td></tr>
-<tr><td>tar, tar.gz, tar.bz2, tar.xz, tar.zst</td><td>ano</td><td>ano</td><td>ne</td><td>ne</td></tr>
+<tr><td>7z</td><td>ano</td><td>ano</td><td>ano</td><td>ano, skryje i názvy</td></tr>
+<tr><td>tar, tar.gz, tar.bz2, tar.xz, tar.zst</td><td>ano</td><td>ano</td><td>ano</td><td>ne</td></tr>
 <tr><td>gz, bz2, xz, zst (jediný soubor)</td><td>ano</td><td>ne</td><td>ne</td><td>ne</td></tr>
 <tr><td>RAR</td><td>ano</td><td>ne</td><td>ne</td><td>ano, k otevření</td></tr>
 </tbody>
 </table>
-<p>Archivy se poznají podle přípony. Dokumenty, které jsou uvnitř soubory ZIP, například <code>.docx</code>, se otevřou ve svém programu.</p>
+<p>Archivy se poznají podle přípony. Dokumenty, které jsou uvnitř soubory ZIP, například <code>.docx</code>, se otevřou ve svém programu. {{key:package-contents}} je otevře jako archiv, stejně jako programy, které se samy rozbalují. Z archivu v několika dílech otevřete první (<code>.001</code>, <code>.part1.rar</code>), u děleného ZIPu poslední, <code>.zip</code>.</p>
 
 <h3 id="pack">{{cmd-pack|plain}}</h3>
-<p>{{key:pack}} sbalí označené soubory do druhého panelu. Vyberte formát, kompresi v rozmezí <b>{{level-store}}</b> až <b>{{level-best}}</b> a u formátů ZIP a 7z i heslo (AES-256). <b>{{pack-each}}</b> vytvoří jeden archiv pro každou položku. <b>{{pack-move}}</b> odstraní originály, jakmile je archiv hotový. Originály, které se mezitím změnily nebo se je nepodařilo sbalit, zůstanou.</p>
+<p>{{key:pack}} sbalí označené soubory do druhého panelu. Vyberte formát, kompresi v rozmezí <b>{{level-store}}</b> až <b>{{level-best}}</b> a u formátů ZIP a 7z i heslo (AES-256). <b>{{pack-each}}</b> vytvoří jeden archiv pro každou položku. <b>{{pack-move}}</b> odstraní originály, jakmile je archiv hotový. Originály, které se mezitím změnily nebo se je nepodařilo sbalit, zůstanou. <b>{{pack-volume|plain}}</b> vytvoří několik souborů omezené velikosti.</p>
 <aside class="warn"><p>V archivu ZIP s heslem je chráněný jen obsah; názvy souborů si může přečíst kdokoli. Jsou-li tajné i názvy, zvolte 7z.</p></aside>
 
-<h3 id="zip-change">Změna archivu ZIP</h3>
-<p>Do otevřeného archivu ZIP kopírujte soubory klávesou {{key:copy}}, nebo je v něm mažte klávesou {{key:delete}}. Archiv se pokaždé zapíše znovu a starý nahradí, až když je úplný, takže musí být místo pro oba.</p>
+<h3 id="zip-change">Změny v archivu</h3>
+<p>V otevřeném ZIPu, 7z nebo taru pracujete jako v adresáři: soubory do něj kopírujete pomocí {{key:copy}}, mažete pomocí {{key:delete}}, přejmenováváte, vytváříte adresáře a upravujete soubory. Archiv se pokaždé zapíše znovu a starý nahradí až ve chvíli, kdy je celý, takže musí být místo pro oba.</p>
 
 <h3 id="unpack">{{cmd-unpack|plain}}</h3>
 <p>{{key:unpack}} rozbalí celé archivy, aniž byste je otevírali, i několik najednou, když je označíte. <b>{{unpack-own-dir}}</b> udrží jejich obsah odděleně. {{key:test-archive}} jen ověří, že archivy nejsou poškozené.</p>
-<p>Pokud jsou názvy ze starého archivu ZIP nečitelné, byl sbalen se znakovou sadou jiné země. Program předpokládá tu, která je obvyklá pro jazyk, ve kterém běží, takže může pomoci jazyk přepnout.</p>
+<p>Pokud jsou jména ze starého ZIPu nečitelná, byla zabalena s abecedou jiné země. Archiv otevřete a správnou vyberte přes <b>{{menu-files}} › {{cmd-archive-names|plain}}</b>.</p>
 </section>
 
 <section id="tools">
@@ -501,6 +514,7 @@
 <li><b>{{host|plain}}</b> přijme i celou adresu, například <code>sftp://joe@files.example.com:2222/srv</code>. Program ji rozebere do správných polí.</li>
 <li><b>{{connection-folder|plain}}</b> třídí připojení do složek a podsložek.</li>
 <li><b>{{remote-dir|plain}}</b> a <b>{{local-dir|plain}}</b> se otevřou po připojení, místní ve druhém panelu.</li>
+<li><b>{{proxy|plain}}</b> vede připojení přes proxy SOCKS5 nebo HTTP. Některé servery vás poznají podle certifikátu: <b>{{tls-certificate|plain}}</b> přijme soubor PEM, ve kterém je certifikát i jeho soukromý klíč.</li>
 </ul>
 
 <h3 id="protocols">Který protokol?</h3>
@@ -514,9 +528,11 @@
 <tr><td>FTP</td><td><strong>ne</strong></td><td>pokud to server umí</td><td>naváže, pokud to server umí</td></tr>
 <tr><td>WebDAV</td><td>ano, kromě WebDAV (HTTP)</td><td>jen Nextcloud a ownCloud</td><td>stahování naváže, nahrávání začne znovu</td></tr>
 <tr><td>S3</td><td>ano, kromě S3 (HTTP)</td><td>ne, nahrané soubory dostanou aktuální čas</td><td>stahování naváže, nahrávání začne znovu</td></tr>
+<tr><td>Google Drive</td><td>ano</td><td>ano</td><td>stahování naváže, nahrávání začne znovu</td></tr>
+<tr><td>OneDrive</td><td>ano</td><td>ano</td><td>stahování naváže, nahrávání začne znovu</td></tr>
 </tbody>
 </table>
-<p>Na S3 a Nextcloud se velké soubory posílají po částech. Krátký výpadek pak stojí jen jednu část, ne celý soubor.</p>
+<p>Na S3, Nextcloud, Google Drive a OneDrive se velké soubory posílají po částech. Krátký výpadek pak stojí jen jednu část, ne celý soubor.</p>
 
 <h3 id="ssh">SFTP a SCP</h3>
 <p>Oba běží přes SSH, obvyklý způsob správy linuxových serverů. SCP je pro servery, které dovolí přihlášení, ale nemají SFTP.</p>
@@ -535,6 +551,7 @@
 <h3 id="ftp">FTP a FTPS</h3>
 <p>Obyčejné FTP posílá heslo i soubory tak, že si je cestou může kdokoli přečíst. Používejte ho, jen když není nic jiného. Běžná je explicitní varianta FTPS; implicitní patří ke starším serverům a používá port 990.</p>
 <p>Volbu <b>{{ftp-passive}}</b> nechte zapnutou, ledaže nejde vypsat adresáře. <b>{{ftp-ascii}}</b> převádí konce řádků v souborech jako <code>.txt</code>, <code>.html</code> a <code>.php</code>; obvykle to nechcete.</p>
+<p>I FTP může vést přes SSH server, stačí vyplnit <b>{{jump-host|plain}}</b>. <b>{{menu-net}} › {{cmd-server-command|plain}}</b> pošle serveru libovolný příkaz, například <code>SITE HELP</code>, a ukáže odpověď.</p>
 
 <h3 id="webdav">WebDAV a Nextcloud</h3>
 <p>Kromě serveru potřebujete cestu na něm. U Nextcloudu je to <code>remote.php/dav/files/</code> a za tím vaše uživatelské jméno. Nejsnazší je zkopírovat adresu WebDAV z nastavení na stránce se soubory do pole <b>{{host|plain}}</b>.</p>
@@ -543,6 +560,87 @@
 <h3 id="s3">S3 a kompatibilní úložiště</h3>
 <p>Uživatel je ID přístupového klíče a heslo je tajný klíč. Když necháte pole <b>{{s3-bucket|plain}}</b> prázdné, uvidíte všechny buckety; klíč, který smí jen k jednomu z nich, tu potřebuje jeho název. U jiných služeb než Amazon zadejte jako server jejich adresu. Pokud se bucket nenajde, zkuste přepnout volbu <b>{{s3-bucket-in-host}}</b>.</p>
 <p>S3 nemá skutečné adresáře, jen názvy s lomítky. Přejmenování adresáře proto každý soubor v něm zkopíruje a smaže, což chvíli trvá. Buckety zde nejde vytvářet ani mazat.</p>
+
+<h3 id="google-drive">Google Drive</h3>
+<p>Google pustí program k vašim souborům, jen když je program zaregistrovaný. Té registraci se říká klient. Vytvoříte si vlastního, jen pro sebe: je to zdarma a stačí to udělat jednou. Pak se v prohlížeči přihlásíte na stránce Googlu. Ultimate Commander vaše heslo ke Googlu nikdy neuvidí.</p>
+<p>Stránky Googlu se ukazují v jazyce vašeho účtu. Zde jsou anglické názvy; uvidíte je, když na konec adresy přidáte <code>?hl=en</code>. Google tyto stránky občas mění, něco proto může vypadat trochu jinak.</p>
+<p><b>První část: vytvoření klienta a zapnutí přístupu k souborům</b></p>
+<ol>
+<li>V prohlížeči otevřete <a href="https://console.cloud.google.com/auth/overview/personal">console.cloud.google.com/auth/overview/personal</a>. Nastavíte tím osobní režim, který je určený přesně k tomuto účelu. Podívejte se vpravo nahoře na obrázek účtu: musí to být účet, jehož soubory chcete vidět. Žádný jiný se později nepřihlásí.</li>
+<li>Jste-li tu poprvé, Google se zeptá na zemi a na souhlas s podmínkami Google Cloud. Platební kartu zadávat nemusíte.</li>
+<li>V poli <b>Personal mode project</b> zvolte <b>Create a new project</b>. Projekt můžete pojmenovat <code>Ultimate Commander</code>.</li>
+<li>Jako <b>Application type</b> zvolte <b>Desktop app</b>. Volbu <b>Use this client for an AI-powered agent</b> nechte vypnutou.</li>
+<li>Odsouhlaste podmínky a stiskněte <b>Continue</b>. Okno <b>OAuth client created</b> ukáže <b>Client ID</b> a <b>Client secret</b>. Obojí si zkopírujte, nebo stiskněte <b>Download JSON</b> a najděte je v tom souboru. Tajný kód se už nikdy neukáže celý.</li>
+<li>Otevřete <a href="https://console.cloud.google.com/apis/library/drive.googleapis.com">console.cloud.google.com/apis/library/drive.googleapis.com</a>. Je to stránka <b>Google Drive API</b>. Nahoře na stránce musí být vybraný projekt ze třetího kroku; pokud je tam jiný, klikněte na jeho název a změňte ho.</li>
+<li>Stiskněte <b>Enable</b>. Pokud místo toho vidíte <b>Manage</b>, přístup už zapnutý je. Bez tohoto kroku se sice přihlásíte, ale žádné soubory neuvidíte.</li>
+</ol>
+<p><b>Druhá část: připojení</b></p>
+<ol>
+<li>V Ultimate Commanderu stiskněte {{key:connections}} a potom <b>{{connection-new|plain}}</b>. Jako protokol zvolte <b>Google Drive</b>.</li>
+<li>ID klienta vložte do pole <b>{{cloud-client-id|plain}}</b>; končí na <code>.apps.googleusercontent.com</code>. Tajný kód vložte do pole <b>{{cloud-client-secret|plain}}</b>. Stiskněte <b>{{save}}</b> a potom <b>{{connect}}</b>.</li>
+<li>Otevře se prohlížeč. Vyberte stejný účet jako předtím a dovolte Ultimate Commanderu soubory zobrazovat, upravovat, vytvářet a mazat. Pokud je u toho zaškrtávací políčko, zaškrtněte ho.</li>
+<li>Stránka oznámí, že jste přihlášeni, a panel ukáže vaše soubory. Příště se už program na nic neptá.</li>
+</ol>
+<aside class="tip"><p>Povolení k souborům se ukládá do šifrovaného souboru s připojeními. Kdykoli ho můžete odvolat na <a href="https://myaccount.google.com/connections">myaccount.google.com/connections</a>.</p></aside>
+<p><b>Jiná cesta: pro více účtů, nebo když se osobní režim nenabízí</b></p>
+<ol>
+<li>Otevřete <a href="https://console.cloud.google.com/auth/overview">console.cloud.google.com/auth/overview</a>, v seznamu projektů nahoře vytvořte nový projekt a stiskněte <b>Get started</b>.</li>
+<li>Vyplňte <b>App name</b> a <b>User support email</b>. V části <b>Audience</b> zvolte <b>External</b>. Do <b>Contact Information</b> zadejte svůj e-mail, odsouhlaste pravidla a stiskněte <b>Create</b>.</li>
+<li>Na stránce <b>Audience</b> stiskněte <b>Publish app</b> a potvrďte to. Jako <b>Publishing status</b> musí být <b>In production</b>. Dokud je tam <b>Testing</b>, museli byste se každých sedm dní přihlašovat znovu.</li>
+<li>Na stránce <b>Clients</b> stiskněte <b>Create client</b>, zvolte <b>Desktop app</b> a stiskněte <b>Create</b>. Zkopírujte si ID klienta a tajný kód.</li>
+<li>Zapněte pro tento projekt <b>Google Drive API</b>, stejně jako v posledních dvou krocích první části.</li>
+<li>Pokračujte druhou částí. Při přihlášení Google upozorní, že aplikaci neověřil. Je to ta, kterou jste si právě vytvořili, takže můžete pokračovat: <b>Advanced</b> a potom <b>Go to Ultimate Commander (unsafe)</b>.</li>
+</ol>
+<p>Patří-li účet firmě nebo škole, možná musí přístup nejdřív povolit její správce.</p>
+<p><b>V čem je Google Drive jiný</b></p>
+<ul>
+<li>Dokumenty, tabulky a prezentace Googlu nemají vlastní soubor. Ukazují se jako <code>.docx</code>, <code>.xlsx</code> a <code>.pptx</code>, nákresy jako <code>.pdf</code>, a Google takový soubor vyrobí, když je kopírujete nebo prohlížíte, nejvýš do 10 MB. Souborem je přepsat nejde. Formuláře a další druhy jdou otevřít jen v prohlížeči.</li>
+<li>V jednom adresáři může být víc souborů stejného jména. Pak je rozliší značka ve složených závorkách, například <code>zpráva {1a2b3c4d}.txt</code>. Lomítko v názvu se ukazuje jako podobný znak <code>∕</code>.</li>
+<li>Všechno, co smažete, jde do koše Google Drive, i když použijete {{key:delete-permanent}}. Místo zabírá, dokud koš na webu nevysypete.</li>
+<li>Uvidíte <b>Můj disk</b>. Sdílené disky a soubory z <b>Sdíleno se mnou</b> se zatím neukazují, na webu si ale můžete jejich zástupce přidat na Můj disk a otevřít ho.</li>
+<li>Práva a vlastníci se neukazují a sdílení se nastavuje na webu. Soubor, který přepíšete, zůstane sdílený a zachová si starší verze.</li>
+</ul>
+<p><b>Když něco nefunguje</b></p>
+<ul>
+<li><b>„Google Drive API has not been used in project … or it is disabled“</b>: proveďte poslední dva kroky první části. Po zapnutí pár minut počkejte.</li>
+<li><b>client_user_mismatch</b>: přihlásili jste se k jinému účtu, než který klienta vytvořil.</li>
+<li><b>invalid_client</b> nebo zpráva o tajném kódu (client secret): zkopírujte ID i kód znovu. Pokud už kód nemáte, otevřete stránku <b>Clients</b>, klikněte na klienta a stiskněte <b>Add secret</b>.</li>
+<li>Musíte se přihlašovat každý týden: klient vznikl tou jinou cestou a jeho stav je pořád <b>Testing</b>. Stiskněte <b>Publish app</b> a přihlaste se ještě jednou.</li>
+</ul>
+
+<h3 id="onedrive">OneDrive</h3>
+<p>I Microsoft chce, aby byl každý program zaregistrovaný. Vlastní registraci vytvoříte jednou a pak se přihlásíte v prohlížeči. Ultimate Commander vaše heslo k Microsoftu nikdy neuvidí.</p>
+<p><b>Pracovní nebo školní účet</b> jde často použít rovnou, správce ale mohl registrace zakázat; pak ho o ni požádejte. <b>Osobní účet</b> potřebuje nejdřív adresář (directory). Dostanete ho s bezplatným účtem Azure na <a href="https://azure.microsoft.com/free">azure.microsoft.com/free</a>. Microsoft chce telefonní číslo a platební kartu, aby ověřil, kdo jste; samotná registrace nic nestojí.</p>
+<p><b>První část: registrace programu</b></p>
+<ol>
+<li>Přihlaste se na <a href="https://entra.microsoft.com">entra.microsoft.com</a>. V nabídce vlevo otevřete <b>Entra ID</b> › <b>App registrations</b> a stiskněte <b>New registration</b>. Pokud stránka píše, že aplikace už nejde vytvářet mimo adresář (directory), chybí vám ještě účet Azure z předchozího odstavce.</li>
+<li>Jako <b>Name</b> zadejte <code>Ultimate Commander</code>.</li>
+<li>V části <b>Supported account types</b> zvolte <b>Any Entra ID Tenant + Personal Microsoft accounts</b>. Pole Redirect URI nechte prázdné a stiskněte <b>Register</b>.</li>
+<li>Objeví se stránka <b>Overview</b>. Zkopírujte si <b>Application (client) ID</b>. Nic víc program nepotřebuje, žádný tajný kód nevytvářejte.</li>
+<li>V nabídce registrace otevřete <b>Manage</b> › <b>Authentication</b> a stiskněte <b>Add Redirect URI</b>, ve starším vzhledu <b>Add a platform</b>. Zvolte <b>Mobile and desktop applications</b>, ne <b>Web</b>.</li>
+<li>Do <b>Custom redirect URIs</b> zadejte přesně <code>http://localhost</code>, bez portu a bez lomítka na konci. Stiskněte <b>Configure</b>.</li>
+<li>Žádná oprávnění přidávat nemusíte. O přístup k souborům program požádá, až se budete přihlašovat.</li>
+</ol>
+<p><b>Druhá část: připojení</b></p>
+<ol>
+<li>V Ultimate Commanderu stiskněte {{key:connections}} a potom <b>{{connection-new|plain}}</b>. Jako protokol zvolte <b>OneDrive</b>.</li>
+<li>ID vložte do pole <b>{{cloud-client-id|plain}}</b> a pole <b>{{cloud-tenant|plain}}</b> nechte prázdné. Vyplňte ho, jen když jste zvolili jiné typy účtů: pro <b>Single tenant only</b> zadejte <b>Directory (tenant) ID</b> ze stránky <b>Overview</b>, pro <b>Personal accounts only</b> slovo <code>consumers</code>.</li>
+<li>Stiskněte <b>{{save}}</b> a potom <b>{{connect}}</b>. V prohlížeči vyberte účet a stiskněte <b>Accept</b>. Panel pak ukáže vaše soubory a příště se program už na nic neptá.</li>
+</ol>
+<p><b>V čem je OneDrive jiný</b></p>
+<ul>
+<li>Názvy nesmějí obsahovat žádný ze znaků <code>" * : &lt; &gt; ? / \ |</code> a velká a malá písmena se nerozlišují.</li>
+<li>Všechno, co smažete, jde do koše OneDrive, i když použijete {{key:delete-permanent}}.</li>
+<li>Adresáře, které s vámi sdílí někdo jiný, a poznámkové bloky OneNote v seznamu jsou, otevřít je ale jde jen na webu.</li>
+<li>Povolení můžete odvolat na <a href="https://account.microsoft.com/privacy/app-access">account.microsoft.com/privacy/app-access</a>, u pracovního účtu na <a href="https://myapps.microsoft.com">myapps.microsoft.com</a>.</li>
+</ul>
+<p><b>Když něco nefunguje</b></p>
+<ul>
+<li>Zpráva o <b>redirect_uri</b>, nebo <b>AADSTS7000218</b> o chybějícím tajném kódu: zkontrolujte, že <code>http://localhost</code> patří pod <b>Mobile and desktop applications</b> a je napsané přesně takto.</li>
+<li><b>AADSTS50194</b>, aplikace není pro více tenantů (multi-tenant): zadejte v připojení <b>Directory (tenant) ID</b>.</li>
+<li><b>unauthorized_client</b>, klient není povolený pro osobní účty (consumers): registrace osobní účty nedovoluje. Nejsnazší je vytvořit novou se správnými typy účtů.</li>
+<li><b>Need admin approval</b>: ve vaší organizaci smí nové programy povolit jen správce. Pošlete mu ID aplikace.</li>
+</ul>
 
 <h3 id="import">Import a export</h3>
 <p><b>{{menu-net}} › {{cmd-import|plain}}</b> převezme připojení z jiných programů:</p>
@@ -570,7 +668,6 @@
 <table>
 <thead><tr><th>Příkaz</th><th>{{profile-native}}</th></tr></thead>
 <tbody>
-<tr><td>{{cmd-copy}}, {{cmd-move}}</td><td><kbd data-os="linux windows">Ctrl+C</kbd><kbd data-os="mac">⌘C</kbd>, <kbd data-os="linux windows">Ctrl+X</kbd><kbd data-os="mac">⌘X</kbd> (dialog otevřou hned, nic se nevkládá)</td></tr>
 <tr><td>{{cmd-rename-inline}}, {{cmd-refresh}}</td><td><kbd>F2</kbd>, <kbd>F5</kbd></td></tr>
 <tr><td>{{cmd-search|plain}}</td><td><kbd data-os="linux windows">Ctrl+F</kbd><kbd data-os="mac">⌘F</kbd></td></tr>
 <tr><td>{{cmd-make-dir}}</td><td><kbd data-os="linux windows">Ctrl+Shift+N</kbd><kbd data-os="mac">⇧⌘N</kbd></td></tr>
@@ -599,6 +696,11 @@
 
 <h3 id="settings-connections">{{page-connections}}</h3>
 <p>Kdy připojení zamknout, kolik sekund čekat na server a kolikrát to po přerušení spojení zkusit znovu.</p>
+
+<h3 id="settings-plugins">{{page-plugins}}</h3>
+<p>{{plugins-help}}</p>
+<p>Plugin rozbalte někam, kde zůstane, tlačítkem <b>{{plugin-add}}</b> vyberte jeho soubor <code>.wcx</code> nebo <code>.wcx64</code> a zkontrolujte přípony, které má otevírat. Soubory s jinou příponou nabídne pluginům {{key1:package-contents}}.</p>
+<p data-os="linux mac">{{plugins-wine}}</p>
 
 <h3 id="settings-updates">{{cmd-check-updates}}</h3>
 <p><b>{{menu-help}} › {{cmd-check-updates}}</b> se zeptá GitHubu a ukáže, co se změnilo ve všech verzích od té vaší. Nic se nestahuje ani neinstaluje; tlačítko otevře stránku, kde je nová verze ke stažení.</p>
@@ -636,18 +738,24 @@
 <tr><td>{{cmd-go-root}}</td><td>{{key:go-root}}</td></tr>
 <tr><td>{{cmd-open-in-left}}</td><td>{{key:open-in-left}}</td></tr>
 <tr><td>{{cmd-open-in-right}}</td><td>{{key:open-in-right}}</td></tr>
+<tr><td>{{cmd-open-in-new-tab}}</td><td>{{key:open-in-new-tab}}</td></tr>
 <tr><td>{{cmd-volumes-left}}</td><td>{{key:volumes-left}}</td></tr>
 <tr><td>{{cmd-volumes-right}}</td><td>{{key:volumes-right}}</td></tr>
 <tr><td>{{cmd-toggle-select}}</td><td>{{key:toggle-select}}</td></tr>
 <tr><td>{{cmd-toggle-select-size}}</td><td>{{key:toggle-select-size}}</td></tr>
 <tr><td>{{cmd-select-up}}</td><td>{{key:select-up}}</td></tr>
 <tr><td>{{cmd-select-down}}</td><td>{{key:select-down}}</td></tr>
+<tr><td>{{cmd-select-page-up}}</td><td>{{key:select-page-up}}</td></tr>
+<tr><td>{{cmd-select-page-down}}</td><td>{{key:select-page-down}}</td></tr>
+<tr><td>{{cmd-select-home}}</td><td>{{key:select-home}}</td></tr>
+<tr><td>{{cmd-select-end}}</td><td>{{key:select-end}}</td></tr>
 <tr><td>{{cmd-next-tab}}</td><td>{{key:next-tab}}</td></tr>
 <tr><td>{{cmd-prev-tab}}</td><td>{{key:prev-tab}}</td></tr>
 <tr><td>{{cmd-command-line}}</td><td>{{key:command-line}}</td></tr>
 <tr><td>{{cmd-insert-name}}</td><td>{{key:insert-name}}</td></tr>
 <tr><td>{{cmd-insert-path}}</td><td>{{key:insert-path}}</td></tr>
 <tr><td>{{cmd-main-menu}}</td><td>{{key:main-menu}}</td></tr>
+<tr><td>{{cmd-context-menu}}</td><td>{{key:context-menu}}</td></tr>
 </tbody>
 </table>
 
@@ -657,12 +765,19 @@
 <tbody>
 <tr><td>{{cmd-view}}</td><td>{{key:view}}</td></tr>
 <tr><td>{{cmd-edit}}</td><td>{{key:edit}}</td></tr>
+<tr><td>{{cmd-new-file}}</td><td>{{key:new-file}}</td></tr>
 <tr><td>{{cmd-copy}}</td><td>{{key:copy}}</td></tr>
 <tr><td>{{cmd-move}}</td><td>{{key:move}}</td></tr>
 <tr><td>{{cmd-rename-inline}}</td><td>{{key:rename-inline}}</td></tr>
 <tr><td>{{cmd-make-dir}}</td><td>{{key:make-dir}}</td></tr>
 <tr><td>{{cmd-delete}}</td><td>{{key:delete}}</td></tr>
 <tr><td>{{cmd-delete-permanent}}</td><td>{{key:delete-permanent}}</td></tr>
+<tr><td>{{cmd-clip-copy}}</td><td>{{key:clip-copy}}</td></tr>
+<tr><td>{{cmd-clip-cut}}</td><td>{{key:clip-cut}}</td></tr>
+<tr><td>{{cmd-clip-paste}}</td><td>{{key:clip-paste}}</td></tr>
+<tr><td>{{cmd-copy-here}}</td><td>{{key:copy-here}}</td></tr>
+<tr><td>{{cmd-create-link|plain}}</td><td>{{key:create-link}}</td></tr>
+<tr><td>{{cmd-open-with|plain}}</td><td>{{key:open-with}}</td></tr>
 <tr data-os="linux mac"><td>{{cmd-permissions|plain}}</td><td>{{key:properties}}</td></tr>
 <tr data-os="windows"><td>{{cmd-attributes|plain}}</td><td>{{key:permissions}}</td></tr>
 <tr data-os="windows"><td>{{cmd-properties|plain}}</td><td>{{key:properties}}</td></tr>
@@ -671,6 +786,7 @@
 <tr><td>{{cmd-pack|plain}}</td><td>{{key:pack}}</td></tr>
 <tr><td>{{cmd-unpack|plain}}</td><td>{{key:unpack}}</td></tr>
 <tr><td>{{cmd-test-archive}}</td><td>{{key:test-archive}}</td></tr>
+<tr><td>{{cmd-archive-names}}</td><td>{{key:archive-names}}</td></tr>
 <tr><td>{{cmd-split-file|plain}}</td><td>{{key:split-file}}</td></tr>
 <tr><td>{{cmd-combine-files|plain}}</td><td>{{key:combine-files}}</td></tr>
 <tr><td>{{cmd-checksum|plain}}</td><td>{{key:checksum}}</td></tr>
@@ -690,8 +806,17 @@
 <tr><td>{{cmd-unselect-all}}</td><td>{{key:unselect-all}}</td></tr>
 <tr><td>{{cmd-invert-selection}}</td><td>{{key:invert-selection}}</td></tr>
 <tr><td>{{cmd-select-same-ext}}</td><td>{{key:select-same-ext}}</td></tr>
+<tr><td>{{cmd-unselect-same-ext}}</td><td>{{key:unselect-same-ext}}</td></tr>
+<tr><td>{{cmd-select-same-name}}</td><td>{{key:select-same-name}}</td></tr>
+<tr><td>{{cmd-select-files}}</td><td>{{key:select-files}}</td></tr>
+<tr><td>{{cmd-select-dirs}}</td><td>{{key:select-dirs}}</td></tr>
+<tr><td>{{cmd-next-marked}}</td><td>{{key:next-marked}}</td></tr>
+<tr><td>{{cmd-prev-marked}}</td><td>{{key:prev-marked}}</td></tr>
 <tr><td>{{cmd-save-selection}}</td><td>{{key:save-selection}}</td></tr>
 <tr><td>{{cmd-restore-selection}}</td><td>{{key:restore-selection}}</td></tr>
+<tr><td>{{cmd-selection-to-file|plain}}</td><td>{{key:selection-to-file}}</td></tr>
+<tr><td>{{cmd-selection-from-file|plain}}</td><td>{{key:selection-from-file}}</td></tr>
+<tr><td>{{cmd-selection-from-clip}}</td><td>{{key:selection-from-clip}}</td></tr>
 <tr><td>{{cmd-compare-dirs}}</td><td>{{key:compare-dirs}}</td></tr>
 <tr><td>{{cmd-copy-names}}</td><td>{{key:copy-names}}</td></tr>
 <tr><td>{{cmd-copy-paths}}</td><td>{{key:copy-paths}}</td></tr>
@@ -713,8 +838,10 @@
 <tr><td>{{cmd-history-back}}</td><td>{{key:history-back}}</td></tr>
 <tr><td>{{cmd-history-forward}}</td><td>{{key:history-forward}}</td></tr>
 <tr><td>{{cmd-edit-path}}</td><td>{{key:edit-path}}</td></tr>
+<tr><td>{{cmd-trash-can|plain}}</td><td>{{key:trash-can}}</td></tr>
 <tr><td>{{cmd-swap-panels}}</td><td>{{key:swap-panels}}</td></tr>
 <tr><td>{{cmd-same-path}}</td><td>{{key:same-path}}</td></tr>
+<tr><td>{{cmd-sync-browsing}}</td><td>{{key:sync-browsing}}</td></tr>
 </tbody>
 </table>
 
@@ -724,6 +851,7 @@
 <tbody>
 <tr><td>{{cmd-connections|plain}}</td><td>{{key:connections}}</td></tr>
 <tr><td>{{cmd-disconnect}}</td><td>{{key:disconnect}}</td></tr>
+<tr><td>{{cmd-server-command|plain}}</td><td>{{key:server-command}}</td></tr>
 <tr data-os="windows"><td>{{cmd-map-drive|plain}}</td><td>{{key:map-drive}}</td></tr>
 <tr><td>{{cmd-import|plain}}</td><td>{{key:import}}</td></tr>
 </tbody>
@@ -735,8 +863,11 @@
 <tbody>
 <tr><td>{{cmd-view-brief}}</td><td>{{key:view-brief}}</td></tr>
 <tr><td>{{cmd-view-full}}</td><td>{{key:view-full}}</td></tr>
+<tr><td>{{cmd-view-thumbs}}</td><td>{{key:view-thumbs}}</td></tr>
+<tr><td>{{cmd-tree-panel}}</td><td>{{key:tree-panel}}</td></tr>
 <tr><td>{{cmd-quick-view}}</td><td>{{key:quick-view}}</td></tr>
 <tr><td>{{cmd-branch-view}}</td><td>{{key:branch-view}}</td></tr>
+<tr><td>{{cmd-branch-marked}}</td><td>{{key:branch-marked}}</td></tr>
 <tr><td>{{cmd-toggle-hidden}}</td><td>{{key:toggle-hidden}}</td></tr>
 <tr><td>{{cmd-only-marked}}</td><td>{{key:only-marked}}</td></tr>
 <tr><td>{{cmd-quick-filter}}</td><td>{{key:quick-filter}}</td></tr>
@@ -748,6 +879,8 @@
 <tr><td>{{cmd-sort-reverse}}</td><td>{{key:sort-reverse}}</td></tr>
 <tr><td>{{cmd-new-tab}}</td><td>{{key:new-tab}}</td></tr>
 <tr><td>{{cmd-close-tab}}</td><td>{{key:close-tab}}</td></tr>
+<tr><td>{{cmd-close-all-tabs}}</td><td>{{key:close-all-tabs}}</td></tr>
+<tr><td>{{cmd-tab-list}}</td><td>{{key:tab-list}}</td></tr>
 <tr><td>{{cmd-refresh}}</td><td>{{key:refresh}}</td></tr>
 </tbody>
 </table>
@@ -772,8 +905,7 @@
 <ul>
 <li><strong>Pluginy</strong> nefungují. Mnohé, kvůli čemu si je lidé instalují, je už uvnitř: SFTP, WebDAV, S3, 7z a kontrolní součty.</li>
 <li>Není tu <strong>upravitelná lišta tlačítek</strong>, uživatelské menu ani vlastní sloupce.</li>
-<li>Není tu <strong>zobrazení miniatur</strong>; na obrázky použijte {{key:quick-view}}.</li>
-<li>Měnit lze jen archivy ZIP. U ostatních formátů archiv rozbalte a znovu sbalte.</li>
+<li>Archivy RAR lze jen číst. ZIP, 7z a tar lze i měnit.</li>
 <li>{{key:edit-path}} upravuje cestu. Kolik místa soubory zabírají, ukáže <b>{{cmd-occupied-space|plain}}</b>, nebo {{key:toggle-select-size}} na adresáři.</li>
 <li>Příkazový řádek neukazuje výstup; {{key:terminal}} otevře terminál.</li>
 <li>S3, WebDAV a všechny ostatní servery jsou v jednom seznamu, {{key:connections}}.</li>

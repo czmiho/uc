@@ -5,11 +5,13 @@
 //! and everything can be undone.
 
 mod check;
+mod data;
 mod exec;
 mod mask;
 mod spec;
 
 pub use check::{Preview, Status, is_case_insensitive, preview};
+pub use data::{Data, Field};
 pub use exec::{
     Failure, History, Record, Step, Undone, exchanged, execute, final_names, plan, undo,
 };

@@ -21,7 +21,21 @@ env:
   CARGO_TERM_COLOR: always
 
 jobs:
+  # Programs for Windows that the packages for Linux run in Wine.
+  plugin-host:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v7
+      - run: packaging/windows/plugin-host.ps1
+        shell: pwsh
+      - uses: actions/upload-artifact@v7
+        with:
+          name: plugin-host
+          path: target/plugin-host/*.exe
+          if-no-files-found: error
+
   linux:
+    needs: plugin-host
     runs-on: ubuntu-latest
     # The packages run on systems with glibc 2.35 or newer. The image stays when
     # GitHub retires the runner of the same name.
@@ -44,6 +58,10 @@ jobs:
           echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
       - run: rustup toolchain install
       - run: cargo build --profile dist --locked -p uc-app
+      - uses: actions/download-artifact@v8
+        with:
+          name: plugin-host
+          path: target/plugin-host
       - run: packaging/linux/packages.sh
       - uses: actions/upload-artifact@v7
         with:
@@ -118,6 +136,8 @@ jobs:
       - uses: actions/download-artifact@v8
         with:
           path: packages
+          # Not the helpers for plugins, they are in the packages.
+          pattern: "{linux,windows,macos}"
           merge-multiple: true
       - name: Draft of the release
         env:

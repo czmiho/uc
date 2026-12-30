@@ -1,13 +1,18 @@
-//! Remote file systems: SFTP and SCP over SSH, FTP and FTPS, S3, WebDAV.
+//! Remote file systems: SFTP and SCP over SSH, FTP and FTPS, S3, WebDAV,
+//! Google Drive and OneDrive.
 //!
 //! The protocols are driven by one small tokio runtime; everything outside
 //! sees only the blocking [`uc_core::Vfs`] trait.
 
+mod cloud;
 mod ftp;
+mod gdrive;
 mod http;
 mod known_hosts;
 mod listing;
 mod names;
+mod oauth;
+mod onedrive;
 mod prompt;
 pub mod releases;
 mod s3;
@@ -17,9 +22,10 @@ mod sigv4;
 mod ssh;
 mod ssh_config;
 mod tls;
+mod way;
 mod webdav;
 
-pub use prompt::{Ask, AskKind, Field, HostCheck, HostKind, Prompter};
+pub use prompt::{Ask, AskKind, Browse, Field, HostCheck, HostKind, Prompter};
 pub use ssh::ssh_command;
 
 use std::{future::Future, path::PathBuf, sync::Arc, sync::LazyLock, time::Duration};
@@ -40,6 +46,10 @@ pub(crate) fn block<F: Future>(f: F) -> F::Output {
     RUNTIME.block_on(f)
 }
 
+pub(crate) fn spawn(f: impl Future<Output = ()> + Send + 'static) {
+    RUNTIME.spawn(f);
+}
+
 #[derive(Debug, Clone)]
 pub struct NetOptions {
     /// `~/.ssh/known_hosts`; accepted server keys are added here.
@@ -50,6 +60,10 @@ pub struct NetOptions {
     pub trusted_certificates: Option<PathBuf>,
     pub timeout: Duration,
     pub keepalive: Duration,
+    /// The browser shows it after signing in to a cloud.
+    pub signed_in: String,
+    /// For tests: this server stands for all servers of the clouds.
+    pub cloud_server: Option<String>,
 }
 
 impl Default for NetOptions {
@@ -61,6 +75,8 @@ impl Default for NetOptions {
             trusted_certificates: Some(uc_core::config::config_dir().join("certificates")),
             timeout: Duration::from_secs(20),
             keepalive: Duration::from_secs(15),
+            signed_in: "You are signed in. This page can be closed.".into(),
+            cloud_server: None,
         }
     }
 }
@@ -84,7 +100,14 @@ pub(crate) fn rename_over(
     let stamp = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |d| d.as_nanos());
-    let old = to.parent().unwrap_or_else(|| v.root()).join(format!(".uc-part-old-{stamp:x}"));
+    // Documents of Google cannot be without their extension.
+    let name = to.file_name().unwrap_or_default();
+    let ext = match uc_core::vfs::split_extension(&name.to_string_lossy()).1 {
+        e if e.is_empty() => e,
+        e => format!(".{e}"),
+    };
+    let dir = to.parent().unwrap_or_else(|| v.root());
+    let old = dir.join(format!(".uc-part-old-{stamp:x}{ext}"));
     rename(to, &old)?;
     if let Err(mut e) = rename(from, to) {
         if rename(&old, to).is_err() {
@@ -111,7 +134,7 @@ pub fn connect(
             d => format!("{}/{}", home.trim_end_matches('/'), d.trim_start_matches("~/")),
         })
     };
-    if c.jump.is_some() && !c.protocol.is_ssh() {
+    if c.jump.is_some() && !c.protocol.is_ssh() && !c.protocol.is_ftp() {
         // Connecting directly could reveal the password to a network the user
         // wanted to avoid.
         let what = format!("{} through an SSH jump host", c.protocol.name());
@@ -137,6 +160,12 @@ pub fn connect(
         Protocol::WebDav | Protocol::WebDavHttp => {
             let (v, home) = webdav::WebDavVfs::connect(c, options, prompter)?;
             (Arc::new(v), start(home))
+        }
+        Protocol::GoogleDrive => {
+            (Arc::new(gdrive::DriveVfs::connect(c, options, prompter)?), start("/".into()))
+        }
+        Protocol::OneDrive => {
+            (Arc::new(onedrive::OneDriveVfs::connect(c, options, prompter)?), start("/".into()))
         }
     })
 }

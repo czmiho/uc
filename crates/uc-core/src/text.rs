@@ -113,6 +113,79 @@ impl TextEncoding {
     }
 }
 
+/// A text file that is changed by lines. What is not touched stays as it was,
+/// to the last byte.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TextFile {
+    encoding: TextEncoding,
+    bom: bool,
+    /// With their ends.
+    lines: Vec<String>,
+}
+
+impl TextFile {
+    /// `None` when some bytes mean nothing in the encoding and would be lost.
+    pub fn new(bytes: &[u8], encoding: TextEncoding) -> Option<Self> {
+        let text = encoding.decode(bytes);
+        if encoding.encode(&text).as_deref() != Some(bytes) {
+            return None;
+        }
+        let (bom, text) = match text.strip_prefix('\u{feff}') {
+            Some(t) => (true, t),
+            None => (false, &*text),
+        };
+        Some(Self {
+            encoding,
+            bom,
+            lines: text.split_inclusive('\n').map(str::to_string).collect(),
+        })
+    }
+
+    /// Without the byte order mark.
+    pub fn text(&self) -> String {
+        self.lines.concat()
+    }
+
+    pub fn lines(&self, range: std::ops::Range<usize>) -> &[String] {
+        &self.lines[range]
+    }
+
+    /// The new lines get the line ends usual in this file.
+    pub fn replace(&mut self, range: std::ops::Range<usize>, new: &[String]) {
+        let end = |l: &str| match l {
+            l if l.ends_with("\r\n") => "\r\n",
+            l if l.ends_with('\n') => "\n",
+            _ => "",
+        };
+        let usual = self.lines.first().or(new.first()).map_or("", |l| end(l));
+        let usual = if usual.is_empty() { "\n" } else { usual };
+        let new = new.iter().map(|l| match end(l) {
+            "" => l.clone(),
+            e => format!("{}{usual}", &l[..l.len() - e.len()]),
+        });
+        let new: Vec<_> = new.collect();
+        let after = range.start + new.len();
+        self.lines.splice(range.clone(), new);
+        // Only the last line may be without an end.
+        let last = self.lines.len().saturating_sub(1);
+        for i in [range.start.wrapping_sub(1), after.wrapping_sub(1)] {
+            if i < last && end(&self.lines[i]).is_empty() {
+                self.lines[i] += usual;
+            }
+        }
+    }
+
+    /// `None` when the encoding has no such characters.
+    pub fn bytes(&self) -> Option<Vec<u8>> {
+        let bom = if self.bom { "\u{feff}" } else { "" };
+        self.encoding.encode(&format!("{bom}{}", self.text()))
+    }
+
+    pub fn encoding(&self) -> TextEncoding {
+        self.encoding
+    }
+}
+
 /// Heuristic for "show as text or as hex".
 pub fn looks_binary(sample: &[u8]) -> bool {
     if TextEncoding::detect(sample).unit() == 2 {
@@ -125,6 +198,34 @@ pub fn looks_binary(sample: &[u8]) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn lines_are_carried_over() {
+        let new = |s: &str| TextFile::new(s.as_bytes(), TextEncoding::Utf8).unwrap();
+        let lines = |l: &[&str]| l.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        let mut t = new("\u{feff}a\r\nb\nc");
+        assert_eq!(t.bytes().unwrap(), "\u{feff}a\r\nb\nc".as_bytes());
+        assert_eq!(t.text(), "a\r\nb\nc");
+        t.replace(1..2, &lines(&["x\n", "y"]));
+        assert_eq!(t.text(), "a\r\nx\r\ny\r\nc");
+        // Behind the last line, which had no end, and there is one now.
+        t.replace(4..4, &lines(&["d\n"]));
+        assert_eq!(t.text(), "a\r\nx\r\ny\r\nc\r\nd\r\n");
+        t.replace(3..5, &lines(&["z"]));
+        assert_eq!(t.text(), "a\r\nx\r\ny\r\nz");
+        t.replace(0..4, &[]);
+        assert_eq!(t.text(), "");
+        t.replace(0..0, &lines(&["one\r\n", "two"]));
+        assert_eq!(t.text(), "one\r\ntwo");
+
+        assert!(TextFile::new(b"a\xff", TextEncoding::Utf8).is_none());
+        let mut t = TextFile::new(b"\x9e\n", TextEncoding::Windows1250).unwrap();
+        assert_eq!(t.text(), "ž\n");
+        t.replace(0..0, &lines(&["ř\n"]));
+        assert_eq!(t.bytes().unwrap(), b"\xf8\n\x9e\n");
+        t.replace(0..0, &lines(&["中\n"]));
+        assert!(t.bytes().is_none());
+    }
 
     #[test]
     fn nfd_equals_nfc() {
