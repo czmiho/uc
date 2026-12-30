@@ -22,6 +22,8 @@ use macos as system;
 mod windows;
 #[cfg(windows)]
 use windows as system;
+#[cfg(windows)]
+pub use windows::show_while_dragging;
 
 /// Files of one kind share a picture.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]

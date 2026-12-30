@@ -177,6 +177,27 @@ impl Fixture {
         .unwrap();
     }
 
+    /// Where a file is drawn.
+    fn row(&self, side: usize, name: &str, cx: &mut TestAppContext) -> Point<Pixels> {
+        let i = self.names(side, cx).iter().position(|x| x == name).unwrap() + 1;
+        let width = cx.update_window(self.main, |_, w, _| w.viewport_size().width).unwrap();
+        point(width * (0.5 * side as f32) + px(100.), px(153. + 20. * i as f32))
+    }
+
+    fn drag(&self, from: Point<Pixels>, to: Point<Pixels>, cx: &mut TestAppContext) {
+        cx.update_window(self.main, |_, w, cx| {
+            w.render_frame(cx);
+            w.pointer_down(from, MouseButton::Left, cx);
+            for at in [from + point(px(6.), px(0.)), from + point(px(9.), px(0.)), to, to] {
+                w.pointer_move(at, Some(MouseButton::Left), cx);
+                w.render_frame(cx);
+            }
+            w.pointer_up(to, MouseButton::Left, cx);
+        })
+        .unwrap();
+        cx.run_until_parked();
+    }
+
     fn focus_side(&self, side: usize, cx: &mut TestAppContext) {
         cx.update_window(self.main, |_, w, cx| {
             self.app.update(cx, |a, cx| a.focus_side(side, w, cx))
@@ -1450,22 +1471,8 @@ fn odd_moments_are_explained(cx: &mut TestAppContext) {
     // Dropped on a directory of the same panel, from a row that is not marked.
     f.focus(0, "a.txt", cx);
     f.keys(main, "insert", cx);
-    let row = |n: &str, f: &Fixture, cx: &mut TestAppContext| {
-        let i = f.names(0, cx).iter().position(|x| x == n).unwrap() + 1;
-        point(px(100.), px(153. + 20. * i as f32))
-    };
-    let (from, to) = (row("b.txt", &f, cx), row("sub", &f, cx));
-    cx.update_window(main, |_, w, cx| {
-        w.render_frame(cx);
-        w.pointer_down(from, MouseButton::Left, cx);
-        for at in [from + point(px(6.), px(0.)), from + point(px(9.), px(0.)), to, to] {
-            w.pointer_move(at, Some(MouseButton::Left), cx);
-            w.render_frame(cx);
-        }
-        w.pointer_up(to, MouseButton::Left, cx);
-    })
-    .unwrap();
-    cx.run_until_parked();
+    let (from, to) = (f.row(0, "b.txt", cx), f.row(0, "sub", cx));
+    f.drag(from, to, cx);
     f.keys(main, "enter", cx);
     f.until(cx, "the dropped file", |f, _| f.read("left/sub/b.txt") == "bbb");
     assert!(!f.path("left/sub/a.txt").exists());
@@ -1601,4 +1608,84 @@ fn a_file_is_chosen_in_the_dialog_of_the_system(cx: &mut TestAppContext) {
         f.until(cx, "the answer", |_, _| got.borrow().is_some());
         assert_eq!(got.take(), Some(want));
     }
+}
+
+/// Between panels, archives and other programs.
+#[gpui_kit::test]
+fn drags_files_everywhere(cx: &mut TestAppContext) {
+    use crate::pane::DraggedFiles;
+    let mut f = Fixture::new(cx);
+    let main = f.main;
+    f.focus(0, "sub", cx);
+    f.run(Command::Pack, cx);
+    f.keys(main, "enter", cx);
+    f.until(cx, "the archive", |f, cx| f.names(1, cx) == ["sub.zip"]);
+    f.focus(1, "sub.zip", cx);
+    f.keys(main, "enter", cx);
+    f.until(cx, "the content", |f, cx| f.names(1, cx) == ["sub"]);
+    let below = point(px(0.), px(200.));
+
+    // Dropped by another program when the keyboard was used last.
+    let (outside, at) = (f.path("config/new.txt"), f.row(1, "sub", cx) + below);
+    std::fs::write(&outside, "new").unwrap();
+    cx.update_window(main, |_, w, cx| {
+        w.render_frame(cx);
+        let paths = ExternalPaths([outside].into_iter().collect());
+        for e in [
+            FileDropEvent::Entered { position: at, paths },
+            FileDropEvent::Pending { position: at },
+            FileDropEvent::Submit { position: at },
+        ] {
+            w.dispatch_event(PlatformInput::FileDrop(e), cx);
+            w.render_frame(cx);
+        }
+    })
+    .unwrap();
+    f.until(cx, "the question", |f, cx| f.has(main, "to", cx));
+    f.keys(main, "enter", cx);
+    f.until(cx, "the new file", |f, cx| f.names(1, cx) == ["sub", "new.txt"]);
+
+    // Out of the archive.
+    let (from, to) = (f.row(1, "new.txt", cx), f.row(0, "b.txt", cx) + below);
+    f.drag(from, to, cx);
+    f.keys(main, "enter", cx);
+    f.until(cx, "the unpacked file", |f, cx| f.names(0, cx).contains(&"new.txt".into()));
+    assert_eq!(f.read("left/new.txt"), "new");
+
+    // Other programs get files of the disk, but nothing from an archive.
+    let given = |side: usize, f: &Fixture, cx: &mut TestAppContext| {
+        let d = DraggedFiles { side, label: String::new(), single: None };
+        cx.update(|cx| d.local(f.app.read(cx)))
+    };
+    f.focus(1, "new.txt", cx);
+    assert_eq!(given(1, &f, cx), None);
+    f.focus(0, "sub", cx);
+    assert_eq!(given(0, &f, cx), Some(vec![(f.path("left/sub"), true)]));
+
+    // All files marked with the left button go, and a click unmarks them.
+    cx.update(|cx| f.app.update(cx, |a, _| a.config.mark_with = uc_core::config::MarkButton::Left));
+    f.focus(0, "a.txt", cx);
+    f.keys(main, "insert insert", cx);
+    let marked = |f: &Fixture, cx: &mut TestAppContext| {
+        cx.update(|cx| f.app.read(cx).panel(0).selected_count())
+    };
+    let (from, to) = (f.row(0, "a.txt", cx), f.row(0, "sub", cx));
+    f.drag(from, to, cx);
+    assert_eq!(marked(&f, cx), 2);
+    assert_eq!(given(0, &f, cx).map(|l| l.len()), Some(2));
+    f.keys(main, "enter", cx);
+    f.until(cx, "both files", |f, _| {
+        ["a.txt", "b.txt"].iter().all(|n| f.path(&format!("left/sub/{n}")).exists())
+    });
+    f.until(cx, "the end", |f, cx| cx.update(|cx| f.app.read(cx).jobs.active() == 0));
+    f.focus(0, "a.txt", cx);
+    f.keys(main, "insert insert", cx);
+    let at = f.row(0, "a.txt", cx);
+    cx.update_window(main, |_, w, cx| {
+        w.render_frame(cx);
+        w.pointer_down(at, MouseButton::Left, cx);
+        w.pointer_up(at, MouseButton::Left, cx);
+    })
+    .unwrap();
+    assert_eq!(marked(&f, cx), 0);
 }

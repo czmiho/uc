@@ -21,7 +21,8 @@ uc-vault.workspace = true
 uc-import.workspace = true
 uc-archive.workspace = true
 uc-i18n.workspace = true
-gpui-kit = "1.1"
+# GPUI Fast drags files to other programs on Windows, too.
+gpui-kit = { version = "1.1", default-features = false, features = ["gpui-fast", "component", "assets", "x11"] }
 async-channel = "2"
 image = { version = "0.25", default-features = false }
 jiff.workspace = true
@@ -32,4 +33,4 @@ syntect = { version = "5", default-features = false, features = ["parsing", "def
 two-face = { version = "0.4", default-features = false, features = ["syntect-fancy"] }
 
 [dev-dependencies]
-gpui-kit = { version = "1.1", features = ["test-support"] }
+gpui-kit = { version = "1.1", default-features = false, features = ["test-support"] }

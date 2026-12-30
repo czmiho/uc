@@ -2,12 +2,15 @@
 
 use super::{Kind, Picture, extension};
 use crate::volumes::VolumeKind;
-use std::{ffi::OsStr, mem::size_of, os::windows::ffi::OsStrExt, path::Path, ptr::null_mut};
+use std::{
+    cell::RefCell, ffi::OsStr, mem::size_of, os::windows::ffi::OsStrExt, path::Path, ptr::null_mut,
+};
 use uc_core::FileEntry;
 use windows_sys::Win32::{
+    Foundation::{HWND, LPARAM, LRESULT, POINT, SIZE, WPARAM},
     Graphics::Gdi::{
-        BI_RGB, BITMAP, BITMAPINFO, BITMAPINFOHEADER, DIB_RGB_COLORS, DeleteObject, GetDC,
-        GetDIBits, GetObjectW, HBITMAP, ReleaseDC,
+        BI_RGB, BITMAP, BITMAPINFO, BITMAPINFOHEADER, CreateDIBSection, DIB_RGB_COLORS,
+        DeleteObject, GetDC, GetDIBits, GetObjectW, HBITMAP, ReleaseDC,
     },
     Storage::FileSystem::{
         FILE_ATTRIBUTE_DIRECTORY, FILE_ATTRIBUTE_NORMAL, FILE_ATTRIBUTE_READONLY,
@@ -15,12 +18,16 @@ use windows_sys::Win32::{
     },
     System::Com::{COINIT_APARTMENTTHREADED, CoInitializeEx, CoUninitialize},
     UI::{
+        Input::KeyboardAndMouse::GetCapture,
         Shell::{
-            SHFILEINFOW, SHGFI_ICON, SHGFI_SMALLICON, SHGFI_USEFILEATTRIBUTES, SHGSI_ICON,
+            DefSubclassProc, RemoveWindowSubclass, SHDRAGIMAGE, SHFILEINFOW, SHGFI_FLAGS,
+            SHGFI_ICON, SHGFI_LARGEICON, SHGFI_SMALLICON, SHGFI_USEFILEATTRIBUTES, SHGSI_ICON,
             SHGSI_SMALLICON, SHGetFileInfoW, SHGetStockIconInfo, SHSTOCKICONID, SHSTOCKICONINFO,
-            SIID_DRIVENET,
+            SIID_DRIVENET, SetWindowSubclass,
         },
-        WindowsAndMessaging::{DestroyIcon, GetIconInfo, HICON, ICONINFO},
+        WindowsAndMessaging::{
+            DestroyIcon, GetIconInfo, HICON, ICONINFO, RegisterWindowMessageW, WM_NCDESTROY,
+        },
     },
 };
 
@@ -51,15 +58,110 @@ impl Source {
     }
 
     pub fn picture(&self, kind: &Kind) -> Option<Picture> {
-        let (name, attributes) = match kind {
-            Kind::Directory => ("folder".into(), FILE_ATTRIBUTE_DIRECTORY),
-            Kind::Executable => ("a.exe".into(), FILE_ATTRIBUTE_NORMAL),
-            Kind::Type(t) => (format!("a.{t}").into(), FILE_ATTRIBUTE_NORMAL),
-            // A server that does not answer would hold up all other icons.
-            Kind::Volume(VolumeKind::Network, _) => return stock_icon(SIID_DRIVENET),
-            Kind::Own(p) | Kind::Volume(_, p) => (p.as_os_str().to_owned(), 0),
+        picture(kind, SHGFI_SMALLICON)
+    }
+}
+
+/// `size` is one of the flags of the shell.
+fn picture(kind: &Kind, size: SHGFI_FLAGS) -> Option<Picture> {
+    let (name, attributes) = match kind {
+        Kind::Directory => ("folder".into(), FILE_ATTRIBUTE_DIRECTORY),
+        Kind::Executable => ("a.exe".into(), FILE_ATTRIBUTE_NORMAL),
+        Kind::Type(t) => (format!("a.{t}").into(), FILE_ATTRIBUTE_NORMAL),
+        // A server that does not answer would hold up all other icons.
+        Kind::Volume(VolumeKind::Network, _) => return stock_icon(SIID_DRIVENET),
+        Kind::Own(p) | Kind::Volume(_, p) => (p.as_os_str().to_owned(), 0),
+    };
+    shell_icon(&name, attributes, size)
+}
+
+thread_local! {
+    static DRAGGED: RefCell<Option<Picture>> = const { RefCell::new(None) };
+}
+
+/// The picture at the mouse while files are dragged to other programs. Windows
+/// asks the window with the mouse for it, and shows an empty frame when it gets
+/// no answer.
+pub fn show_while_dragging(kind: &Kind) {
+    DRAGGED.set(picture(kind, SHGFI_LARGEICON));
+    // SAFETY: the window belongs to this thread; without one it is null, which
+    // is refused. The function lives as long as the program.
+    unsafe { SetWindowSubclass(GetCapture(), Some(answer), 1, 0) };
+}
+
+unsafe extern "system" fn answer(
+    window: HWND,
+    message: u32,
+    w: WPARAM,
+    l: LPARAM,
+    _: usize,
+    _: usize,
+) -> LRESULT {
+    thread_local! {
+        // SAFETY: the name ends with zero.
+        static WANTED: u32 = unsafe {
+            RegisterWindowMessageW(windows_sys::core::w!("ShellGetDragImage"))
         };
-        shell_icon(&name, attributes)
+    }
+    // SAFETY: the shell passes a structure to be filled in with this message.
+    unsafe {
+        if message == WANTED.with(|m| *m)
+            && l != 0
+            && let Some(image) = DRAGGED.take().and_then(|p| drag_image(&p))
+        {
+            *(l as *mut SHDRAGIMAGE) = image;
+            return 1;
+        }
+        if message == WM_NCDESTROY {
+            RemoveWindowSubclass(window, Some(answer), 1);
+        }
+        DefSubclassProc(window, message, w, l)
+    }
+}
+
+/// The bitmap belongs to the caller.
+fn drag_image(p: &Picture) -> Option<SHDRAGIMAGE> {
+    let Picture::Pixels { width, height, data } = p else { return None };
+    let (cx, cy) = (*width as i32, *height as i32);
+    // SAFETY: the bitmap has room for all pixels, which `bits` has counted.
+    let bitmap = unsafe {
+        let mut to = null_mut();
+        let b =
+            CreateDIBSection(null_mut(), &layout(cx, cy), DIB_RGB_COLORS, &mut to, null_mut(), 0);
+        if b.is_null() || to.is_null() {
+            return None;
+        }
+        let to = std::slice::from_raw_parts_mut(to.cast::<u8>(), data.len());
+        for (to, from) in to.as_chunks_mut::<4>().0.iter_mut().zip(data.as_chunks::<4>().0) {
+            // Colours have to be multiplied by the alpha.
+            let a = u16::from(from[3]);
+            *to = from.map(|c| (u16::from(c) * a / 255) as u8);
+            to[3] = from[3];
+        }
+        b
+    };
+    Some(SHDRAGIMAGE {
+        sizeDragImage: SIZE { cx, cy },
+        // The mouse is below the picture, as in Explorer.
+        ptOffset: POINT { x: cx / 2, y: cy },
+        hbmpDragImage: bitmap,
+        crColorKey: u32::MAX,
+    })
+}
+
+/// Rows of 32-bit pixels, the first one at the top.
+fn layout(width: i32, height: i32) -> BITMAPINFO {
+    BITMAPINFO {
+        bmiHeader: BITMAPINFOHEADER {
+            biSize: size_of::<BITMAPINFOHEADER>() as u32,
+            biWidth: width,
+            biHeight: -height,
+            biPlanes: 1,
+            biBitCount: 32,
+            biCompression: BI_RGB,
+            ..Default::default()
+        },
+        ..Default::default()
     }
 }
 
@@ -78,7 +180,7 @@ fn stock_icon(id: SHSTOCKICONID) -> Option<Picture> {
 }
 
 /// Without attributes the file itself is asked.
-fn shell_icon(name: &OsStr, attributes: u32) -> Option<Picture> {
+fn shell_icon(name: &OsStr, attributes: u32, size: SHGFI_FLAGS) -> Option<Picture> {
     let name: Vec<u16> = name.encode_wide().chain([0]).collect();
     let by_name = if attributes == 0 { 0 } else { SHGFI_USEFILEATTRIBUTES };
     // SAFETY: the buffers outlive the calls and the icon is released once.
@@ -90,7 +192,7 @@ fn shell_icon(name: &OsStr, attributes: u32) -> Option<Picture> {
             attributes,
             &mut info,
             size_of::<SHFILEINFOW>() as u32,
-            SHGFI_ICON | SHGFI_SMALLICON | by_name,
+            SHGFI_ICON | size | by_name,
         );
         let picture = if ok != 0 && !info.hIcon.is_null() {
             let p = pixels(info.hIcon);
@@ -143,17 +245,7 @@ unsafe fn bits(bitmap: HBITMAP) -> Option<(u32, u32, Vec<u8>)> {
             return None;
         }
         let mut data = vec![0u8; b.bmWidth as usize * b.bmHeight as usize * 4];
-        let mut head: BITMAPINFO = std::mem::zeroed();
-        head.bmiHeader = BITMAPINFOHEADER {
-            biSize: size_of::<BITMAPINFOHEADER>() as u32,
-            biWidth: b.bmWidth,
-            // Negative: the first row is at the top.
-            biHeight: -b.bmHeight,
-            biPlanes: 1,
-            biBitCount: 32,
-            biCompression: BI_RGB,
-            ..std::mem::zeroed()
-        };
+        let mut head = layout(b.bmWidth, b.bmHeight);
         let dc = GetDC(null_mut());
         let rows = GetDIBits(
             dc,
@@ -166,5 +258,53 @@ unsafe fn bits(bitmap: HBITMAP) -> Option<(u32, u32, Vec<u8>)> {
         );
         ReleaseDC(null_mut(), dc);
         (rows == b.bmHeight).then_some((b.bmWidth as u32, b.bmHeight as u32, data))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use windows_sys::Win32::UI::{
+        Input::KeyboardAndMouse::SetCapture,
+        WindowsAndMessaging::{CreateWindowExW, DestroyWindow, SendMessageW, WS_POPUP},
+    };
+
+    /// As the shell does it when files leave the window.
+    #[test]
+    fn answers_with_a_picture_for_dragging() {
+        use windows_sys::core::w;
+        // SAFETY: the window and the bitmap are ours and are released once.
+        unsafe {
+            let none = null_mut();
+            let window = CreateWindowExW(
+                0,
+                w!("STATIC"),
+                w!(""),
+                WS_POPUP,
+                0,
+                0,
+                9,
+                9,
+                none,
+                none,
+                none,
+                null_mut(),
+            );
+            assert!(!window.is_null());
+            SetCapture(window);
+            let message = RegisterWindowMessageW(w!("ShellGetDragImage"));
+            let mut image = SHDRAGIMAGE::default();
+            let mut ask = || SendMessageW(window, message, 0, (&raw mut image) as LPARAM);
+            assert_eq!(ask(), 0);
+            show_while_dragging(&Kind::Type("txt".into()));
+            assert_eq!(ask(), 1);
+            // It is given away only once.
+            assert_eq!(ask(), 0);
+            let (w, h, data) = bits(image.hbmpDragImage).unwrap();
+            assert_eq!((w as i32, h as i32), (image.sizeDragImage.cx, image.sizeDragImage.cy));
+            assert!(w >= 32 && data.iter().skip(3).step_by(4).any(|a| *a == 255));
+            DeleteObject(image.hbmpDragImage);
+            DestroyWindow(window);
+        }
     }
 }

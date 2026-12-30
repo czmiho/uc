@@ -6,7 +6,7 @@ use crate::{
     menus::{TOOLS, command_icon},
     prelude::*,
 };
-use std::{ops::Range, time::Duration};
+use std::{ops::Range, path::PathBuf, time::Duration};
 use uc_core::{
     FileEntry, FileKind, VfsPath, format,
     keymap::{Chord, Command},
@@ -24,12 +24,12 @@ const ATTR: Pixels = px(88.);
 /// Holding the right button this long opens the context menu.
 const HOLD: Duration = Duration::from_millis(500);
 
-/// Files being dragged to the other panel.
-struct DraggedFiles {
-    side: usize,
-    label: String,
+/// Files being dragged to the other panel or to another program.
+pub struct DraggedFiles {
+    pub side: usize,
+    pub label: String,
     /// The one under the mouse when it is not among the marked ones.
-    single: Option<VfsPath>,
+    pub single: Option<VfsPath>,
 }
 
 impl DraggedFiles {
@@ -38,6 +38,30 @@ impl DraggedFiles {
             Some(one) => p.visible().filter(|e| e.path == *one).cloned().collect(),
             None => p.targets(),
         }
+    }
+
+    /// Of the file that the mouse has taken.
+    #[cfg(windows)]
+    fn show_picture(&self, a: &Commander) {
+        use uc_io::icons::{Icons, show_while_dragging};
+        let p = a.panel(self.side);
+        let e = match &self.single {
+            Some(one) => p.visible().find(|e| e.path == *one),
+            None => p.current(),
+        };
+        if let Some(e) = e {
+            let local = a.place(self.side).0.local_path(&e.path);
+            show_while_dragging(&Icons::load(false).kind(e, local.as_deref()));
+        }
+    }
+
+    /// For other programs, which take only files that are on a disk. The other
+    /// value tells directories.
+    pub fn local(&self, a: &Commander) -> Option<Vec<(PathBuf, bool)>> {
+        let vfs = a.place(self.side).0;
+        let one = |e: FileEntry| Some((vfs.local_path(&e.path)?, e.meta.kind.is_dir_like()));
+        let all: Option<Vec<_>> = self.items(a.panel(self.side)).into_iter().map(one).collect();
+        all.filter(|l| !l.is_empty())
     }
 }
 
@@ -121,13 +145,28 @@ impl Commander {
             s.anchor = i;
         } else {
             s.anchor = i;
-            if left && e.click_count == 1 {
+            // All marked files may be about to be dragged.
+            let marked = matches!(p.row(i), Some(Row::Entry(e)) if p.is_selected(e));
+            if left && e.click_count == 1 && !marked {
                 p.clear_selection();
             }
         }
         self.focus_side(side, window, cx);
         if e.click_count == 2 {
             self.open_current(false, window, cx);
+        }
+    }
+
+    /// The button is up again and nothing was dragged.
+    fn row_click(&mut self, side: usize, e: &ClickEvent, cx: &mut Context<Self>) {
+        let m = e.modifiers();
+        if self.marks_with_left()
+            && !m.shift
+            && !m.secondary(cx)
+            && self.sides[side].rename.is_none()
+        {
+            self.panel_mut(side).clear_selection();
+            cx.notify();
         }
     }
 
@@ -285,6 +324,7 @@ impl Commander {
                 .child(text)
         };
         let dim = if selected { c.selected } else { c.dim };
+        let this = cx.weak_entity();
         Some(
             h_flex()
                 .id(("row", i))
@@ -330,6 +370,13 @@ impl Commander {
                     let l = d.label.clone();
                     cx.new(|_| DragLabel(l))
                 })
+                .external_drag_payload(move |d: &DraggedFiles, _, cx| {
+                    let files = this.read_with(cx, |a, _| d.local(a)).ok()??;
+                    #[cfg(windows)]
+                    let _ = this.read_with(cx, |a, _| d.show_picture(a));
+                    Some(ExternalDragPayload::Files(FileDragPaths::new(files)))
+                })
+                .on_click(cx.listener(move |a, e, _, cx| a.row_click(side, e, cx)))
                 .when_some(into, |d, to| {
                     let into = to.clone();
                     d.drag_over::<DraggedFiles>(move |s, _, _, _| s.bg(c.active))

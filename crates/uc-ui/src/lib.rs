@@ -118,8 +118,10 @@ pub fn run() {
             Some([x, y, w, h]) if w > 300. && h > 200. => {
                 let b = Bounds { origin: point(px(x), px(y)), size: size(px(w), px(h)) };
                 // The display may be gone or smaller now.
-                let shown = cx.displays().iter().any(|d| d.bounds().contains(&b.center()));
-                if shown { WindowBounds::Windowed(b) } else { centered(w, h, cx) }
+                match cx.displays().iter().find(|d| d.bounds().contains(&b.center())) {
+                    Some(d) => WindowBounds::Windowed(below_title(b, d.visible_bounds())),
+                    None => centered(w, h, cx),
+                }
             }
             _ => centered(1200., 760., cx),
         };
@@ -151,11 +153,19 @@ fn centered(w: f32, h: f32, cx: &App) -> WindowBounds {
     })
 }
 
-/// Middle of the free part of a display. The title bar is not a part of the
-/// size; Windows adds one half of it above and the other below.
+/// Middle of the free part of a display.
 fn fit(wanted: Size<Pixels>, display: Bounds<Pixels>) -> Bounds<Pixels> {
     let room = size(display.size.width, display.size.height - px(40.));
-    Bounds::centered_at(display.center(), wanted.min(&room))
+    below_title(Bounds::centered_at(display.center(), wanted.min(&room)), display)
+}
+
+/// Windows puts the title bar above the given place, where it must not leave the
+/// display.
+fn below_title(mut b: Bounds<Pixels>, display: Bounds<Pixels>) -> Bounds<Pixels> {
+    if cfg!(windows) {
+        b.origin.y = b.origin.y.max(display.top() + px(32.));
+    }
+    b
 }
 
 fn window_options(bounds: WindowBounds, title: &str) -> WindowOptions {
@@ -192,7 +202,9 @@ mod window_tests {
         // 1280 × 800 with a task bar of 48.
         let free = Bounds { origin: point(px(0.), px(0.)), size: size(px(1280.), px(752.)) };
         let b = fit(size(px(1200.), px(760.)), free);
-        assert_eq!(b.origin, point(px(40.), px(20.)));
+        // The title bar is above it.
+        let top = if cfg!(windows) { 32. } else { 20. };
+        assert_eq!(b.origin, point(px(40.), px(top)));
         assert_eq!(b.size, size(px(1200.), px(712.)));
         let b = fit(size(px(400.), px(312.)), free);
         assert_eq!((b.origin, b.size), (point(px(440.), px(220.)), size(px(400.), px(312.))));
