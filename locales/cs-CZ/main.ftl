@@ -325,6 +325,7 @@ file-exists = Soubor už existuje.
 import-help = Total Commander (wcx_ftp.ini, wincmd.ini), WinSCP (WinSCP.ini nebo export .reg) nebo soubor exportovaný odsud (.ucvault, .json).
 import-password = Heslo šifrovaného souboru .ucvault, nebo hlavní heslo Total Commanderu či WinSCP:
 import-wrong-master = Tohle není hlavní heslo k tomuto souboru. Když pole necháte prázdné, připojení se naimportují bez hesel.
+import-no-password = Soubor je šifrovaný. Zadejte jeho heslo.
 import-nothing = Soubor neobsahuje žádná připojení.
 import-preview = Co se naimportuje
 import-found = Připojení: { $connections }, oblíbené adresáře: { $dirs }
@@ -458,6 +459,7 @@ compare-newer = Soubor { $path } mezitím změnil jiný program. Přepsat ho?
 compare-unsaved = Tyto soubory mají neuložené změny:
 dont-save = Neukládat
 files-equal = Soubory jsou shodné.
+texts-equal = Text se neliší, ale soubory nejsou úplně shodné.
 differences = { $count ->
     [one] { $count } rozdíl
     [few] { $count } rozdíly
@@ -584,7 +586,7 @@ plugins-help = Archivní pluginy Total Commanderu (WCX) otevírají další druh
 plugins-wine = V tomto systému běží pluginy ve Wine, což je zatím pokus. První použití připraví asi 1 GB jeho souborů.
 plugin-add = Přidat plugin…
 plugin-extensions = Přípony, například mht;mhtml
-plugin-no-host = Vedle programu chybí { $name }, plugin proto nejde použít.
+plugin-no-host = Bez souboru { $name } nejde plugin použít. Najdete ho v balíčku ke stažení, který má v názvu „plugins“.
 plugin-no-wine = Pluginy potřebují Wine, které není nainstalované.
 plugin-not-loaded = Plugin se nepodařilo načíst.
 plugin-crashed = Plugin spadl.

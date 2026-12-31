@@ -48,7 +48,11 @@ pub fn merge(
                 skipped += 1;
                 continue;
             }
-            Some(i) if mode == OnDuplicate::Replace => into[*i] = c,
+            Some(i) if mode == OnDuplicate::Replace => {
+                // Lists for sharing have no passwords.
+                c.keep_secrets(&into[*i]);
+                into[*i] = c;
+            }
             found => {
                 if found.is_some() {
                     let base = c.name.clone();

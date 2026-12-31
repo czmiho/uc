@@ -11,7 +11,7 @@ pub mod transfer;
 pub mod walk;
 
 pub use job::{Answer, Job, JobCtx, JobId, JobManager, JobState, Question, Start};
-pub use transfer::{ConflictPolicy, Transfer, TransferOptions, queue_name};
+pub use transfer::{ConflictPolicy, Transfer, TransferOptions, flush, queue_name};
 
 use uc_core::{Vfs, VfsError, VfsErrorKind, VfsPath, VfsResult};
 

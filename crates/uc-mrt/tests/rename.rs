@@ -234,6 +234,34 @@ fn the_rest_of_an_undo_stays_in_the_history() {
     assert_eq!(state(d.path()), before);
 }
 
+/// A file deleted since then cannot be renamed back, but older batches can.
+#[test]
+fn a_deleted_file_does_not_stop_the_undo() {
+    for finished in [true, false] {
+        let (d, store) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        for n in ["a", "b", "c"] {
+            fs::write(d.path().join(n), n).unwrap();
+        }
+        let file = store.path().join("undo.json");
+        let mut h = History::open(file.clone()).unwrap();
+        for names in [&[("a", "1")][..], &[("b", "2"), ("c", "3")]] {
+            let steps = plan(&rename(d.path(), names), false).unwrap();
+            h.run(&LocalVfs, &steps, &ok).unwrap();
+        }
+        if !finished {
+            let s = fs::read_to_string(&file).unwrap();
+            fs::write(&file, s.replace("\"complete\":true", "\"complete\":false")).unwrap();
+        }
+        fs::remove_file(d.path().join("2")).unwrap();
+        let u = h.undo_last(&LocalVfs).unwrap();
+        assert_eq!((u.failed.len(), u.moved.len()), (1, 1), "{:?}", u.failed);
+        assert_eq!(h.records.len(), 1);
+        assert!(h.undo_last(&LocalVfs).unwrap().failed.is_empty());
+        assert!(d.path().join("a").exists() && d.path().join("c").exists());
+        assert!(h.records.is_empty());
+    }
+}
+
 /// Another directory has come to the old place of one that cannot get back.
 /// What is inside of it has nothing to do with us.
 #[test]

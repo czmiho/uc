@@ -12,6 +12,6 @@ pub fn for_file(_: &Path) -> Vec<Program> {
     Vec::new()
 }
 
-pub fn open(p: &Start, _: &Path) -> io::Result<()> {
+pub fn open(p: &Start, _: &Path, _: &str) -> io::Result<()> {
     match *p {}
 }

@@ -78,17 +78,11 @@ pub fn copy_extended(src: &Path, dst: &Path, all: bool, warnings: &mut Vec<Strin
     }
 }
 
-/// `FICLONE`: Btrfs, XFS, bcachefs.
-pub fn try_clone(src: &File, dst: &Path) -> io::Result<Option<File>> {
+/// `FICLONE`: Btrfs, XFS, bcachefs. Whether it was done, and the file, which is
+/// empty otherwise.
+pub fn try_clone(src: &File, dst: &Path) -> io::Result<(bool, Option<File>)> {
     let f = create_plain(dst)?;
-    match rfs::ioctl_ficlone(&f, src) {
-        Ok(()) => Ok(Some(f)),
-        Err(_) => {
-            drop(f);
-            std::fs::remove_file(dst)?;
-            Ok(None)
-        }
-    }
+    Ok((rfs::ioctl_ficlone(&f, src).is_ok(), Some(f)))
 }
 
 pub fn kernel_copy(src: &File, dst: &File, offset: u64, len: usize) -> io::Result<Option<usize>> {

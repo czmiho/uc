@@ -1667,3 +1667,142 @@ fn a_file_and_a_directory_do_not_replace_each_other() {
         assert_eq!(fs::read(dir.join("x")).unwrap(), b"a file");
     }
 }
+
+/// What the user has chosen for the copy holds in archives, too.
+#[test]
+fn chosen_ways_with_files_that_are_there() {
+    use uc_ops::ConflictPolicy::*;
+    for name in ["x.zip", "x.tar"] {
+        for (conflict, want) in [
+            (Overwrite, ["longer", "n"]),
+            (OverwriteOlder, ["longer", "older"]),
+            (OverwriteSmaller, ["longer", "older"]),
+            (OverwriteLarger, ["old", "n"]),
+            (Skip, ["old", "older"]),
+            (AutoRename, ["old", "older"]),
+        ] {
+            let d = tempfile::tempdir().unwrap();
+            let (src, arc) = (d.path().join("src"), d.path().join(name));
+            fs::create_dir(&src).unwrap();
+            let put = |n: &str, text: &str, at: u64| {
+                fs::write(src.join(n), text).unwrap();
+                let t = std::time::UNIX_EPOCH + std::time::Duration::from_secs(at);
+                let f = fs::File::options().write(true).open(src.join(n)).unwrap();
+                f.set_modified(t).unwrap();
+            };
+            put("a.txt", "old", 1_700_000_000);
+            put("b.txt", "older", 1_700_000_000);
+            pack_dir(&src, &arc, None);
+            put("a.txt", "longer", 1_700_100_000);
+            put("b.txt", "n", 1_600_000_000);
+            let (v, p, root) = (local(), VfsPath::local(&arc), VfsPath::posix("/"));
+            let changes = Changes { add: Some((&v, entries(&src), &root)), ..Default::default() };
+            let o = PackOptions { conflict, ..Default::default() };
+            change(&ctx(), &v, &p, changes, OemCodepage::default(), &o).unwrap();
+            let a = open(&arc, None).unwrap();
+            let now = ["/a.txt", "/b.txt"].map(|n| read(&a, n).unwrap());
+            assert_eq!(now, want.map(|w| w.as_bytes().to_vec()), "{name} {conflict:?}");
+            let more = read(&a, "/a (2).txt").ok();
+            assert_eq!(more, (conflict == AutoRename).then(|| b"longer".to_vec()));
+        }
+    }
+}
+
+/// The whole 7z is made again, and the other files stay hidden or read-only.
+#[test]
+fn a_changed_7z_keeps_attributes() {
+    let d = tempfile::tempdir().unwrap();
+    let arc = d.path().join("x.7z");
+    let mut z = sevenz_rust2::ArchiveWriter::create(&arc).unwrap();
+    for (n, attributes) in [("dir/secret", 0x27), ("empty", 0x21), ("gone", 0x20)] {
+        let mut e = sevenz_rust2::ArchiveEntry::new_file(n);
+        e.has_windows_attributes = true;
+        e.windows_attributes = attributes;
+        let text: &[u8] = if n == "empty" { b"" } else { b"text" };
+        z.push_archive_entry(e, (!text.is_empty()).then_some(text)).unwrap();
+    }
+    z.finish().unwrap();
+    let (v, p) = (local(), VfsPath::local(&arc));
+    let a = open(&arc, None).unwrap();
+    let gone = [VfsPath::posix("/gone")];
+    let changes = Changes { remove: Some((&a, &gone)), ..Default::default() };
+    change(&ctx(), &v, &p, changes, OemCodepage::default(), &PackOptions::default()).unwrap();
+    let mut f = fs::File::open(&arc).unwrap();
+    let now = sevenz_rust2::Archive::read(&mut f, &sevenz_rust2::Password::empty()).unwrap();
+    let mut now: Vec<_> =
+        now.files.iter().map(|f| (f.name.as_str(), f.windows_attributes)).collect();
+    now.sort();
+    assert_eq!(
+        now.iter().filter(|f| f.0 != "dir").copied().collect::<Vec<_>>(),
+        [("dir/secret", 0x27), ("empty", 0x21)]
+    );
+}
+
+/// What is read back is what was put in, on this disk and on a server.
+#[test]
+fn changed_archives_are_verified() {
+    for name in ["x.zip", "x.tar", "x.tar.gz", "x.7z"] {
+        for password in [None, Some("secret")] {
+            if password.is_some() && name.contains("tar") {
+                continue;
+            }
+            let d = tempfile::tempdir().unwrap();
+            let (src, arc) = (d.path().join("src"), d.path().join(name));
+            fs::create_dir_all(src.join("dir")).unwrap();
+            fs::write(src.join("a"), "old").unwrap();
+            pack_dir(&src, &arc, password);
+            fs::write(src.join("a"), "new").unwrap();
+            fs::write(src.join("dir/b"), vec![7; 300_000]).unwrap();
+            let (v, p, root) = (local(), VfsPath::local(&arc), VfsPath::posix("/"));
+            let changes = Changes { add: Some((&v, entries(&src), &root)), ..Default::default() };
+            let o = PackOptions {
+                verify: true,
+                move_files: true,
+                conflict: uc_ops::ConflictPolicy::Overwrite,
+                password: password.map(Into::into),
+                ..Default::default()
+            };
+            let c = ctx();
+            change(&c, &v, &p, changes, OemCodepage::default(), &o).unwrap();
+            assert!(c.job.log().is_empty(), "{name} {:?}", c.job.log());
+            let a = open(&arc, password).unwrap();
+            assert_eq!(read(&a, "/a").unwrap(), b"new", "{name}");
+            assert_eq!(read(&a, "/dir/b").unwrap().len(), 300_000);
+            assert!(!src.join("a").exists() && !src.join("dir").exists());
+        }
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn what_links_lead_to_can_be_stored() {
+    for name in ["x.zip", "x.tar", "x.7z"] {
+        for follow_links in [false, true] {
+            let d = tempfile::tempdir().unwrap();
+            let (src, arc) = (d.path().join("src"), d.path().join(name));
+            fs::create_dir_all(src.join("dir")).unwrap();
+            fs::write(src.join("first"), "").unwrap();
+            pack_dir(&src, &arc, None);
+            fs::create_dir(d.path().join("far")).unwrap();
+            fs::write(d.path().join("far/file"), "text").unwrap();
+            std::os::unix::fs::symlink("../../far/file", src.join("dir/link")).unwrap();
+            std::os::unix::fs::symlink("../far", src.join("tree")).unwrap();
+            let mut items = entries(&src);
+            items.retain(|e| e.name != "first");
+            let (v, p, root) = (local(), VfsPath::local(&arc), VfsPath::posix("/"));
+            let changes = Changes { add: Some((&v, items, &root)), ..Default::default() };
+            let o = PackOptions { follow_links, ..Default::default() };
+            let c = ctx();
+            change(&c, &v, &p, changes, OemCodepage::default(), &o).unwrap();
+            assert!(c.job.log().is_empty(), "{:?}", c.job.log());
+            let a = open(&arc, None).unwrap();
+            let kind = |n: &str| a.symlink_metadata(&VfsPath::posix(n)).map(|m| m.kind).ok();
+            let is_link = |n: &str| kind(n).is_some_and(|k| k.is_symlink());
+            assert_eq!((is_link("/dir/link"), is_link("/tree")), (!follow_links, !follow_links));
+            if follow_links {
+                assert_eq!(read(&a, "/dir/link").unwrap(), b"text", "{name}");
+                assert_eq!(read(&a, "/tree/file").unwrap(), b"text", "{name}");
+            }
+        }
+    }
+}

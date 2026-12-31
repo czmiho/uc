@@ -3,7 +3,7 @@
 
 use crate::query::{TextMode, TextQuery};
 use regex::bytes::{Regex, RegexBuilder};
-use std::io::Read;
+use std::{io::Read, ops::Range};
 use uc_core::{VfsResult, text::TextEncoding, viewer::parse_hex};
 use unicode_normalization::UnicodeNormalization;
 
@@ -93,6 +93,15 @@ impl ContentMatcher {
         r: &mut dyn Read,
         check: &dyn Fn() -> VfsResult<()>,
     ) -> VfsResult<Option<u64>> {
+        Ok(self.find_range(r, check)?.map(|r| r.start))
+    }
+
+    /// The whole match; of a regex only where it starts.
+    pub fn find_range(
+        &self,
+        r: &mut dyn Read,
+        check: &dyn Fn() -> VfsResult<()>,
+    ) -> VfsResult<Option<Range<u64>>> {
         match &self.kind {
             Kind::Bytes { patterns, longest, whole_words } => {
                 // Kept from the previous chunk: a match that crosses the
@@ -104,7 +113,7 @@ impl ContentMatcher {
                     check()?;
                     let got = (&mut *r).take(CHUNK as u64).read_to_end(&mut buf)?;
                     let end = got == 0;
-                    let mut best: Option<usize> = None;
+                    let mut best: Option<Range<usize>> = None;
                     for (enc, re) in patterns {
                         let mut at = 0;
                         while let Some(m) = re.find_at(&buf, at) {
@@ -117,14 +126,15 @@ impl ContentMatcher {
                                 (base + m.start() as u64).is_multiple_of(enc.unit() as u64);
                             if aligned && (!whole_words || is_word(&buf, m.start(), m.end(), *enc))
                             {
-                                best = Some(best.map_or(m.start(), |b| b.min(m.start())));
+                                let sooner = |b: &Range<usize>| b.start <= m.start();
+                                best = best.filter(sooner).or(Some(m.range()));
                                 break;
                             }
                             at = m.start() + 1;
                         }
                     }
                     if let Some(b) = best {
-                        return Ok(Some(base + b as u64));
+                        return Ok(Some(base + b.start as u64..base + b.end as u64));
                     }
                     if end {
                         return Ok(None);
@@ -135,7 +145,7 @@ impl ContentMatcher {
                     base += cut as u64;
                 }
             }
-            Kind::Text(re, legacy) => find_text(re, *legacy, r, check),
+            Kind::Text(re, legacy) => Ok(find_text(re, *legacy, r, check)?.map(|at| at..at)),
         }
     }
 }
@@ -148,7 +158,15 @@ fn find_text(
 ) -> VfsResult<Option<u64>> {
     let mut raw = Vec::new();
     (&mut *r).take(CHUNK as u64).read_to_end(&mut raw)?;
-    let enc = match TextEncoding::detect(&raw[..raw.len().min(8192)]) {
+    let sample = |from: usize| &raw[from..raw.len().min(from + 8192)];
+    let mut enc = TextEncoding::detect(sample(0));
+    if enc == TextEncoding::Utf8
+        && let Some(from) = raw.iter().position(|b| !b.is_ascii())
+    {
+        // A long English header says nothing about the rest.
+        enc = TextEncoding::detect(sample(from));
+    }
+    let enc = match enc {
         TextEncoding::Windows1250 => legacy,
         e => e,
     };
@@ -157,7 +175,10 @@ fn find_text(
         TextEncoding::Utf16Be => b"\0\n",
         _ => b"\n",
     };
-    let mut base = 0u64;
+    // The first line starts after the byte order mark.
+    let mark = enc.encode("\u{feff}").filter(|m| raw.starts_with(m)).map_or(0, |m| m.len());
+    raw.drain(..mark);
+    let mut base = mark as u64;
     // Bytes at the start that only tell what precedes the text, for `^`.
     let mut before = 0;
     loop {
@@ -289,6 +310,16 @@ mod tests {
 
     fn q(p: &str) -> TextQuery {
         TextQuery { pattern: p.into(), ..Default::default() }
+    }
+
+    #[test]
+    fn the_first_line_after_a_byte_order_mark() {
+        let query = TextQuery { mode: TextMode::Regex, ..q("^<\\?xml") };
+        assert_eq!(find(&query, "\u{feff}<?xml".as_bytes()), Some(3));
+        for e in [TextEncoding::Utf16Le, TextEncoding::Utf16Be] {
+            assert!(find(&query, &e.encode("\u{feff}<?xml version").unwrap()).is_some());
+        }
+        assert_eq!(find(&query, b"a <?xml"), None);
     }
 
     #[test]

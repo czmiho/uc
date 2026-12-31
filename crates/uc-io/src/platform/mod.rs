@@ -2,7 +2,7 @@
 //!
 //! | function          | contract                                                |
 //! |-------------------|---------------------------------------------------------|
-//! | `try_clone`       | copy-on-write copy into a new file, `None` = cannot     |
+//! | `try_clone`       | copy-on-write copy into a new file, or an empty file    |
 //! | `kernel_copy`     | in-kernel copy of a range, `None` = cannot              |
 //! | `open_source`     | open without blocking; second value: cache is bypassed  |
 //! | `create_dest`     | exclusive create; second value: cache is bypassed       |

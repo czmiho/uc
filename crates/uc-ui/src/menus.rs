@@ -727,7 +727,7 @@ impl Commander {
         let mut entries = Vec::new();
         for h in &self.config.hotlist {
             let to = h.clone();
-            let last = h.name.rsplit('/').next().unwrap_or(&h.name).to_string();
+            let last = h.name.rsplit('/').find(|n| !n.is_empty()).unwrap_or(&h.name).to_string();
             let e =
                 item(last, hotlist::shown(h), false, move |a, w, cx| a.go_hot(side, &to, w, cx));
             insert(&mut entries, &h.name, e);

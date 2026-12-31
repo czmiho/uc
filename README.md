@@ -87,7 +87,8 @@ of a song.
   parts and self-extracting ones open too, and garbled names from old ZIP files
   can be put right
 - **Packer plugins of Total Commander** (WCX) open more kinds of archives, for
-  reading; on Linux and macOS they run in Wine, which is an experiment
+  reading; on Linux and macOS they run in Wine, which is an experiment. Windows
+  has [another download](#plugins-of-total-commander) for them
 - **Viewer** for text, code, hex and images, which can be enlarged and turned, also
   of huge files; quick view in the other panel
 - **Comparing** files side by side, with differences carried over and edited in
@@ -166,10 +167,8 @@ sudo zypper install --allow-unsigned-rpm ./ultimatecommander-*.x86_64.rpm
 **Windows** (64-bit): unpack the archive anywhere and start `uc.exe`. If SmartScreen stops
 it, choose *More info* and *Run anyway*: the program has no paid signature.
 
-Some antivirus programs report `uc-plugin-host32.exe`, the small helper that loads
-32-bit packer plugins of Total Commander. It is a false positive; the reasons are in
-[issue #1](https://github.com/czmiho/uc/issues/1). If you do not use such plugins,
-you can delete the file.
+The archive with `-plugins` in its name is only for those who use
+[plugins of Total Commander](#plugins-of-total-commander).
 
 **macOS** (Apple silicon): unpack the archive and move *Ultimate Commander* to
 *Applications*.
@@ -194,6 +193,23 @@ xattr -dr com.apple.quarantine "/Applications/Ultimate Commander.app"
 Both skip a check that protects you. Do it only with an app that you downloaded
 from the releases here, or [build it yourself](#building): an app built on your own
 Mac needs none of this.
+
+### Plugins of Total Commander
+
+Most people do not need them: ZIP, 7z, tar and RAR open without any plugin. Packer
+plugins (WCX) are loaded by two small helpers, `uc-plugin-host.exe` and
+`uc-plugin-host32.exe`.
+
+- **Windows:** take `ultimatecommander-…-windows-x86_64-plugins.zip` *instead of* the
+  other archive. It is the same program with the helpers.
+- **Linux:** the packages contain them. You also need Wine.
+- **macOS:** copy the helpers from that archive for Windows into
+  `~/Library/Application Support/win.miho.ultimatecommander/plugins`. You also need
+  Wine.
+
+Some antivirus programs report the helpers. It is a false positive; the reasons are in
+[issue #1](https://github.com/czmiho/uc/issues/1). The archive for Windows without
+`-plugins` does not contain them.
 
 ## Building
 

@@ -11,7 +11,7 @@ pub struct Key<'a> {
     pub service: &'a str,
 }
 
-fn hex(b: impl AsRef<[u8]>) -> String {
+pub fn hex(b: impl AsRef<[u8]>) -> String {
     b.as_ref().iter().map(|b| format!("{b:02x}")).collect()
 }
 

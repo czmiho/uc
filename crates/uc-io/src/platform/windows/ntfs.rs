@@ -104,18 +104,22 @@ fn volume_of(f: &File) -> io::Result<(u32, u32)> {
 }
 
 /// Shares the blocks of the source, on ReFS and so on a Dev Drive.
-pub fn try_clone(src: &File, dst: &Path) -> io::Result<Option<File>> {
-    let Ok((volume, flags)) = volume_of(src) else { return Ok(None) };
+pub fn try_clone(src: &File, dst: &Path) -> io::Result<(bool, Option<File>)> {
+    let Ok((volume, flags)) = volume_of(src) else { return Ok((false, None)) };
     if flags & FILE_SUPPORTS_BLOCK_REFCOUNTING == 0 {
-        return Ok(None);
+        return Ok((false, None));
     }
     let to = OpenOptions::new().read(true).write(true).create_new(true).open(dst)?;
-    if volume_of(&to).is_ok_and(|v| v.0 == volume) && clone_blocks(src, &to).is_ok() {
-        return Ok(Some(to));
+    if volume_of(&to).is_ok_and(|v| v.0 != volume) {
+        return Ok((false, Some(to)));
     }
+    if clone_blocks(src, &to).is_ok() {
+        return Ok((true, Some(to)));
+    }
+    // It may have got its size already.
     drop(to);
     std::fs::remove_file(dst)?;
-    Ok(None)
+    Ok((false, None))
 }
 
 fn clone_blocks(src: &File, dst: &File) -> io::Result<()> {

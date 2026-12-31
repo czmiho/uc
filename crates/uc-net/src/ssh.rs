@@ -32,6 +32,9 @@ use uc_vault::{Connection, Protocol, Proxy, Secret};
 #[derive(Debug)]
 pub(crate) struct Error(pub VfsError);
 
+/// Servers give up after six attempts.
+const KEYS: usize = 5;
+
 impl From<russh::Error> for Error {
     fn from(e: russh::Error) -> Self {
         Self(match e {
@@ -344,9 +347,15 @@ impl Session {
             };
             let mut handle =
                 greeted.ok_or_else(|| lost("the server does not answer"))?.map_err(|e| e.0)?;
-            Login { t, handle: &mut handle, prompter: &self.prompter, memory: &self.memory }
-                .run()
-                .await?;
+            Login {
+                t,
+                handle: &mut handle,
+                prompter: &self.prompter,
+                memory: &self.memory,
+                tried: Vec::new(),
+            }
+            .run()
+            .await?;
             via.push(handle);
         }
         let handle = via.pop().expect("the chain has at least one server");
@@ -359,6 +368,8 @@ struct Login<'a> {
     handle: &'a mut Handle<Client>,
     prompter: &'a Arc<dyn Prompter>,
     memory: &'a Memory,
+    /// Public keys that the server has refused.
+    tried: Vec<String>,
 }
 
 enum Step {
@@ -370,6 +381,24 @@ enum Step {
 
 /// What the server still accepts.
 struct Allowed(MethodSet);
+
+impl Allowed {
+    fn other_than_key(&self) -> bool {
+        [MethodKind::Password, MethodKind::KeyboardInteractive].iter().any(|m| self.0.contains(m))
+    }
+}
+
+/// Which key is in the file. The format of OpenSSH tells it without the
+/// passphrase, of the others there may be a `.pub`.
+fn public_part(f: &std::path::Path) -> Option<String> {
+    let key = std::fs::read_to_string(f).ok().and_then(|t| PrivateKey::from_openssh(t).ok());
+    if let Some(k) = key {
+        return Some(k.public_key().public_key_base64());
+    }
+    let mut p = f.as_os_str().to_os_string();
+    p.push(".pub");
+    std::fs::read_to_string(p).ok()?.split_whitespace().nth(1).map(Into::into)
+}
 
 impl Login<'_> {
     fn target(&self) -> String {
@@ -458,29 +487,61 @@ impl Login<'_> {
     ) -> VfsResult<Step> {
         let rsa = self.handle.best_supported_rsa_hash().await.map_err(ssh_err)?.flatten();
         if let Some(f) = self.t.key.clone() {
-            match self.load(&f, true).await? {
-                Ok(k) => match self.try_key(k, rsa, allowed).await? {
-                    Step::Refused => {
-                        notes.push(format!("the server refused the key {}", f.display()))
+            let mut key = self.load(&f, false).await?.map(Some);
+            if key.is_err() {
+                // The agent may have it unlocked.
+                let public = public_part(&f);
+                if self.t.use_agent && public.is_some() {
+                    let s = self.agent(rsa, allowed, public.as_deref()).await?;
+                    if !matches!(s, Step::Refused) {
+                        return Ok(s);
                     }
-                    s => return Ok(s),
-                },
+                }
+                key = match public.is_some_and(|p| self.tried.contains(&p)) {
+                    true => Ok(None),
+                    false => self.load(&f, true).await?.map(Some),
+                };
+            }
+            match key {
+                Ok(k) => {
+                    let s = match k {
+                        Some(k) => self.try_key(k, rsa, allowed).await?,
+                        None => Step::Refused,
+                    };
+                    if !matches!(s, Step::Refused) {
+                        return Ok(s);
+                    }
+                    notes.push(format!("the server refused the key {}", f.display()));
+                }
                 Err(e) => notes.push(format!("key {}: {e}", f.display())),
             }
         }
         if self.t.use_agent {
-            let s = self.agent(rsa, allowed).await?;
+            let s = self.agent(rsa, allowed, None).await?;
             if !matches!(s, Step::Refused) {
                 return Ok(s);
             }
         }
         if self.t.key.is_none() {
+            // Ask for a passphrase only when nothing simpler can work.
+            let mut ask = self.t.password.is_empty();
             for f in self.t.identity_files.clone() {
-                // Ask for a passphrase only when nothing simpler can work.
-                let ask = self.t.password.is_empty();
-                if f.exists()
-                    && let Ok(k) = self.load(&f, ask).await?
-                {
+                // The last attempt belongs to the password.
+                if self.tried.len() >= KEYS && allowed.other_than_key() {
+                    break;
+                }
+                if !f.exists() || public_part(&f).is_some_and(|p| self.tried.contains(&p)) {
+                    continue;
+                }
+                let key = match self.load(&f, ask).await {
+                    // The user may not mean this key at all, but a password.
+                    Err(e) if e.is_cancelled() && allowed.other_than_key() => {
+                        ask = false;
+                        continue;
+                    }
+                    r => r?,
+                };
+                if let Ok(k) = key {
                     let s = self.try_key(k, rsa, allowed).await?;
                     if !matches!(s, Step::Refused) {
                         return Ok(s);
@@ -497,9 +558,14 @@ impl Login<'_> {
         rsa: Option<HashAlg>,
         allowed: &mut Allowed,
     ) -> VfsResult<Step> {
+        let public = k.public_key().public_key_base64();
         let k = PrivateKeyWithHashAlg::new(Arc::new(k), rsa);
         let r = self.handle.authenticate_publickey(&self.t.user, k).await.map_err(ssh_err)?;
-        Ok(self.step(r, allowed))
+        let s = self.step(r, allowed);
+        if matches!(s, Step::Refused) {
+            self.tried.push(public);
+        }
+        Ok(s)
     }
 
     /// The outer error cancels the login, the inner one only this key.
@@ -510,6 +576,10 @@ impl Login<'_> {
     ) -> VfsResult<Result<PrivateKey, String>> {
         use russh::keys::{Error as E, load_secret_key};
         let name = self.key(&f.to_string_lossy());
+        // No passphrase would help.
+        if let Err(e) = std::fs::File::open(f) {
+            return Ok(Err(e.to_string()));
+        }
         match load_secret_key(f, None) {
             Ok(k) => return Ok(Ok(k)),
             Err(E::KeyIsEncrypted) => {}
@@ -535,7 +605,13 @@ impl Login<'_> {
         Ok(Err("wrong passphrase".into()))
     }
 
-    async fn agent(&mut self, rsa: Option<HashAlg>, allowed: &mut Allowed) -> VfsResult<Step> {
+    /// Keys of the agent, or only one of them.
+    async fn agent(
+        &mut self,
+        rsa: Option<HashAlg>,
+        allowed: &mut Allowed,
+        only: Option<&str>,
+    ) -> VfsResult<Step> {
         let Some(mut agent) = open_agent(self.t.agent.as_deref()).await else {
             return Ok(Step::Refused);
         };
@@ -545,30 +621,31 @@ impl Login<'_> {
             .key
             .iter()
             .chain(&self.t.identity_files)
-            .filter_map(|f| {
-                let mut p = f.as_os_str().to_os_string();
-                p.push(".pub");
-                std::fs::read_to_string(p).ok()?.split_whitespace().nth(1).map(Into::into)
-            })
+            .filter_map(|f| public_part(f))
             .collect();
-        // Servers give up after six attempts.
         let mut keys: Vec<_> = list
             .into_iter()
             .filter_map(|i| match i {
                 AgentIdentity::PublicKey { key, .. } => Some(key),
                 AgentIdentity::Certificate { .. } => None,
             })
-            .filter(|k| !self.t.identities_only || mine.contains(&k.public_key_base64()))
+            .filter(|k| {
+                let k = k.public_key_base64();
+                only.is_none_or(|o| o == k)
+                    && !self.tried.contains(&k)
+                    && (!self.t.identities_only || mine.contains(&k))
+            })
             .collect();
         keys.sort_by_key(|k| !mine.contains(&k.public_key_base64()));
-        for k in keys.into_iter().take(5) {
+        for k in keys.into_iter().take(KEYS.saturating_sub(self.tried.len())) {
             let hash = if k.algorithm().is_rsa() { rsa } else { None };
+            let public = k.public_key_base64();
             // The agent may decline a key; the next one can still work.
             if let Ok(r) =
                 self.handle.authenticate_publickey_with(&self.t.user, k, hash, &mut agent).await
             {
                 match self.step(r, allowed) {
-                    Step::Refused => {}
+                    Step::Refused => self.tried.push(public),
                     s => return Ok(s),
                 }
             }

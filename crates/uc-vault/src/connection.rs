@@ -285,11 +285,6 @@ impl Connection {
     /// address like `https://joe@cloud.example.com:8443/remote.php/dav`.
     pub fn set_address(&mut self, address: &str) {
         let (scheme, rest) = address.split_once("://").unwrap_or(("", address));
-        let http = !scheme.is_empty() || self.protocol.is_s3() || self.protocol.is_webdav();
-        if !http {
-            self.host = rest.trim_matches(['[', ']']).into();
-            return;
-        }
         let scheme = scheme.to_ascii_lowercase();
         self.protocol = match (scheme.as_str(), self.protocol) {
             ("https", p) if p.is_s3() => Protocol::S3,
@@ -339,6 +334,43 @@ impl Connection {
             self.remote_dir = format!("/{path}");
         }
     }
+    /// Which server it is, whatever its name in the list.
+    pub fn server(&self) -> impl PartialEq + use<> {
+        let protocol = if self.protocol.is_ssh() { Protocol::Sftp } else { self.protocol };
+        // Behind another one there may be another server of the same name.
+        let gate = self.jump.as_ref().map(|j| (j.host.clone(), j.port));
+        let proxy = self.proxy.as_ref().map(|p| (p.host.clone(), p.port()));
+        let app = self.client_id.clone();
+        (protocol, self.host.clone(), self.port, self.user.clone(), gate, proxy, app)
+    }
+
+    /// Takes the secrets that are missing from the version it replaces.
+    pub fn keep_secrets(&mut self, old: &Self) {
+        let keep = |new: &mut Secret, old: &Secret| {
+            if new.is_empty() {
+                *new = old.clone();
+            }
+        };
+        if self.server() == old.server() {
+            keep(&mut self.password, &old.password);
+            keep(&mut self.client_secret, &old.client_secret);
+            keep(&mut self.token, &old.token);
+        }
+        if (&self.key_file, &self.certificate) == (&old.key_file, &old.certificate) {
+            keep(&mut self.passphrase, &old.passphrase);
+        }
+        if let (Some(n), Some(o)) = (&mut self.jump, &old.jump)
+            && (&n.host, n.port, &n.user) == (&o.host, o.port, &o.user)
+        {
+            keep(&mut n.password, &o.password);
+        }
+        if let (Some(n), Some(o)) = (&mut self.proxy, &old.proxy)
+            && (&n.host, n.port(), &n.user) == (&o.host, o.port(), &o.user)
+        {
+            keep(&mut n.password, &o.password);
+        }
+    }
+
     pub fn without_secrets(&self) -> Self {
         let mut c = self.clone();
         c.password = Secret::default();
@@ -359,6 +391,24 @@ impl Connection {
 mod address_tests {
     use super::*;
 
+    /// A list for sharing has no passwords, and those of another server are not
+    /// for this one.
+    #[test]
+    fn secrets_stay_with_their_server() {
+        let old = Connection {
+            host: "a".into(),
+            password: Secret::new("p"),
+            passphrase: Secret::new("k"),
+            ..Default::default()
+        };
+        let mut new = Connection { name: "other".into(), ..old.without_secrets() };
+        new.keep_secrets(&old);
+        assert_eq!((new.password.expose(), new.passphrase.expose()), ("p", "k"));
+        let mut new = Connection { host: "b".into(), ..old.without_secrets() };
+        new.keep_secrets(&old);
+        assert!(new.password.is_empty());
+    }
+
     #[test]
     fn pasted_addresses() {
         let set = |protocol, a: &str| {
@@ -370,6 +420,9 @@ mod address_tests {
         use Protocol::*;
         assert_eq!(set(Sftp, "web.test"), "Sftp  web.test 0 ");
         assert_eq!(set(Sftp, "[::1]"), "Sftp  ::1 0 ");
+        assert_eq!(set(Sftp, "fe80::1:22"), "Sftp  fe80::1:22 0 ");
+        assert_eq!(set(Scp, "joe@web.test:2222"), "Scp joe web.test 2222 ");
+        assert_eq!(set(Ftp, "web.test:21/pub"), "Ftp  web.test 21 /pub");
         assert_eq!(set(WebDav, "::1"), "WebDav  ::1 0 ");
         assert_eq!(set(Sftp, "sftp://joe@web.test:2222/srv/"), "Sftp joe web.test 2222 /srv");
         assert_eq!(set(Ftp, "ftp://[::1]:21"), "Ftp  ::1 21 ");

@@ -226,6 +226,10 @@ impl Job {
     pub fn log(&self) -> Vec<String> {
         self.shared.lock().log.clone()
     }
+    /// How many lines the log has.
+    pub fn warned(&self) -> usize {
+        self.shared.lock().log.len()
+    }
     /// How many files or directories were left out.
     pub fn skipped(&self) -> usize {
         self.shared.lock().skipped

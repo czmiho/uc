@@ -158,17 +158,17 @@ pub fn keep_security(old: &Path, new: &Path, warnings: &mut Vec<String>) {
 }
 
 /// `clonefile` on APFS.
-pub fn try_clone(src: &File, dst: &Path) -> io::Result<Option<File>> {
+pub fn try_clone(src: &File, dst: &Path) -> io::Result<(bool, Option<File>)> {
     match rfs::fclonefileat(src, rfs::CWD, dst, CloneFlags::NOFOLLOW) {
         Ok(()) => {
             // The clone inherits mode and locks of the source. Until it is
             // complete, it has to be ours alone and open to changes.
             change_flags(dst, 0, LOCKS)?;
             super::set_mode(dst, 0o600)?;
-            Ok(Some(open_plain(dst)?))
+            Ok((true, Some(open_plain(dst)?)))
         }
         Err(Errno::EXIST) => Err(io::ErrorKind::AlreadyExists.into()),
-        Err(_) => Ok(None),
+        Err(_) => Ok((false, None)),
     }
 }
 

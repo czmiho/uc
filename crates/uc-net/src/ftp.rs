@@ -301,6 +301,9 @@ impl Shared {
             if c.used.elapsed() < Duration::from_secs(10) || c.ftp.noop().is_ok() {
                 return Ok(c);
             }
+            // The other ones are most likely dead as well, and each of them would
+            // be waited for.
+            self.pool.lock().clear();
         }
     }
 
@@ -359,7 +362,12 @@ impl Shared {
             c.ftp.cwd(dir)?;
             if mlst {
                 match c.ftp.mlsd(None) {
-                    Err(FtpError::UnexpectedResponse(_)) => self.mlst.store(false, Relaxed),
+                    // Not when it is only this directory that cannot be read.
+                    Err(FtpError::UnexpectedResponse(r))
+                        if matches!(r.status.code(), 500..=504) =>
+                    {
+                        self.mlst.store(false, Relaxed)
+                    }
                     r => return r.map(|l| (true, l)),
                 }
             }

@@ -187,6 +187,26 @@ fn recover(vfs: &dyn Vfs, steps: &[Step], ids: &[Option<(u64, u64)>]) -> Undone 
     Undone { failed: stuck.failed, moved: moved_back(done) }
 }
 
+/// Those of the failed steps, in the order of the undo, whose files do not exist
+/// any more. Trying them again would not help.
+fn gone<'a>(vfs: &dyn Vfs, failed: &'a [(Step, VfsError)]) -> Vec<&'a Step> {
+    let missing =
+        |p: &VfsPath| vfs.symlink_metadata(p).is_err_and(|e| e.kind == VfsErrorKind::NotFound);
+    let mut waiting: Vec<&VfsPath> = Vec::new();
+    let mut out = Vec::new();
+    for (s, _) in failed {
+        // The file may wait where another step has left it, and its whole disk
+        // may be away.
+        let here = s.to.parent().is_some_and(|d| vfs.metadata(&d).is_ok());
+        if here && missing(&s.to) && !waiting.iter().any(|w| s.to.starts_with(w)) {
+            out.push(s);
+        } else {
+            waiting.push(&s.from);
+        }
+    }
+    out
+}
+
 /// Where files went that these steps, in this order, brought back.
 fn moved_back<'a>(done: impl IntoIterator<Item = &'a Step>) -> HashMap<VfsPath, VfsPath> {
     // By the present name: the name before the undo.
@@ -243,10 +263,16 @@ impl Record {
     pub fn new(vfs: &dyn Vfs, steps: &[Step]) -> Self {
         let mut at: HashMap<&VfsPath, Option<(u64, u64)>> = HashMap::new();
         let mut ids = Vec::new();
+        // Most servers have no identities, and asking about each file is slow.
+        let (remote, mut none) = (vfs.capabilities().remote, false);
         for s in steps {
             // Second step of a detour: the file is still at its old name.
             let id = at.remove(&s.from).unwrap_or_else(|| {
+                if none {
+                    return None;
+                }
                 let m = vfs.symlink_metadata(&s.from).ok()?;
+                none = remote && m.id.is_none();
                 m.id.map(|i| (i.dev, i.ino))
             });
             at.insert(&s.to, id);
@@ -379,7 +405,7 @@ impl History {
         let steps = r.steps().ok_or_else(|| VfsError::io("the undo history cannot be read"))?;
         if !r.complete {
             let out = recover(vfs, &steps, &r.ids);
-            if out.failed.is_empty() {
+            if gone(vfs, &out.failed).len() == out.failed.len() {
                 self.change(|l| l.retain(|x| !same(x)))?;
             }
             return Ok(out);
@@ -388,9 +414,15 @@ impl History {
         // left to do.
         self.change(|l| l.iter_mut().filter(|x| same(x)).for_each(|x| x.complete = false))?;
         let failed = undo(vfs, &steps);
-        let bad: HashSet<_> = failed.iter().map(|(s, _)| (&s.from, &s.to)).collect();
-        let is_bad = |s: &Step| bad.contains(&(&s.from, &s.to));
+        let key = |s: &Step| (s.from.clone(), s.to.clone());
+        let mut bad: HashSet<_> = failed.iter().map(|(s, _)| key(s)).collect();
+        let is_bad = |s: &Step| bad.contains(&key(s));
         let moved = moved_back(steps.iter().rev().filter(|s| !is_bad(s)));
+        // They would keep everything older from being taken back.
+        for s in gone(vfs, &failed) {
+            bad.remove(&key(s));
+        }
+        let is_bad = |s: &Step| bad.contains(&key(s));
         self.change(|l| {
             if bad.is_empty() {
                 return l.retain(|x| !same(x));

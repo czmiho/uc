@@ -58,6 +58,8 @@ pub struct Side {
     pub journey: u64,
     /// Ends when the user goes elsewhere.
     pub opening: Work,
+    /// Reading the list. A branch may take long.
+    list: Work,
     pub loading: bool,
     /// On the way to another place; a refresh must not cancel that.
     navigating: bool,
@@ -301,10 +303,12 @@ impl Commander {
                 if window.is_window_active() {
                     this.load_volumes(window, cx);
                     for side in 0..2 {
-                        let vfs = &this.sides[side].tabs.current().vfs;
+                        let p = this.sides[side].tabs.current();
+                        let vfs = &p.vfs;
                         let caps = vfs.capabilities();
-                        // In a list of results each file would be asked for.
-                        let disk = caps.trash && !caps.virtual_list && !caps.remote;
+                        // In a list of results each file would be asked for, and
+                        // in a branch all directories.
+                        let disk = caps.trash && !p.is_far() && !caps.remote;
                         if disk || this.archive(vfs).is_some() {
                             this.refresh(side, window, cx);
                         }
@@ -374,6 +378,7 @@ impl Commander {
                 loading: false,
                 navigating: false,
                 opening: Work::default(),
+                list: Work::default(),
                 along: None,
                 quick: String::new(),
                 filter: None,
@@ -704,12 +709,9 @@ impl Commander {
             s.opening = Work::default();
         }
         let fixed = s.tabs.current().locked && s.tabs.current().home.is_none();
-        if fixed && !refresh {
-            let mut p = s.tabs.current().branch_off();
-            p.locked = false;
-            s.tabs.open(p, self.config.tabs.at_end);
-        }
         s.request = next_request();
+        s.list = Work::default();
+        let ctx = s.list.ctx();
         (s.loading, s.reading) = (!quiet, true);
         let request = s.request;
         let flat = refresh && s.tabs.current().branch;
@@ -719,7 +721,7 @@ impl Commander {
         let (v, p) = (vfs.clone(), path.clone());
         let work = blocking(move || {
             let list = if flat {
-                walk::flat(&*v, &p, only.as_deref(), &|| Ok(()))?
+                walk::flat(&*v, &p, only.as_deref(), &|| ctx.check())?
             } else {
                 v.read_dir(&p)?
             };
@@ -740,6 +742,12 @@ impl Commander {
                         this.net.is_open_again(&vfs);
                         let id = stale.then(|| vfs.id());
                         s.space = space;
+                        // Only now it is sure that it can be opened.
+                        if fixed && !refresh {
+                            let mut p = s.tabs.current().branch_off();
+                            p.locked = false;
+                            s.tabs.open(p, this.config.tabs.at_end);
+                        }
                         let show_hidden = this.config.show_hidden;
                         let p = s.tabs.current_mut();
                         let along = matches!(how, Goto::Normal(_) | Goto::History { .. });
@@ -1561,6 +1569,8 @@ impl Commander {
                     (s.request, s.navigating) = (next_request(), false);
                     s.journey = next_request();
                     s.opening = Work::default();
+                    (s.filter, s.rename, s.path_edit) = (None, None, None);
+                    s.quick.clear();
                 }
                 self.focus_side(1 - side, window, cx);
                 self.refresh_all(window, cx);
@@ -2382,6 +2392,10 @@ impl Commander {
 
     fn insert_name(&mut self, full: bool, window: &mut Window, cx: &mut Context<Self>) {
         let Some(e) = self.here().current() else { return };
+        // There a command gets a letter for the share, which goes away before a
+        // program that runs already opens the file.
+        let dir = e.path.as_local().and_then(|p| p.parent());
+        let full = full || dir.is_some_and(launch::on_network);
         let s = if full { e.path.to_string() } else { e.name.to_string_lossy().into_owned() };
         // Another name than the real one would lead nowhere, or elsewhere.
         let odd = match e.path.as_local() {
@@ -2443,9 +2457,7 @@ impl Commander {
         let line = self.command_line.read(cx).value().trim().to_string();
         let side = self.active;
         let dir = self.local_dir(side);
-        let to = line.strip_prefix("cd").filter(|d| d.is_empty() || d.starts_with([' ', '\t']));
-        // More than that is for the shell.
-        let to = to.filter(|d| d.trim_start().starts_with(['\'', '"']) || !d.contains("&&"));
+        let to = crate::toolbar::goes_to(&line);
         if !line.is_empty() && to.is_none() && dir.is_none() {
             // Somewhere else, the same words could do harm.
             return info(t!("no-commands-here"), window, cx);
@@ -2462,7 +2474,6 @@ impl Commander {
         }
         self.history_at = None;
         if let Some(to) = to {
-            let to = if to.trim().is_empty() { "~" } else { to.trim() };
             return self.go_text(side, &launch::unquote(to), window, cx);
         }
         if let Err(e) = launch::shell(&line, &dir.unwrap_or_default()) {

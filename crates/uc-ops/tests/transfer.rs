@@ -1024,8 +1024,7 @@ fn source_changed_while_waiting_is_not_removed() {
     if fs::write(d.join("probe"), "").is_ok() {
         return;
     }
-    let mut t = transfer(&d, other.path(), true);
-    t.options.preserve = false;
+    let t = transfer(&d, other.path(), true);
     let f = d.clone();
     let c = JobCtx::detached(move |_| {
         fs::write(f.join("f"), "edited").unwrap();
@@ -1839,4 +1838,53 @@ fn another_attempt_does_not_enter_an_exchanged_directory() {
     })
     .unwrap();
     assert_eq!((asked, seen), (3, vec!["d".to_string()]));
+}
+
+/// A log on a server has grown since it was listed.
+#[test]
+fn a_grown_file_is_copied_from_a_server() {
+    for mv in [false, true] {
+        let e = env();
+        put(&e.a, &[("log", "one\n")]);
+        let src = Faulty::new(&e.a);
+        let mut t = transfer(&e.a, &e.b, mv);
+        t.src = src.clone();
+        t.items = list(&*src, &VfsPath::posix("/"));
+        // Before a move the source is looked at once more, if it has an identity.
+        put(&e.a, &[("log", "one\ntwo\n")]);
+        let c = run(&t, never).unwrap();
+        assert_eq!(tree(&e.b), ["log=one\ntwo\n"]);
+        // Whoever does not know the new size says so and keeps the source.
+        assert_eq!(c.job.log().len(), tree(&e.a).len(), "{:?}", c.job.log());
+        assert!(mv || c.job.log().len() == 1);
+
+        // A shorter one looks like a broken transfer, until it is tried again.
+        fs::remove_file(e.b.join("log")).unwrap();
+        put(&e.a, &[("log", "one\ntwo\n")]);
+        t.remove_source = false;
+        t.items = list(&*src, &VfsPath::posix("/"));
+        put(&e.a, &[("log", "1")]);
+        run(&t, |_| Answer::Retry).unwrap();
+        assert_eq!(tree(&e.b), ["log=1"]);
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn checksums_of_links_and_unreadable_files() {
+    use std::os::unix::fs::PermissionsExt;
+    use uc_io::hash::Algorithm;
+    let e = env();
+    put(&e.a, &[("a", "a"), ("closed", "c"), ("z", "a")]);
+    std::os::unix::fs::symlink("a", e.a.join("link")).unwrap();
+    fs::set_permissions(e.a.join("closed"), fs::Permissions::from_mode(0o0)).unwrap();
+    if fs::read(e.a.join("closed")).is_ok() {
+        return; // root
+    }
+    let base = VfsPath::local(&e.a);
+    let c = JobCtx::detached(|_| Answer::Skip);
+    let l = checksum::create(&c, &LocalVfs, &base, list(&LocalVfs, &base), Algorithm::Md5).unwrap();
+    let names: Vec<_> = l.lines().map(|l| l.rsplit(['*', ' ']).next().unwrap()).collect();
+    assert_eq!(names, ["a", "link", "z"]);
+    assert_eq!(c.job.skipped(), 1);
 }

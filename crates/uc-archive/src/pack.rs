@@ -22,9 +22,16 @@ use std::{
     sync::Arc,
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
-use uc_core::*;
+use uc_core::{panel::is_older, *};
 use uc_i18n::t;
-use uc_ops::{Answer, JobCtx, Question, delete::guarded, job::FileInfo, walk::walk};
+use uc_io::LocalVfs;
+use uc_ops::{
+    Answer, ConflictPolicy, JobCtx, Question,
+    compare::same_content,
+    delete::guarded,
+    job::FileInfo,
+    walk::{walk, walk_following},
+};
 use zip::write::{ExtendedFileOptions, FileOptions};
 
 #[derive(Debug, Clone)]
@@ -44,6 +51,15 @@ pub struct PackOptions {
     pub keep_structure_from: Option<VfsPath>,
     /// Items put into an archive get another name where theirs is taken.
     pub beside: bool,
+    /// What to do with files that are in the archive already.
+    pub conflict: ConflictPolicy,
+    /// A difference of an hour does not make a file older.
+    pub ignore_hour: bool,
+    /// Store what links point to instead of the links. Not used for a move.
+    pub follow_links: bool,
+    /// Read a changed archive again before it replaces the old one, and before
+    /// the originals are deleted.
+    pub verify: bool,
     /// Divided into files of this size at most, when it is larger.
     pub volume: Option<u64>,
     pub temp_dir: PathBuf,
@@ -59,6 +75,10 @@ impl Default for PackOptions {
             rename_mask: None,
             keep_structure_from: None,
             beside: false,
+            conflict: ConflictPolicy::Ask,
+            ignore_hour: false,
+            follow_links: false,
+            verify: false,
             volume: None,
             temp_dir: std::env::temp_dir(),
         }
@@ -156,7 +176,7 @@ pub fn pack(
         let rel = base.as_ref().and_then(|b| e.path.relative_to(b));
         Ok(rel.unwrap_or_else(|| vec![e.name.clone()]))
     };
-    let mut list = collect(ctx, src, &items, &name)?;
+    let mut list = collect(ctx, src, &items, opts, &name)?;
     // Packing a directory into an archive inside of it.
     list.retain(|i| src.id() != dst.id() || i.entry.path != *archive);
     // A search may have found a directory and also what is in it.
@@ -282,7 +302,7 @@ fn incoming(
             }
             Ok(name)
         };
-        new = collect(ctx, src, &entries, &name)?;
+        new = collect(ctx, src, &entries, opts, &name)?;
         // A search may have found a directory and also what is in it.
         let mut seen = HashSet::new();
         new.retain(|i| seen.insert((i.entry.path.clone(), i.name.clone())));
@@ -382,12 +402,22 @@ impl<'a> Names<'a> {
     }
 
     /// Decide about files that are in the archive already.
-    fn settle(&self, run: &mut Run, new: Vec<Item>, mut all: bool) -> VfsResult<Vec<Item>> {
+    fn settle(
+        &self,
+        run: &mut Run,
+        new: Vec<Item>,
+        all: bool,
+        opts: &PackOptions,
+    ) -> VfsResult<Vec<Item>> {
         let ctx = run.ctx;
-        let mut none = false;
+        let mut policy = if all { ConflictPolicy::Overwrite } else { opts.conflict };
+        let mut given = HashSet::new();
+        if policy == ConflictPolicy::AutoRename {
+            given.extend(new.iter().map(Item::key));
+        }
         let mut kept = Vec::new();
         let mut refused: Vec<VfsPath> = Vec::new();
-        for i in new {
+        for mut i in new {
             let key = i.key();
             let path = VfsPath::Posix(key.clone());
             if refused.iter().any(|r| path.starts_with(r)) {
@@ -409,32 +439,45 @@ impl<'a> Names<'a> {
                 continue;
             }
             let clash = self.files.get(key.as_str()).filter(|_| !dir);
-            if let Some(t) = clash.filter(|_| !all) {
-                let a = if none {
-                    Answer::Skip
-                } else {
-                    ctx.ask(Question::Conflict {
-                        source: FileInfo {
-                            place: None,
-                            path: i.entry.path.clone(),
-                            size: i.entry.meta.size,
-                            modified: i.entry.meta.modified,
-                        },
-                        target: (*t).clone(),
-                        suggested_name: String::new(),
-                        can_append: false,
-                        changed: false,
-                    })
-                };
-                match a {
-                    Answer::Overwrite => {}
-                    Answer::OverwriteAll => all = true,
-                    Answer::Cancel => return Err(VfsError::cancelled()),
-                    a => {
-                        none |= a == Answer::SkipAll;
-                        run.skipped += 1;
-                        continue;
+            if let Some(t) = clash {
+                let ours = &i.entry.meta;
+                let write = match policy {
+                    ConflictPolicy::Ask => {
+                        let a = ctx.ask(Question::Conflict {
+                            source: FileInfo {
+                                place: None,
+                                path: i.entry.path.clone(),
+                                size: ours.size,
+                                modified: ours.modified,
+                            },
+                            target: (*t).clone(),
+                            suggested_name: String::new(),
+                            can_append: false,
+                            changed: false,
+                        });
+                        match a {
+                            Answer::OverwriteAll => policy = ConflictPolicy::Overwrite,
+                            Answer::SkipAll => policy = ConflictPolicy::Skip,
+                            Answer::Cancel => return Err(VfsError::cancelled()),
+                            _ => {}
+                        }
+                        matches!(a, Answer::Overwrite | Answer::OverwriteAll)
                     }
+                    ConflictPolicy::AutoRename => {
+                        self.make_free(&mut i.name, &mut given);
+                        true
+                    }
+                    ConflictPolicy::Overwrite => true,
+                    ConflictPolicy::OverwriteOlder => {
+                        is_older((t.modified, t.size), (ours.modified, ours.size), opts.ignore_hour)
+                    }
+                    ConflictPolicy::OverwriteSmaller => t.size < ours.size,
+                    ConflictPolicy::OverwriteLarger => t.size > ours.size,
+                    ConflictPolicy::Skip => false,
+                };
+                if !write {
+                    run.skipped += 1;
+                    continue;
                 }
             }
             kept.push(i);
@@ -563,7 +606,7 @@ fn change_other(
         names.taken(to)?;
     }
     make.iter().try_for_each(|p| names.taken(p))?;
-    let mut new = names.settle(&mut run, new, all)?;
+    let mut new = names.settle(&mut run, new, all, opts)?;
     // A file that cannot be read must not take the place of the old one.
     let mut readable = Vec::new();
     for i in new {
@@ -586,6 +629,7 @@ fn change_other(
         name.extend(below);
         Some(name)
     };
+    run.attributes = old.attributes_7z();
     let from: VfsRef = old.clone();
     let item = |e: FileEntry, header: Option<tar::Header>| {
         let name = new_name(&e.path.to_string())
@@ -663,9 +707,13 @@ fn change_other(
         }
         _ => unreachable!("checked above"),
     }
+    if opts.verify {
+        run.verify(&target.path, archive, &new, opts)?;
+    }
     if !vfs.metadata(archive)?.is_same_version(&version) {
         return Err(VfsError::io(t!("error-archive-changed")).at(archive));
     }
+    target.verify = opts.verify;
     target.commit(ctx, vfs, archive, true)?;
     if !vfs.capabilities().atomic_create
         && vfs.local_path(archive).is_none()
@@ -787,7 +835,7 @@ fn change_zip(
         names.taken(to)?;
     }
     make.iter().try_for_each(|p| names.taken(p))?;
-    let new = names.settle(&mut run, new, all)?;
+    let new = names.settle(&mut run, new, all, opts)?;
 
     let replaced: HashSet<String> = new.iter().map(|i| format!("/{}", i.text())).collect();
     let gone = |key: &str| replaced.contains(key) || is_removed(key);
@@ -834,9 +882,13 @@ fn change_zip(
     }
     z.finish().map_err(zip_error)?.flush()?;
     drop(old);
+    if opts.verify {
+        run.verify(&target.path, archive, &new, opts)?;
+    }
     if !vfs.metadata(archive)?.is_same_version(&seen) {
         return Err(VfsError::io(t!("error-archive-changed")).at(archive));
     }
+    target.verify = opts.verify;
     target.commit(ctx, vfs, archive, true)?;
     if !vfs.capabilities().atomic_create
         && vfs.local_path(archive).is_none()
@@ -893,6 +945,7 @@ fn collect(
     ctx: &JobCtx,
     src: &VfsRef,
     items: &[FileEntry],
+    opts: &PackOptions,
     name: &dyn Fn(&FileEntry) -> VfsResult<Vec<OsString>>,
 ) -> VfsResult<Vec<Item>> {
     let mut out = Vec::new();
@@ -905,6 +958,9 @@ fn collect(
         {
             first.meta = m;
         }
+        // A move would have to delete what the links lead to.
+        let follow = opts.follow_links && !opts.move_files;
+        let walk = if follow { walk_following } else { walk };
         walk(
             &**src,
             vec![first],
@@ -967,13 +1023,20 @@ struct Target {
     local: bool,
     /// The archive whose permissions the new one takes over.
     like: Option<PathBuf>,
+    /// Read it back from a server.
+    verify: bool,
 }
 
 impl Target {
     fn new(dst: &VfsRef, archive: &VfsPath, temp: &Path) -> VfsResult<Self> {
         let local = dst.local_path(archive);
         let dir = local.as_deref().and_then(Path::parent).unwrap_or(temp);
-        Ok(Self { path: uc_io::copy::temp_name(dir), local: local.is_some(), like: None })
+        Ok(Self {
+            path: uc_io::copy::temp_name(dir),
+            local: local.is_some(),
+            like: None,
+            verify: false,
+        })
     }
 
     /// For an archive that may be cut into parts of this size. They are made
@@ -1022,8 +1085,17 @@ impl Target {
         let o = CreateOptions { size_hint: Some(size), overwrite, ..Default::default() };
         write_file(&**dst, archive, o, |mut w| {
             copy_checked(&mut Counted { inner: &mut f, ctx }, &mut w, &|| Ok(())).map(drop)
-        })
+        })?;
+        let here = VfsPath::local(&self.path);
+        if self.verify && !same_content(ctx, (&LocalVfs, &here), (&**dst, archive))? {
+            return Err(differs(archive));
+        }
+        Ok(())
     }
+}
+
+fn differs(p: &VfsPath) -> VfsError {
+    VfsError::io("verification failed: the copy differs from the source").at(p)
 }
 
 impl Target {
@@ -1237,13 +1309,64 @@ struct Run<'a> {
     as_listed: bool,
     /// Names in a ZIP that the user skipped after an error.
     missed: HashSet<String>,
+    /// Those of the files in an old 7z.
+    attributes: HashMap<String, u32>,
 }
 
 type Input<'a> = Counted<'a, Box<dyn Read + Send>>;
 
 impl<'a> Run<'a> {
     fn new(ctx: &'a JobCtx, src: &'a VfsRef) -> Self {
-        Self { ctx, src, skip: false, skipped: 0, as_listed: false, missed: HashSet::new() }
+        Self {
+            ctx,
+            src,
+            skip: false,
+            skipped: 0,
+            as_listed: false,
+            missed: HashSet::new(),
+            attributes: HashMap::new(),
+        }
+    }
+
+    /// Is everything in the finished archive that can be read out of it again?
+    fn verify(
+        &self,
+        file: &Path,
+        archive: &VfsPath,
+        new: &[Item],
+        opts: &PackOptions,
+    ) -> VfsResult<()> {
+        uc_io::copy::settle(file).map_err(|e| VfsError::from(e).at(file.display()))?;
+        let options = crate::ArchiveOptions {
+            password: opts.password.clone(),
+            temp_dir: opts.temp_dir.clone(),
+            ..Default::default()
+        };
+        let (local, file): (VfsRef, _) = (Arc::new(LocalVfs), VfsPath::local(file));
+        let a = ArchiveVfs::open(&local, &file, options, &|| self.ctx.check())?;
+        // The rest of a ZIP is as it was, even when it is damaged or has another
+        // password.
+        let keys: HashSet<String> = new.iter().map(Item::key).collect();
+        let which = |p: &str| a.kind() != ArchiveKind::Zip || keys.contains(p);
+        if let Some(e) = crate::vfs::test_some(self.ctx, &a, &which)?.pop() {
+            return Err(e);
+        }
+        // All others have checksums.
+        if a.kind() != ArchiveKind::Tar(None) {
+            return Ok(());
+        }
+        for i in new.iter().filter(|i| i.entry.meta.kind == FileKind::File) {
+            let (src, path) = (self.src(i), &i.entry.path);
+            // What has changed since then is not deleted anyway.
+            let same = src.metadata(path).is_ok_and(|m| m.is_same_version(&i.entry.meta));
+            if same
+                && !src.converts(path)
+                && !same_content(self.ctx, (&**src, path), (&a, &VfsPath::Posix(i.key())))?
+            {
+                return Err(differs(archive));
+            }
+        }
+        Ok(())
     }
 
     fn src<'b>(&'b self, i: &'b Item) -> &'b VfsRef {
@@ -1527,9 +1650,16 @@ impl<'a> Run<'a> {
                 _ => 0o100000,
             };
             e.has_windows_attributes = true;
-            e.windows_attributes = if m.is_dir() { 0x10 } else { 0x20 } | m.readonly as u32;
+            // Read-only, hidden, and of the system.
+            let own = m.attributes.unwrap_or(0) & 7 | m.readonly as u32;
+            e.windows_attributes = if m.is_dir() { 0x10 } else { 0x20 } | own;
             if m.mode.is_some() || m.kind.is_symlink() {
                 e.windows_attributes |= 0x8000 | (kind | m.mode.unwrap_or(0o777)) << 16;
+            }
+            if i.old.is_some()
+                && let Some(a) = self.attributes.get(&i.entry.path.to_string())
+            {
+                e.windows_attributes = *a;
             }
             match m.kind {
                 FileKind::Dir => {

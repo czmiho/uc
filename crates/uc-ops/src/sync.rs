@@ -4,6 +4,7 @@ use crate::{
     ConflictPolicy, JobCtx, Transfer, TransferOptions,
     compare::same_content,
     delete::{gone_is_fine, guarded, has_trash},
+    flush,
     walk::Visited,
 };
 use std::{
@@ -514,6 +515,7 @@ pub fn execute(
         }
     }
     let [known_left, known_right] = &mut known;
+    let mut skip_all = false;
     for (from, to, action, known) in
         [(left, right, Action::ToRight, known_right), (right, left, Action::ToLeft, known_left)]
     {
@@ -523,11 +525,12 @@ pub fn execute(
         let options = &TransferOptions {
             // The user has seen the list and agreed to it.
             conflict: ConflictPolicy::Overwrite,
-            preserve: true,
             expected: Some(Arc::new(seen.map(|e| (e.path.clone(), e.meta.clone())).collect())),
             ..options.clone()
         };
-        let mut dirs = Vec::new();
+        let (mut dirs, mut copied) = (Vec::new(), false);
+        // Directories that could not be made, and nothing below them can.
+        let mut missing: Vec<VfsPath> = Vec::new();
         let target_dir = |i: &SyncItem| {
             if action == Action::ToRight { &i.right_dir[..] } else { i.left_dir() }.to_vec()
         };
@@ -544,20 +547,19 @@ pub fn execute(
             }
             // Replace a file under the name it has over there.
             if let Some(o) = other.as_ref().filter(|o| o.name != e.name) {
-                if !way_is_real(to, &target_dir(i), known)? {
-                    left_alone(ctx, i.name());
-                    continue;
+                let dir = target_dir(i);
+                match guarded(ctx, &mut skip_all, || way_is_real(to, &dir, known))? {
+                    Some(true) => {}
+                    Some(false) => {
+                        left_alone(ctx, i.name());
+                        continue;
+                    }
+                    None => continue,
                 }
                 let dir = o.path.parent().unwrap_or_else(|| to.path.clone());
-                run(
-                    ctx,
-                    from,
-                    to,
-                    dir,
-                    vec![e.clone()],
-                    Some(o.name.to_string_lossy().into()),
-                    options,
-                )?;
+                let name = Some(o.name.to_string_lossy().into());
+                part(from, to, dir, vec![e.clone()], name, options).run_part(ctx, &mut skip_all)?;
+                copied = true;
                 continue;
             }
             groups.entry(target_dir(i)).or_default().push(e.clone());
@@ -565,26 +567,59 @@ pub fn execute(
         for (dir, name) in dirs {
             ctx.check()?;
             let d = to.path.join_all(&dir).join(name);
-            if !way_is_real(to, &dir, known)? {
-                left_alone(ctx, d);
+            // Before asking about it: some systems refuse such a name, instead
+            // of telling that there is nothing.
+            if missing.iter().any(|m| d.starts_with(m)) {
                 continue;
             }
-            // The one around it may have been left out by the user.
-            make_dirs(to, &dir)?;
-            // Contents are separate items, so only the directory is made.
-            match to.vfs.mkdir(&d) {
-                Err(e) if e.kind != VfsErrorKind::AlreadyExists => return Err(e),
-                _ => {}
+            match guarded(ctx, &mut skip_all, || way_is_real(to, &dir, known))? {
+                Some(true) => {}
+                Some(false) => {
+                    left_alone(ctx, d);
+                    continue;
+                }
+                None => {
+                    missing.push(d);
+                    continue;
+                }
+            }
+            // The one around it may have been left out by the user. Contents
+            // are separate items, so only the directory is made.
+            let made = guarded(ctx, &mut skip_all, || {
+                make_dirs(to, &dir)?;
+                match to.vfs.mkdir(&d) {
+                    Err(e) if e.kind != VfsErrorKind::AlreadyExists => Err(e),
+                    _ => Ok(()),
+                }
+            })?;
+            if made.is_none() {
+                missing.push(d);
             }
         }
         for (rel, files) in groups {
             let dir = to.path.join_all(&rel);
-            if !way_is_real(to, &rel, known)? {
+            let lost = missing.iter().any(|m| dir.starts_with(m));
+            let made = match lost {
+                true => None,
+                false => guarded(ctx, &mut skip_all, || {
+                    Ok(way_is_real(to, &rel, known)? && make_dirs(to, &rel).map(|()| true)?)
+                })?,
+            };
+            if made == Some(false) {
                 files.iter().for_each(|f| left_alone(ctx, &f.path));
                 continue;
             }
-            make_dirs(to, &rel)?;
-            run(ctx, from, to, dir, files, None, options)?;
+            if made.is_none() {
+                for f in &files {
+                    ctx.skip(t!("warn-skipped", error = f.path.to_string()));
+                }
+                continue;
+            }
+            part(from, to, dir, files, None, options).run_part(ctx, &mut skip_all)?;
+            copied = true;
+        }
+        if copied {
+            flush(ctx, &to.vfs, &to.path, options)?;
         }
     }
     Ok(())
@@ -603,15 +638,14 @@ fn make_dirs(to: &Side, rel: &[OsString]) -> VfsResult<()> {
     Ok(())
 }
 
-fn run(
-    ctx: &JobCtx,
+fn part(
     from: &Side,
     to: &Side,
     dst_dir: VfsPath,
     items: Vec<FileEntry>,
     rename_to: Option<String>,
     options: &TransferOptions,
-) -> VfsResult<()> {
+) -> Transfer {
     Transfer {
         src: from.vfs.clone(),
         items,
@@ -622,5 +656,4 @@ fn run(
         remove_source: false,
         options: options.clone(),
     }
-    .run(ctx)
 }

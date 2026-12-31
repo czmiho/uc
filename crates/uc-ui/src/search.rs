@@ -173,17 +173,17 @@ impl SearchView {
         let only_marked = before.is_some_and(|s| s.only_marked);
         let among = before.and_then(|s| s.among.clone());
         let mut subs = vec![cx.observe(&app, |this: &mut Self, _, cx| this.poll(cx))];
-        let mut input = |cx: &mut Context<Self>| {
+        let mut input = |preset: bool, cx: &mut Context<Self>| {
             let i = cx.new(|cx| InputState::new(window, cx));
-            subs.push(cx.listen(&i, window, |this, _, e: &InputEvent, window, cx| {
-                if matches!(e, InputEvent::PressEnter { .. }) {
-                    this.start(window, cx);
-                }
+            subs.push(cx.listen(&i, window, move |this, _, e: &InputEvent, window, cx| match e {
+                InputEvent::PressEnter { .. } if preset => this.save_preset(window, cx),
+                InputEvent::PressEnter { .. } => this.start(window, cx),
+                _ => {}
             }));
             i
         };
         let [name, roots, text, from, to, age, older, size, preset] =
-            std::array::from_fn(|_| input(cx));
+            std::array::from_fn(|i| input(i == 8, cx));
         name.read(cx).focus_handle(cx).focus(window, cx);
         let (stored, presets, problem) = config::Shared::load(file);
         if let Some(e) = problem {
@@ -628,6 +628,20 @@ impl SearchView {
         cx.notify();
     }
 
+    /// Under the name that was typed.
+    fn save_preset(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let name = self.preset.read(cx).value().trim().to_string();
+        match self.query(cx) {
+            Ok(q) if !name.is_empty() => {
+                self.presets.items.insert(name, q);
+                self.save_presets(window, cx);
+            }
+            Ok(_) => self.error = Some(t!("preset-name-missing")),
+            Err(e) => self.error = Some(e),
+        }
+        cx.notify();
+    }
+
     fn save_presets(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if let Err(e) = self.stored.save(&mut self.presets) {
             notify_error(e, window, cx);
@@ -1069,22 +1083,14 @@ impl SearchView {
     fn preset_page(&self, cx: &mut Context<Self>) -> Div {
         v_flex()
             .gap_2()
-            .child(h_flex().gap_2().child(Input::new(&self.preset).id("preset").small()).child(
-                Button::new("save-preset").small().label(t!("save")).on_click(cx.listener(
-                    |v, _, window, cx| {
-                        let name = v.preset.read(cx).value().trim().to_string();
-                        match v.query(cx) {
-                            Ok(q) if !name.is_empty() => {
-                                v.presets.items.insert(name, q);
-                                v.save_presets(window, cx);
-                            }
-                            Ok(_) => v.error = Some(t!("preset-name-missing")),
-                            Err(e) => v.error = Some(e),
-                        }
-                        cx.notify();
-                    },
-                )),
-            ))
+            .child(
+                h_flex().gap_2().child(Input::new(&self.preset).id("preset").small()).child(
+                    Button::new("save-preset")
+                        .small()
+                        .label(t!("save"))
+                        .on_click(cx.listener(|v, _, window, cx| v.save_preset(window, cx))),
+                ),
+            )
             .child(v_flex().id("presets").max_h(px(140.)).overflow_y_scroll().children(
                 self.presets.items.keys().enumerate().map(|(i, k)| {
                     let (load, del) = (k.clone(), k.clone());

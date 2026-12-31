@@ -135,8 +135,11 @@ fn new(
 
 #[cfg(test)]
 impl Tree {
+    pub fn line_of(&self, p: &VfsPath) -> Option<usize> {
+        self.rows.iter().position(|(_, d)| d.path == *p)
+    }
     pub fn shows(&self, p: &VfsPath) -> bool {
-        self.rows.iter().any(|(_, d)| d.path == *p)
+        self.line_of(p).is_some()
     }
 }
 
@@ -482,8 +485,13 @@ impl Tree {
                             x.child(
                                 div()
                                     .id(("arrow", i))
+                                    .test_support()
                                     .w(px(14.))
                                     .when(!empty, |x| x.child(Icon::from(arrow).size(px(12.))))
+                                    // Not for the line, which would go there.
+                                    .on_mouse_down(MouseButton::Left, |_, _, cx| {
+                                        cx.stop_propagation()
+                                    })
                                     .on_click(
                                         cx.listener(move |t, _, _, cx| t.toggle(path.clone(), cx)),
                                     ),

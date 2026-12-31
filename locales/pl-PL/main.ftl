@@ -325,6 +325,7 @@ file-exists = Plik już istnieje.
 import-help = Total Commander (wcx_ftp.ini, wincmd.ini), WinSCP (WinSCP.ini lub eksport .reg) albo plik wyeksportowany stąd (.ucvault, .json).
 import-password = Hasło zaszyfrowanego pliku .ucvault albo hasło główne programu Total Commander lub WinSCP:
 import-wrong-master = To nie jest hasło główne tego pliku. Zostaw pole puste, aby zaimportować bez haseł.
+import-no-password = Plik jest zaszyfrowany. Podaj jego hasło.
 import-nothing = Plik nie zawiera żadnych połączeń.
 import-preview = Co zostanie zaimportowane
 import-found = Połączenia: { $connections }, ulubione katalogi: { $dirs }
@@ -458,6 +459,7 @@ compare-newer = Plik { $path } został w międzyczasie zmieniony przez inny prog
 compare-unsaved = Te pliki mają niezapisane zmiany:
 dont-save = Nie zapisuj
 files-equal = Pliki są identyczne.
+texts-equal = Tekst jest taki sam, ale pliki nie są identyczne.
 differences = { $count ->
     [one] { $count } różnica
     [few] { $count } różnice
@@ -584,7 +586,7 @@ plugins-help = Wtyczki archiwizatorów Total Commandera (WCX) otwierają kolejne
 plugins-wine = W tym systemie wtyczki działają w Wine, co jest na razie eksperymentem. Pierwsze użycie przygotuje około 1 GB jego plików.
 plugin-add = Dodaj wtyczkę…
 plugin-extensions = Rozszerzenia, na przykład mht;mhtml
-plugin-no-host = Obok programu brakuje { $name }, więc wtyczki nie można użyć.
+plugin-no-host = Bez pliku { $name } nie można użyć wtyczki. Znajduje się on w pakiecie do pobrania z „plugins” w nazwie.
 plugin-no-wine = Wtyczki wymagają Wine, które nie jest zainstalowane.
 plugin-not-loaded = Nie można wczytać wtyczki.
 plugin-crashed = Wtyczka uległa awarii.

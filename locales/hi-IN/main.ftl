@@ -320,6 +320,7 @@ file-exists = फ़ाइल पहले से मौजूद है।
 import-help = Total Commander (wcx_ftp.ini, wincmd.ini), WinSCP (WinSCP.ini या .reg एक्सपोर्ट) या यहाँ से एक्सपोर्ट की गई फ़ाइल (.ucvault, .json)।
 import-password = एन्क्रिप्ट की गई .ucvault फ़ाइल का पासवर्ड, या Total Commander या WinSCP का मास्टर पासवर्ड:
 import-wrong-master = यह इस फ़ाइल का मास्टर पासवर्ड नहीं है। बिना पासवर्ड के इंपोर्ट करने के लिए फ़ील्ड खाली छोड़ें।
+import-no-password = फ़ाइल एन्क्रिप्टेड है। इसका पासवर्ड दर्ज करें।
 import-nothing = फ़ाइल में कोई कनेक्शन नहीं है।
 import-preview = क्या इंपोर्ट होगा
 import-found = कनेक्शन: { $connections }, पसंदीदा डायरेक्टरी: { $dirs }
@@ -452,6 +453,7 @@ compare-newer = इस बीच किसी अन्य प्रोग्र
 compare-unsaved = इन फ़ाइलों में बिना सहेजे परिवर्तन हैं:
 dont-save = न सहेजें
 files-equal = फ़ाइलें एक जैसी हैं।
+texts-equal = पाठ एक जैसा है, लेकिन फ़ाइलें पूरी तरह एक जैसी नहीं हैं।
 differences = { $count ->
     [one] { $count } अंतर
    *[other] { $count } अंतर
@@ -576,7 +578,7 @@ plugins-help = Total Commander के आर्काइव प्लगइन (
 plugins-wine = इस सिस्टम पर प्लगइन Wine में चलते हैं, जो अभी एक प्रयोग है। पहली बार उपयोग करने पर उसकी लगभग 1 GB फ़ाइलें तैयार होती हैं।
 plugin-add = प्लगइन जोड़ें…
 plugin-extensions = एक्सटेंशन, जैसे mht;mhtml
-plugin-no-host = प्रोग्राम के साथ { $name } नहीं है, इसलिए प्लगइन का उपयोग नहीं हो सकता।
+plugin-no-host = { $name } के बिना प्लगइन का उपयोग नहीं हो सकता। यह उस डाउनलोड में है जिसके नाम में “plugins” है।
 plugin-no-wine = प्लगइन के लिए Wine चाहिए, जो इंस्टॉल नहीं है।
 plugin-not-loaded = प्लगइन लोड नहीं हो सका।
 plugin-crashed = प्लगइन क्रैश हो गया।

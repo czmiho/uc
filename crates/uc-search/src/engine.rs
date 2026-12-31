@@ -331,7 +331,19 @@ impl Worker<'_> {
         entry: FileEntry,
         archive: &Option<Box<FileEntry>>,
     ) -> Option<Task> {
-        if !self.query.matches_entry(&entry) {
+        let mut kind = entry.meta.kind;
+        let link = self.scope.follow_links && kind == FileKind::Symlink { to_dir: false };
+        let matches = if link && self.query.behind_links {
+            // The name first: asking about each link takes time.
+            let file = self.query.matches_name(&entry).then(|| vfs.metadata(&entry.path).ok());
+            file.flatten().is_some_and(|m| {
+                kind = m.kind;
+                self.query.matches(&entry, &m)
+            })
+        } else {
+            self.query.matches_entry(&entry)
+        };
+        if !matches {
             return None;
         }
         let (vfs, archive) = (vfs.clone(), archive.clone());
@@ -339,7 +351,7 @@ impl Worker<'_> {
             (self.on_hit)(Hit { vfs, entry, offset: None, archive, group: None });
             return None;
         }
-        (entry.meta.kind == FileKind::File).then_some(Task::Content { vfs, entry, archive })
+        (kind == FileKind::File).then_some(Task::Content { vfs, entry, archive })
     }
 
     fn among(

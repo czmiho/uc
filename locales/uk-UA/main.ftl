@@ -325,6 +325,7 @@ file-exists = Файл уже існує.
 import-help = Total Commander (wcx_ftp.ini, wincmd.ini), WinSCP (WinSCP.ini або експорт .reg) чи файл, експортований звідси (.ucvault, .json).
 import-password = Пароль зашифрованого файлу .ucvault або головний пароль Total Commander чи WinSCP:
 import-wrong-master = Це не головний пароль цього файлу. Залиште поле порожнім, щоб імпортувати без паролів.
+import-no-password = Файл зашифровано. Введіть його пароль.
 import-nothing = Файл не містить з’єднань.
 import-preview = Що буде імпортовано
 import-found = З’єднання: { $connections }, вибрані каталоги: { $dirs }
@@ -458,6 +459,7 @@ compare-newer = Тим часом інша програма змінила { $pa
 compare-unsaved = Ці файли мають незбережені зміни:
 dont-save = Не зберігати
 files-equal = Файли однакові.
+texts-equal = Текст однаковий, але файли не ідентичні.
 differences = { $count ->
     [one] { $count } відмінність
     [few] { $count } відмінності
@@ -584,7 +586,7 @@ plugins-help = Архівні плагіни Total Commander (WCX) відкри�
 plugins-wine = У цій системі плагіни працюють у Wine, і це поки що експеримент. Перше використання підготує близько 1 ГБ його файлів.
 plugin-add = Додати плагін…
 plugin-extensions = Розширення, наприклад mht;mhtml
-plugin-no-host = Поруч із програмою бракує { $name }, тому плагін не можна використати.
+plugin-no-host = Без { $name } плагін не можна використати. Файл є в завантаженні, що має в назві «plugins».
 plugin-no-wine = Плагіни потребують Wine, який не встановлено.
 plugin-not-loaded = Не вдалося завантажити плагін.
 plugin-crashed = Плагін аварійно завершився.

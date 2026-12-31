@@ -550,10 +550,9 @@ impl Manager {
             .cloned()
             .collect();
         v.sort_by_cached_key(|c| {
-            (
-                uc_core::natural::NaturalKey::new(&c.folder),
-                uc_core::natural::NaturalKey::new(&c.name),
-            )
+            // Each level for itself: a space comes before a slash.
+            let folder = c.folder.split('/').map(uc_core::natural::NaturalKey::new);
+            (folder.collect::<Vec<_>>(), uc_core::natural::NaturalKey::new(&c.name))
         });
         v
     }
@@ -992,15 +991,8 @@ fn read_connection(old: &Connection, v: &Values) -> Result<Connection, String> {
         }
         Some(n)
     };
-    let server = |c: &Connection| {
-        let protocol = if c.protocol.is_ssh() { Protocol::Sftp } else { c.protocol };
-        // Behind another one there may be another server of the same name.
-        let gate = c.jump.as_ref().map(|j| (j.host.clone(), j.port));
-        let proxy = c.proxy.as_ref().map(|p| (p.host.clone(), p.port()));
-        (protocol, c.host.clone(), c.port, c.user.clone(), gate, proxy)
-    };
     // A password is for one server only.
-    if v.text("password").is_empty() && server(&c) != server(old) {
+    if v.text("password").is_empty() && c.server() != old.server() {
         c.password = Secret::default();
     }
     Ok(if v.flag("no-password") { c.without_secrets() } else { c })
@@ -1234,7 +1226,11 @@ fn read_import(file: &Path, data: &[u8], password: Option<&str>) -> Result<Found
     let name = file.file_name().unwrap_or_default().to_string_lossy().to_lowercase();
     let mut f = Found::default();
     if name.ends_with(".ucvault") || name.ends_with(".json") {
-        f.connections = uc_vault::import(data, password).map_err(vault_text)?;
+        f.connections = uc_vault::import(data, password).map_err(|e| match e {
+            // This is not about the connections of the user.
+            VaultError::Locked => t!("import-no-password"),
+            e => vault_text(e),
+        })?;
     } else if name.contains("winscp") || name.ends_with(".reg") {
         let i = uc_import::winscp(data, password).map_err(|_| t!("import-wrong-master"))?;
         (f.connections, f.warnings) = (i.connections, i.warnings);

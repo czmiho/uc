@@ -156,36 +156,24 @@ impl Commander {
         if w.show == Show::Nothing {
             return;
         }
-        let log = w.job.log();
+        let (title, warned) = (w.job.title.clone(), w.job.warned());
+        // It stays until the user has seen which files it is about.
+        let report = |n: Notification| {
+            let job = w.job.clone();
+            n.autohide(false).on_click(move |_, window, cx| report(&job, window, cx))
+        };
         match state {
-            JobState::Failed(e) if w.show == Show::Dialog => {
-                form::message(w.job.title.clone(), e.to_string(), window, cx);
+            JobState::Failed(_) if w.show == Show::Dialog => {
+                crate::jobs::report(&w.job, window, cx)
             }
-            JobState::Failed(e) => notify_error(format!("{}: {e}", w.job.title), window, cx),
-            _ if !log.is_empty() => {
-                let shown = log.iter().take(30).cloned().collect::<Vec<_>>().join("\n");
-                let rest = match log.len().saturating_sub(30) {
-                    0 => String::new(),
-                    n => format!("\n{}", t!("and-more", count = n as i64)),
-                };
-                if w.show == Show::Dialog {
-                    form::message(
-                        t!("job-warnings", title = w.job.title.clone()),
-                        shown + &rest,
-                        window,
-                        cx,
-                    );
-                } else {
-                    let n = log.len() as i64;
-                    window.push_notification(
-                        Notification::warning(t!(
-                            "job-done-warnings",
-                            title = w.job.title.clone(),
-                            count = n
-                        )),
-                        cx,
-                    );
-                }
+            JobState::Failed(e) => {
+                let n = Notification::error(format!("{title}: {e}"));
+                window.push_notification(if warned > 0 { report(n) } else { n }, cx);
+            }
+            _ if warned > 0 && w.show == Show::Dialog => crate::jobs::report(&w.job, window, cx),
+            _ if warned > 0 => {
+                let text = t!("job-done-warnings", title = title, count = warned as i64);
+                window.push_notification(report(Notification::warning(text)), cx);
             }
             JobState::Done if w.show == Show::Quiet => window.push_notification(
                 Notification::success(t!("job-done", title = w.job.title.clone())),
@@ -205,6 +193,24 @@ impl Commander {
         }
         cx.notify();
     }
+}
+
+/// Why a job has failed, and what it has left out.
+pub fn report(job: &Job, window: &mut Window, cx: &mut App) {
+    let log = job.log();
+    let failed = match job.state() {
+        JobState::Failed(e) => Some(e.to_string()),
+        _ => None,
+    };
+    let title = match failed {
+        Some(_) => job.title.clone(),
+        None => t!("job-warnings", title = job.title.clone()),
+    };
+    let more = log.len().saturating_sub(30);
+    let more = (more > 0).then(|| t!("and-more", count = more as i64));
+    let gap = (failed.is_some() && !log.is_empty()).then(String::new);
+    let lines = failed.into_iter().chain(gap).chain(log.into_iter().take(30)).chain(more);
+    form::message(title, lines.collect::<Vec<_>>().join("\n"), window, cx);
 }
 
 /// Both files in the window for comparing, while the question stays open.

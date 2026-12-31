@@ -148,7 +148,12 @@ impl Fixture {
         cx.run_until_parked();
     }
 
-    fn click(&self, window: AnyWindowHandle, id: &'static str, cx: &mut TestAppContext) {
+    fn click(
+        &self,
+        window: AnyWindowHandle,
+        id: impl Into<gpui::ElementId>,
+        cx: &mut TestAppContext,
+    ) {
         cx.update_window(window, |_, w, cx| {
             w.render_frame(cx);
             w.click(id, cx);
@@ -157,7 +162,12 @@ impl Fixture {
         cx.run_until_parked();
     }
 
-    fn has(&self, window: AnyWindowHandle, id: &'static str, cx: &mut TestAppContext) -> bool {
+    fn has(
+        &self,
+        window: AnyWindowHandle,
+        id: impl Into<gpui::ElementId>,
+        cx: &mut TestAppContext,
+    ) -> bool {
         cx.update_window(window, |_, w, cx| {
             w.render_frame(cx);
             w.try_find(id).is_some()
@@ -2239,6 +2249,32 @@ fn progress_waits_for_an_open_dialog(cx: &mut TestAppContext) {
     f.until(cx, "the end", |f, cx| !f.has(main, "background", cx));
 }
 
+/// What a job in the background has left out can be read afterwards.
+#[gpui_kit::test]
+fn warnings_of_quiet_jobs_can_be_read(cx: &mut TestAppContext) {
+    let mut f = Fixture::new(cx);
+    let app = f.app.clone();
+    cx.update(|cx| {
+        crate::commander::in_main(&app, cx, move |a, w, cx| {
+            let work = |ctx: &uc_ops::JobCtx| {
+                (0..32).for_each(|n| ctx.warn(format!("left out {n}")));
+                Ok(())
+            };
+            let queue = uc_ops::queue_name(&[]);
+            let (start, show) = (uc_ops::Start::Queue, crate::jobs::Show::Quiet);
+            a.start_job("quiet".into(), queue, start, show, w, cx, work, |_, _, _, _| {});
+        })
+    });
+    f.until(cx, "the end", |f, cx| cx.update(|cx| f.app.read(cx).jobs.active() == 0));
+    f.run(Command::Transfers, cx);
+    let window = f.tool(cx);
+    let n = cx.update(|cx| f.app.read(cx).jobs.jobs()[0].id as usize);
+    f.click(window, ("warnings", n), cx);
+    let said = f.said(window, Role::Paragraph, cx);
+    assert!(said.contains("left out 0\n") && said.contains("left out 29"), "{said}");
+    assert!(!said.contains("left out 30") && said.contains('2'), "{said}");
+}
+
 /// Files with the same name from two directories, moved into archives.
 #[gpui_kit::test]
 fn packs_each_file_on_its_own(cx: &mut TestAppContext) {
@@ -3070,4 +3106,184 @@ fn tool_bar_is_changed(cx: &mut TestAppContext) {
     f.click(main, "tool-usual", cx);
     f.click(main, "ok", cx);
     assert_eq!(buttons(&f, cx), None);
+}
+
+/// The arrow opens a branch of the tree and does not go there.
+#[gpui_kit::test]
+fn arrows_of_the_tree_only_open_branches(cx: &mut TestAppContext) {
+    let mut f = Fixture::with(cx, |p| std::fs::create_dir_all(p.join("left/sub/deep")).unwrap());
+    f.run(Command::TreePanel, cx);
+    let left = VfsPath::local(f.path("left"));
+    let line = |f: &Fixture, p: &VfsPath, cx: &mut TestAppContext| {
+        cx.update(|cx| f.app.read(cx).tree.as_ref().unwrap().read(cx).line_of(p))
+    };
+    let (sub, deep) = (left.join("sub"), left.join("sub").join("deep"));
+    f.until(cx, "the tree", |f, cx| line(f, &sub, cx).is_some());
+    for open in [true, false] {
+        let i = line(&f, &sub, cx).unwrap();
+        cx.update_window(f.main, |_, w, cx| {
+            w.render_frame(cx);
+            w.click(("arrow", i), cx);
+        })
+        .unwrap();
+        cx.run_until_parked();
+        f.until(cx, "the branch", |f, cx| line(f, &deep, cx).is_some() == open);
+        assert_eq!(cx.update(|cx| f.app.read(cx).place(0).1), left);
+    }
+}
+
+#[gpui_kit::test]
+fn tabs_and_filters_stay_in_order(cx: &mut TestAppContext) {
+    let mut f = Fixture::new(cx);
+    let main = f.main;
+    // What cannot be opened leaves no other tab behind.
+    cx.update(|cx| f.app.update(cx, |a, _| a.sides[0].tabs.current_mut().locked = true));
+    let tabs = |f: &Fixture, cx: &mut TestAppContext| {
+        cx.update(|cx| f.app.read(cx).sides[0].tabs.items.len())
+    };
+    let to = VfsPath::local(f.path("left/a.txt"));
+    cx.update_window(main, |_, w, cx| {
+        f.app.update(cx, |a, cx| {
+            let vfs = a.place(0).0;
+            a.go(0, vfs, to, Goto::Normal(None), w, cx);
+        })
+    })
+    .unwrap();
+    f.until(cx, "the error", |f, cx| !cx.update(|cx| f.app.read(cx).sides[0].loading));
+    assert_eq!(tabs(&f, cx), 1);
+    f.go(0, "left/sub", cx);
+    assert_eq!(tabs(&f, cx), 2);
+    f.go(0, "left", cx);
+
+    f.run(Command::QuickFilter, cx);
+    assert!(cx.update(|cx| f.app.read(cx).sides[0].filter.is_some()));
+    f.run(Command::SwapPanels, cx);
+    cx.update(|cx| assert!(f.app.read(cx).sides.iter().all(|s| s.filter.is_none())));
+}
+
+#[test]
+fn commands_that_only_go_somewhere() {
+    use crate::toolbar::goes_to;
+    for (command, to) in [
+        ("cd ~/x y", Some("~/x y")),
+        ("cd", Some("~")),
+        ("cd '/a && b'", Some("'/a && b'")),
+        ("cd ~/project && git pull", None),
+        ("cd \"/a b\" && echo \"c\"", None),
+        ("cdrecord x", None),
+    ] {
+        assert_eq!(goes_to(command), to, "{command}");
+    }
+}
+
+#[gpui_kit::test]
+fn a_preset_of_searching_is_saved_by_enter(cx: &mut TestAppContext) {
+    let mut f = Fixture::new(cx);
+    f.run(Command::Search, cx);
+    let w = f.tool(cx);
+    f.typed(w, "*.txt", cx);
+    f.click(w, "presets", cx);
+    f.click(w, "preset", cx);
+    f.typed(w, "Texts", cx);
+    f.keys(w, "enter", cx);
+    let dir = cx.update(|cx| f.app.read(cx).dir.clone());
+    let saved = std::fs::read_to_string(dir.join("search-presets.toml")).unwrap();
+    assert!(saved.contains("Texts") && saved.contains("*.txt"), "{saved}");
+    assert_eq!(cx.update(|cx| f.app.read(cx).jobs.active()), 0);
+}
+
+/// Whatever ends the typing, the line stays; only Esc drops it.
+#[gpui_kit::test]
+fn a_typed_line_is_not_lost(cx: &mut TestAppContext) {
+    let mut f = Fixture::with(cx, |p| {
+        std::fs::write(p.join("left/a.txt"), "one\nsame\ntwo\nsame\nthree\n").unwrap();
+        std::fs::write(p.join("right/a.txt"), "ONE\nsame\nTWO\nsame\nTHREE\n").unwrap();
+    });
+    f.focus(0, "a.txt", cx);
+    f.run(Command::CompareContent, cx);
+    let w = f.tool(cx);
+    let shown = |cx: &mut TestAppContext| cx.update(|cx| crate::compare::shown(w, cx));
+    // Only an active window tells that something has lost the focus.
+    cx.update_window(w, |_, w, _| w.activate_window()).unwrap();
+    f.until(cx, "the comparison", |_, cx| shown(cx).blocks == 3);
+    let typed = |f: &Fixture, line: usize, text: &str, cx: &mut TestAppContext| {
+        cx.update(|cx| crate::compare::edit(w, 1, line, cx));
+        f.keys(w, "secondary-a", cx);
+        f.typed(w, text, cx);
+    };
+    // The difference that is chosen stays chosen, although one before it is gone.
+    f.keys(w, "f8", cx);
+    f.keys(w, "f8", cx);
+    assert_eq!(shown(cx).block, Some(2));
+    typed(&f, 0, "one", cx);
+    f.click(w, "find", cx);
+    f.until(cx, "the line", |_, cx| shown(cx).blocks == 2 && !shown(cx).busy);
+    assert_eq!(shown(cx).block, Some(1));
+    f.click(w, "swap", cx);
+    f.until(cx, "the other order", |_, cx| !shown(cx).busy);
+    assert_eq!(shown(cx).block, Some(1));
+    f.click(w, "swap", cx);
+    f.until(cx, "the first order", |_, cx| !shown(cx).busy);
+
+    typed(&f, 2, "nothing", cx);
+    f.keys(w, "escape", cx);
+    typed(&f, 2, "a longer line", cx);
+    f.keys(w, "secondary-s", cx);
+    let stored = "one\nsame\na longer line\nsame\nTHREE\n";
+    f.until(cx, "the file", |f, cx| f.read("right/a.txt") == stored && !shown(cx).busy);
+    assert_eq!(shown(cx).sizes[1], stored.len() as u64);
+
+    typed(&f, 4, "three", cx);
+    f.click(w, "case", cx);
+    f.until(cx, "the comparison", |_, cx| shown(cx).blocks == 1 && !shown(cx).busy);
+    typed(&f, 2, "two", cx);
+    f.keys(w, "enter", cx);
+    f.until(cx, "no difference", |_, cx| shown(cx).blocks == 0 && !shown(cx).busy);
+    assert!(shown(cx).same);
+}
+
+#[gpui_kit::test]
+fn finds_and_wraps_in_the_viewer(cx: &mut TestAppContext) {
+    let mut f = Fixture::with(cx, |p| {
+        let far = format!("{}ŽLUŤ konec", "x ".repeat(1500));
+        let paragraph = format!("{}\n", "slovo ".repeat(100));
+        let text = format!("začátek\n{far}\n{}poslední", paragraph.repeat(60));
+        std::fs::write(p.join("left/a.txt"), text).unwrap();
+    });
+    f.focus(0, "a.txt", cx);
+    f.run(Command::View, cx);
+    let w = f.tool(cx);
+    let seen = |cx: &mut TestAppContext| {
+        cx.update_window(w, |_, w, cx| w.render_frame(cx)).unwrap();
+        cx.update(|cx| crate::lister::seen(w, cx))
+    };
+    f.until(cx, "the text", |_, cx| !seen(cx).0.is_empty());
+    let text = f.read("left/a.txt");
+    let at = text.find("ŽLUŤ").unwrap() as u64;
+    // In whatever case, and far to the right.
+    f.keys(w, "f7", cx);
+    f.typed(w, "žluť", cx);
+    f.keys(w, "enter", cx);
+    f.until(cx, "the word", |_, cx| seen(cx).1 == Some(at..at + 6));
+    assert!(seen(cx).2 > 1000.);
+    f.keys(w, "w", cx);
+    let lines = seen(cx).0;
+    assert!(lines.iter().all(|l| l.chars().count() < 300) && lines.len() > 10);
+    // One page follows the other, to the very end.
+    f.keys(w, "home", cx);
+    let mut all = String::new();
+    for _ in 0..200 {
+        let (lines, ..) = seen(cx);
+        let page = lines.len() - 2;
+        if lines.last().is_some_and(|l| l == "poslední") {
+            all += &lines.concat();
+            break;
+        }
+        all += &lines[..page - 1].concat();
+        f.keys(w, "pagedown", cx);
+    }
+    assert_eq!(all, text.replace('\n', ""));
+    f.keys(w, "home", cx);
+    f.keys(w, "end", cx);
+    assert_eq!(seen(cx).0.last().unwrap(), "poslední");
 }

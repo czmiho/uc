@@ -21,8 +21,6 @@ use uc_core::{VfsError, VfsErrorKind as Kind, VfsResult};
 use uc_vault::{Connection, Protocol, Proxy, ProxyKind};
 
 const TIMEOUT: &str = "the server does not answer";
-/// A server may need a while to put a large file together.
-const SLOW: u32 = 6;
 const PIECE: usize = 64 << 10;
 
 /// Certificates are checked in the middle of a handshake, which cannot wait for
@@ -51,7 +49,7 @@ pub struct Http {
     /// `https://host:port` without a slash at the end.
     pub origin: String,
     judge: Arc<Judge>,
-    timeout: Duration,
+    pub timeout: Duration,
 }
 
 /// Is the request still moving?
@@ -140,12 +138,14 @@ fn silence() -> VfsError {
 pub struct Patience {
     /// Repetitions after a lost connection.
     pub again: u32,
-    /// The server has more to do than to answer.
-    pub slow: bool,
+    /// How many times longer than usual the server may work before it answers.
+    pub slow: u32,
 }
+/// It has to store what it got.
+pub const SLOW: u32 = 6;
 /// Harmless when done twice.
-pub const REPEAT: Patience = Patience { again: 1, slow: false };
-pub const ONCE: Patience = Patience { again: 0, slow: false };
+pub const REPEAT: Patience = Patience { again: 1, slow: 1 };
+pub const ONCE: Patience = Patience { again: 0, slow: 1 };
 
 fn builder(o: &NetOptions) -> ClientBuilder {
     Client::builder()
@@ -186,6 +186,20 @@ fn through(proxy: Option<&Proxy>, b: ClientBuilder) -> VfsResult<ClientBuilder> 
     Ok(b.proxy(proxy))
 }
 
+/// The user may want to cancel what a server does.
+pub async fn unless<T>(
+    check: &dyn Fn(u64) -> VfsResult<()>,
+    f: impl Future<Output = VfsResult<T>>,
+) -> VfsResult<T> {
+    let mut f = std::pin::pin!(f);
+    loop {
+        tokio::select! {
+            r = &mut f => return r,
+            () = tokio::time::sleep(Duration::from_millis(200)) => check(0)?,
+        }
+    }
+}
+
 impl Http {
     pub fn new(c: &Connection, o: &NetOptions, prompter: Arc<dyn Prompter>) -> VfsResult<Self> {
         let tls = matches!(c.protocol, Protocol::S3 | Protocol::WebDav);
@@ -202,12 +216,14 @@ impl Http {
             .use_preconfigured_tls((*config).clone())
             .build()
             .map_err(|e| error(&e))?;
-        Ok(Self {
-            client,
-            origin: format!("http{}://{host}{port}", if tls { "s" } else { "" }),
-            judge,
-            timeout: o.timeout,
-        })
+        let origin = format!("http{}://{host}{port}", if tls { "s" } else { "" });
+        // The name as it will be sent, in small letters. It gets signed.
+        let origin = reqwest::Url::parse(&origin)
+            .ok()
+            .map(|u| u.origin().ascii_serialization())
+            .filter(|o| o.contains("://"))
+            .unwrap_or(origin);
+        Ok(Self { client, origin, judge, timeout: o.timeout })
     }
 
     /// For the clouds, whose certificates are always in order.
@@ -228,7 +244,7 @@ impl Http {
     }
 
     /// One attempt, whatever the answer.
-    pub async fn once(&self, r: RequestBuilder, data: Data, slow: bool) -> VfsResult<Response> {
+    pub async fn once(&self, r: RequestBuilder, data: Data, slow: u32) -> VfsResult<Response> {
         let left = match &data {
             Data::Bytes(b) => b.len() as u64,
             Data::Channel(_, n) => *n,
@@ -239,10 +255,13 @@ impl Http {
         let mut sending = std::pin::pin!(r.body(reqwest::Body::wrap(body)).send());
         loop {
             tokio::select! {
+                // While the job is paused nobody comes here, and an answer that
+                // is ready counts more than the time.
+                biased;
                 r = &mut sending => return r.map_err(|e| error(&e)),
                 () = tokio::time::sleep(Duration::from_millis(200)) => {
                     let p = pulse.lock();
-                    let limit = self.timeout * if slow && p.sent { SLOW } else { 1 };
+                    let limit = self.timeout * if p.sent { slow } else { 1 };
                     if !p.starved && p.at.elapsed() > limit {
                         return Err(silence());
                     }
@@ -454,6 +473,27 @@ pub fn encode(b: &[u8], path: bool) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// S3 signs the name of the server as it is sent.
+    #[test]
+    fn names_of_servers_are_in_small_letters() {
+        struct Nobody;
+        impl Prompter for Nobody {
+            fn trust(&self, _: &HostCheck) -> bool {
+                false
+            }
+            fn ask(&self, _: &crate::Ask) -> Option<Vec<uc_vault::Secret>> {
+                None
+            }
+        }
+        let origin = |protocol, host: &str, port| {
+            let c = Connection { protocol, host: host.into(), port, ..Default::default() };
+            Http::new(&c, &NetOptions::default(), Arc::new(Nobody)).unwrap().origin
+        };
+        assert_eq!(origin(Protocol::S3Http, "NAS", 9000), "http://nas:9000");
+        assert_eq!(origin(Protocol::S3, "Minio.Test", 0), "https://minio.test");
+        assert_eq!(origin(Protocol::WebDav, "::1", 8443), "https://[::1]:8443");
+    }
 
     #[test]
     fn reads_xml() {

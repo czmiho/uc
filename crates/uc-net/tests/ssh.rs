@@ -290,6 +290,31 @@ fn agent() {
         Connection { password: Secret::default(), use_agent: true, ..conn(s.port, Protocol::Sftp) };
     assert!(ok);
     connect(&c, &o, Script::new(true, &[])).unwrap();
+    // The agent has unlocked it, so nobody is asked.
+    save(&key, &f, "phrase");
+    let c = Connection { key_file: f.to_str().unwrap().into(), ..c };
+    connect(&c, &o, Script::new(true, &[])).unwrap();
+}
+
+/// Refusing to unlock a key that is only at hand leads to the password.
+#[test]
+fn a_locked_key_can_be_left_out() {
+    let d = tempfile::tempdir().unwrap();
+    let (o, f) = (options(d.path()), d.path().join("k"));
+    save(&new_key(), &f, "phrase");
+    let config = format!("IdentityFile {}\n", f.display());
+    fs::write(o.ssh_config.as_ref().unwrap(), config).unwrap();
+    let s = start(Rules { key: Some(new_key().public_key().clone()), ..pw() });
+    let c = Connection {
+        password: Secret::default(),
+        use_agent: false,
+        ..conn(s.port, Protocol::Sftp)
+    };
+    let p = Script::new(true, &[]);
+    assert!(connect(&c, &o, p.clone()).err().unwrap().is_cancelled());
+    let asked = p.asked.lock().unwrap();
+    let kinds: Vec<_> = asked.iter().map(|a| matches!(a.kind, AskKind::Password)).collect();
+    assert_eq!(kinds, [false, true]);
 }
 
 #[test]
@@ -336,6 +361,12 @@ fn through_a_proxy() {
         connect(&c, &o, Script::new(true, &[])).unwrap();
         assert_eq!(log.lock().unwrap().pop().unwrap(), format!("127.0.0.1:{}", s.port));
     }
+    // Passwords need not be kept.
+    let kind = uc_vault::ProxyKind::Http;
+    c.proxy = Some(uc_vault::Proxy { password: Secret::default(), ..through_proxy(at, kind, "") });
+    let p = Script::new(true, &["pw"]);
+    connect(&c, &o, p.clone()).unwrap();
+    assert!(p.asked.lock().unwrap()[0].target.ends_with(&at.to_string()));
     c.proxy = Some(uc_vault::Proxy::default());
     let e = connect(&c, &o, Script::new(true, &[])).err().unwrap();
     assert_eq!(e.kind, K::InvalidInput);

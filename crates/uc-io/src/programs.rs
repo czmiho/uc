@@ -19,8 +19,9 @@ pub struct Program {
 }
 
 impl Program {
-    pub fn open(&self, file: &Path) -> io::Result<()> {
-        os::open(&self.start, file)
+    /// `terminal` is the one from the settings.
+    pub fn open(&self, file: &Path, terminal: &str) -> io::Result<()> {
+        os::open(&self.start, file, terminal)
     }
 }
 

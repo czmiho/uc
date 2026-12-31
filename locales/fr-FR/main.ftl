@@ -320,6 +320,7 @@ file-exists = Le fichier existe déjà.
 import-help = Total Commander (wcx_ftp.ini, wincmd.ini), WinSCP (WinSCP.ini ou un export .reg) ou un fichier exporté d’ici (.ucvault, .json).
 import-password = Mot de passe d’un fichier .ucvault chiffré, ou mot de passe principal de Total Commander ou WinSCP :
 import-wrong-master = Ce n’est pas le mot de passe principal de ce fichier. Laissez le champ vide pour importer sans les mots de passe.
+import-no-password = Le fichier est chiffré. Saisissez son mot de passe.
 import-nothing = Le fichier ne contient aucune connexion.
 import-preview = Ce qui sera importé
 import-found = Connexions : { $connections }, répertoires favoris : { $dirs }
@@ -452,6 +453,7 @@ compare-newer = { $path } a été modifié entre-temps par un autre programme. L
 compare-unsaved = Ces fichiers ont des modifications non enregistrées :
 dont-save = Ne pas enregistrer
 files-equal = Les fichiers sont identiques.
+texts-equal = Le texte est le même, mais les fichiers ne sont pas identiques.
 differences = { $count ->
     [one] { $count } différence
    *[other] { $count } différences
@@ -576,7 +578,7 @@ plugins-help = Les modules d’archivage de Total Commander (WCX) ouvrent d’au
 plugins-wine = Sur ce système, les modules s’exécutent dans Wine, à titre expérimental. La première utilisation prépare environ 1 Go de ses fichiers.
 plugin-add = Ajouter un module…
 plugin-extensions = Extensions, par exemple mht;mhtml
-plugin-no-host = { $name } manque à côté du programme, le module est donc inutilisable.
+plugin-no-host = Le module est inutilisable sans { $name }. Ce fichier se trouve dans le téléchargement dont le nom contient « plugins ».
 plugin-no-wine = Les modules ont besoin de Wine, qui n’est pas installé.
 plugin-not-loaded = Impossible de charger le module.
 plugin-crashed = Le module a planté.

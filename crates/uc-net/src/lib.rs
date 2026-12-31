@@ -127,9 +127,25 @@ pub fn connect(
     options: &NetOptions,
     prompter: Arc<dyn Prompter>,
 ) -> VfsResult<(VfsRef, VfsPath)> {
+    let mut with_login;
+    let mut c = c;
+    if let Some(p) = c.proxy.as_ref().filter(|p| !p.user.is_empty() && p.password.is_empty()) {
+        let ask = Ask {
+            kind: AskKind::Password,
+            target: format!("{}@{}:{}", p.user, p.host, p.port()),
+            fields: vec![Field { label: "Password".into(), echo: false }],
+            retry: false,
+        };
+        let a = prompter.ask(&ask).ok_or_else(VfsError::cancelled)?;
+        with_login = c.clone();
+        if let Some(p) = &mut with_login.proxy {
+            p.password = a.into_iter().next().unwrap_or_default();
+        }
+        c = &with_login;
+    }
     let start = |home: String| {
         VfsPath::posix(match c.remote_dir.as_str() {
-            "" => home,
+            "" | "~" => home,
             d if d.starts_with('/') => d.into(),
             d => format!("{}/{}", home.trim_end_matches('/'), d.trim_start_matches("~/")),
         })

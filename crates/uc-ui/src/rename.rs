@@ -918,6 +918,8 @@ impl Render for Renamer {
                         Button::new("edit-names")
                             .small()
                             .label(t!("edit-names"))
+                            // Names in another order would go to other files.
+                            .disabled(!self.is_current())
                             .on_click(cx.listener(|r, _, w, cx| r.edit_names(w, cx))),
                     )
                     .child(div().flex_1())

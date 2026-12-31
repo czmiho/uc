@@ -3,7 +3,7 @@
 
 use crate::{
     NetOptions, Prompter, block,
-    http::{Data, Http, ONCE, Patience, REPEAT, detach, kind_of},
+    http::{Data, Http, ONCE, Patience, REPEAT, SLOW, detach, kind_of, unless},
     oauth::{Service, Tokens},
 };
 use bytes::{Bytes, BytesMut};
@@ -251,7 +251,7 @@ impl Writer {
     }
 
     /// `last` is the end of the file.
-    fn part(&mut self, last: bool) -> VfsResult<()> {
+    fn part(&mut self, last: bool, check: &dyn Fn(u64) -> VfsResult<()>) -> VfsResult<()> {
         let data = self.buffer.split().freeze();
         let end = self.sent + data.len() as u64;
         let wrong = match self.size {
@@ -269,7 +269,7 @@ impl Writer {
         let google = !self.to.wants_size();
         let start = self.sent;
         let part = Part { api: self.to.api(), url: &url, data, start, total, last, google };
-        match block(part.send()) {
+        match block(unless(check, part.send())) {
             Err(e) if last && e.kind == Kind::Connection && self.to.arrived(end) => {}
             r => r?,
         }
@@ -280,9 +280,9 @@ impl Writer {
         Ok(())
     }
 
-    fn push(&mut self, b: &[u8]) -> VfsResult<usize> {
+    fn push(&mut self, b: &[u8], check: &dyn Fn(u64) -> VfsResult<()>) -> VfsResult<usize> {
         if self.buffer.len() == PART {
-            self.part(false)?;
+            self.part(false, check)?;
         }
         let n = b.len().min(PART - self.buffer.len());
         self.buffer.extend_from_slice(&b[..n]);
@@ -294,7 +294,7 @@ impl Write for Writer {
     fn write(&mut self, b: &[u8]) -> io::Result<usize> {
         match &mut self.aside {
             Some(f) => f.write(b),
-            None => Ok(self.push(b)?),
+            None => Ok(self.push(b, &|_| Ok(()))?),
         }
     }
     fn flush(&mut self) -> io::Result<()> {
@@ -319,7 +319,7 @@ impl VfsWrite for Writer {
                 }
                 let mut rest = &b[..n];
                 while !rest.is_empty() {
-                    let n = self.push(rest)?;
+                    let n = self.push(rest, check)?;
                     rest = &rest[n..];
                 }
             }
@@ -328,7 +328,7 @@ impl VfsWrite for Writer {
         if self.sent == 0 && self.buffer.is_empty() {
             return self.to.empty();
         }
-        self.part(true)
+        self.part(true, check)
     }
 }
 
@@ -435,7 +435,7 @@ impl Part<'_> {
             Some(t) => r.bearer_auth(t.expose()),
             None => r,
         };
-        let r = api.http.once(r, Data::Bytes(data), true).await?;
+        let r = api.http.once(r, Data::Bytes(data), SLOW).await?;
         let (status, headers) = (r.status(), r.headers().clone());
         if status == StatusCode::UNAUTHORIZED && token.is_some() {
             // It has expired while the part was on its way.
@@ -490,4 +490,4 @@ impl Part<'_> {
     }
 }
 
-pub const WORK: Patience = Patience { slow: true, ..ONCE };
+pub const WORK: Patience = Patience { slow: SLOW, ..ONCE };

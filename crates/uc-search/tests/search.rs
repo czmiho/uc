@@ -101,6 +101,25 @@ fn links_cycles_and_pipes() {
     assert_eq!(hits(d.path(), &q).len(), 1, "each directory is searched once");
 }
 
+/// The text is in the file, wherever the link to it is.
+#[cfg(unix)]
+#[test]
+fn files_behind_links() {
+    let d = tempfile::tempdir().unwrap();
+    put(d.path(), &[("available/site", b"server_name x"), ("enabled/own", b"nothing")]);
+    for (to, at) in [("../available/site", "enabled/site"), ("nowhere", "enabled/broken")] {
+        std::os::unix::fs::symlink(to, d.path().join(at)).unwrap();
+    }
+    let text = TextQuery { pattern: "server_name".into(), ..Default::default() };
+    let mut q = Query { text: Some(text), ..Default::default() };
+    assert_eq!(names(&d.path().join("enabled"), &q), [""; 0]);
+    q.follow_links = true;
+    assert_eq!(names(&d.path().join("enabled"), &q), ["site"]);
+    q.text = None;
+    q.size = Some(SizeFilter { cmp: SizeCmp::Equal, value: 13, unit: 1 });
+    assert_eq!(names(&d.path().join("enabled"), &q), ["site"]);
+}
+
 #[test]
 fn duplicates() {
     let d = tempfile::tempdir().unwrap();
@@ -533,4 +552,17 @@ fn twins_on_a_server_that_converts_texts() {
     let mut names: Vec<_> = twins.iter().map(|h| h.entry.name.to_str().unwrap()).collect();
     names.sort();
     assert_eq!(names, ["dos", "unix"]);
+}
+
+/// Old sources often begin with a long header in English.
+#[test]
+fn encoding_is_told_by_the_first_letter_that_shows_it() {
+    let d = tempfile::tempdir().unwrap();
+    let text = |s: &[u8]| [b"/* header */\n".repeat(2000), s.to_vec()].concat();
+    let (old, new) = (text(b"P\xf8\xedloha 1\n"), text("Příloha 1\n".as_bytes()));
+    put(d.path(), &[("old", &old), ("new", &new)]);
+    let t =
+        TextQuery { pattern: r"příloha \d".into(), mode: TextMode::Regex, ..Default::default() };
+    let q = Query { text: Some(t), ..Default::default() };
+    assert_eq!(names(d.path(), &q), ["new", "old"]);
 }

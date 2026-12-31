@@ -2,7 +2,7 @@
 
 use crate::{
     Ask, AskKind, Field, NetOptions, Prompter, RUNTIME, block,
-    http::{Data, Http, Node, ONCE, Patience, REPEAT, detach, encode, kind_of, xml},
+    http::{Data, Http, Node, ONCE, Patience, REPEAT, SLOW, detach, encode, kind_of, unless, xml},
     names,
 };
 use bytes::{Bytes, BytesMut};
@@ -14,7 +14,7 @@ use ring::rand::SystemRandom;
 use std::{
     io::{self, Read, Seek, Write},
     sync::Arc,
-    time::{SystemTime, UNIX_EPOCH},
+    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 use tokio::{sync::mpsc, task::JoinHandle};
 use uc_core::{
@@ -35,9 +35,12 @@ const QUOTA: &str = r#"<?xml version="1.0" encoding="utf-8"?>
 <d:propfind xmlns:d="DAV:"><d:prop><d:quota-available-bytes/><d:quota-used-bytes/></d:prop></d:propfind>"#;
 
 /// Parts can be sent again.
-const STUBBORN: Patience = Patience { again: 5, slow: true };
-/// Once, but it may take long.
-const WORK: Patience = Patience { slow: true, ..ONCE };
+const STUBBORN: Patience = Patience { again: 5, slow: SLOW };
+/// Once, but it may take long: a copy of a whole tree. A server that is gone
+/// is noticed earlier, by the system.
+const WORK: Patience = Patience { slow: 30, ..ONCE };
+/// How fast even a small server puts a file together, in bytes per second.
+const JOIN: u64 = 5 << 20;
 
 struct Shared {
     c: Connection,
@@ -227,7 +230,16 @@ impl Shared {
 
     /// For a change of more than one file, which may fail in part.
     async fn work(&self, make: impl Fn() -> RequestBuilder, body: &Bytes) -> VfsResult<()> {
-        let r = self.run(WORK, make, body).await?;
+        self.work_for(WORK, make, body).await
+    }
+
+    async fn work_for(
+        &self,
+        patience: Patience,
+        make: impl Fn() -> RequestBuilder,
+        body: &Bytes,
+    ) -> VfsResult<()> {
+        let r = self.run(patience, make, body).await?;
         if r.status() != StatusCode::MULTI_STATUS {
             return Ok(());
         }
@@ -277,6 +289,30 @@ impl Shared {
         }
     }
 
+    /// The answer to a long work was lost, or something on the way did not want
+    /// to wait for it. The server may still be working.
+    /// `false`: nothing has come of it in that time.
+    async fn settled(
+        &self,
+        limit: Duration,
+        done: impl AsyncFn() -> VfsResult<bool>,
+    ) -> VfsResult<bool> {
+        let (start, mut wait, mut lost) = (Instant::now(), 1, 0);
+        loop {
+            match done().await {
+                Ok(true) => return Ok(true),
+                Ok(false) => lost = 0,
+                Err(e) if e.kind == Kind::Connection && lost < 3 => lost += 1,
+                Err(e) => return Err(e),
+            }
+            if start.elapsed() > limit {
+                return Ok(false);
+            }
+            tokio::time::sleep(Duration::from_secs(wait)).await;
+            wait = (wait * 2).min(10);
+        }
+    }
+
     /// `MOVE` or `COPY`.
     async fn transfer(
         &self,
@@ -292,13 +328,34 @@ impl Shared {
             Err(e) if e.kind != Kind::NotFound => return Err(e),
             _ => {}
         }
-        let (from, to) = (self.path(from, dir)?, self.url(&self.path(to, dir)?));
+        let (source, target) = (self.path(from, dir)?, self.url(&self.path(to, dir)?));
         let make = || {
-            self.request(m, &from)
-                .header("destination", &to)
+            self.request(m, &source)
+                .header("destination", &target)
                 .header("overwrite", if overwrite { "T" } else { "F" })
         };
-        self.work(make, &Bytes::new()).await
+        let size = if m == "COPY" { self.metadata(from).await?.size } else { 0 };
+        let (limit, patience) = match m {
+            "COPY" => self.joining(size),
+            _ => (Duration::from_secs(60), WORK),
+        };
+        let r = self.work_for(patience, make, &Bytes::new()).await;
+        let unknown = matches!(&r, Err(e) if e.kind == Kind::Connection);
+        // Of a copied directory nobody can tell whether all is there, nor of a
+        // file that has been there before.
+        if !unknown || m == "COPY" && (dir || overwrite) {
+            return r;
+        }
+        let done = async || match (self.metadata(to).await, m) {
+            (Ok(t), "COPY") => Ok(t.size == size),
+            (Ok(_), _) => match self.metadata(from).await {
+                Err(e) if e.kind == Kind::NotFound => Ok(true),
+                r => r.map(|_| false),
+            },
+            (Err(e), _) if e.kind == Kind::NotFound => Ok(false),
+            (Err(e), _) => Err(e),
+        };
+        if self.settled(limit, done).await == Ok(true) { Ok(()) } else { r }
     }
 
     fn put(&self, path: &str, overwrite: bool) -> RequestBuilder {
@@ -570,7 +627,7 @@ fn send(s: &Arc<Shared>, url: &str, overwrite: bool, size: u64) -> (mpsc::Sender
             // The content has gone. Whoever has it can start again.
             None => Err(VfsError::new(Kind::Connection, "the server is busy")),
         };
-        let r = s.http.send(WORK, make).await?;
+        let r = s.http.send(Patience { slow: SLOW, ..ONCE }, make).await?;
         s.check(r).await.map(drop)
     });
     (tx, sending)
@@ -621,6 +678,13 @@ impl Shared {
         self.run(STUBBORN, || self.request_at("PUT", &url), &b).await.map(drop)
     }
 
+    /// How long the server may work with so much data.
+    fn joining(&self, total: u64) -> (Duration, Patience) {
+        let limit = Duration::from_secs(120 + total / JOIN);
+        let slow = limit.as_secs().div_ceil(self.http.timeout.as_secs().max(1));
+        (limit, Patience { slow: slow as u32, ..ONCE })
+    }
+
     /// The parts become a file.
     async fn join(&self, dir: &str, path: &str, overwrite: bool, total: u64) -> VfsResult<()> {
         let files = self.parts.as_ref().map_or("", |p| &p.files);
@@ -632,7 +696,41 @@ impl Shared {
                 .header("overwrite", if overwrite { "T" } else { "F" })
                 .header("oc-total-length", total)
         };
-        self.work(make, &Bytes::new()).await
+        let (_, patience) = self.joining(total);
+        let mut r = self.work_for(patience, make, &Bytes::new()).await;
+        if !matches!(&r, Err(e) if e.kind == Kind::Connection) {
+            return r;
+        }
+        // The directory with the parts disappears after all is done.
+        let parts = || self.request_at("PROPFIND", dir).header("depth", "0");
+        let done = async || match self.run(REPEAT, parts, &Bytes::new()).await {
+            Err(e) if e.kind == Kind::NotFound => Ok(true),
+            r => r.map(|_| false),
+        };
+        let limit = self.http.timeout + Duration::from_secs(total / JOIN);
+        for last in [false, true] {
+            match self.settled(limit, done).await {
+                Ok(true) => {
+                    let there = self.find(path, "0", PROPS).await?;
+                    if there.first().is_some_and(|i| i.meta().size == total) {
+                        return Ok(());
+                    }
+                    break;
+                }
+                // Perhaps it has never heard of it.
+                Ok(false) if !last => {
+                    r = self.work_for(patience, make, &Bytes::new()).await;
+                    if r.is_ok() {
+                        return r;
+                    }
+                }
+                // The server cannot be reached, so a new attempt has a chance.
+                Err(e) if e.kind == Kind::Connection => return Err(e),
+                _ => break,
+            }
+        }
+        // Sending all of it again would end in the same way.
+        r.map_err(|e| VfsError::io(e.message))
     }
 }
 
@@ -685,14 +783,14 @@ impl VfsWrite for Writer {
                 return block(s.run(ONCE, make, &Bytes::new())).map(drop);
             }
             Upload::Parts { buffer, at, next, total, .. } => {
-                return block(async {
+                return block(unless(check, async {
                     s.send_part(at, *next, buffer.split().freeze()).await?;
                     let dir = at.clone().unwrap_or_default();
                     s.join(&dir, &self.url, self.overwrite, *total).await?;
                     // The server has cleaned up after itself.
                     *at = None;
                     Ok(())
-                });
+                }));
             }
             Upload::Direct { buffer, tx, sending } => {
                 let rest = buffer.split().freeze();
@@ -716,7 +814,7 @@ impl VfsWrite for Writer {
             // After a lost answer the file would seem to belong to somebody else.
             let patience = if self.overwrite { REPEAT } else { ONCE };
             let make = || s.put(&self.url, self.overwrite);
-            return block(s.run(Patience { slow: true, ..patience }, make, &b.into())).map(drop);
+            return block(s.run(Patience { slow: SLOW, ..patience }, make, &b.into())).map(drop);
         }
         let (tx, mut sending) = send(&s, &self.url, self.overwrite, size);
         loop {

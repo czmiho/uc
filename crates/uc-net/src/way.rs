@@ -5,6 +5,7 @@ use crate::{
     ssh::{Live, Reconnect, Session, ssh_err},
 };
 use base64::{Engine, prelude::BASE64_STANDARD};
+use socket2::{SockRef, TcpKeepalive};
 use std::{io, net::Ipv4Addr, sync::Arc, time::Duration};
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
@@ -26,7 +27,14 @@ async fn reach(host: &str, port: u16, limit: Duration) -> VfsResult<TcpStream> {
     let mut last = lost(host, "the server has no address");
     for a in all {
         match tokio::time::timeout(limit, TcpStream::connect(a)).await {
-            Ok(Ok(s)) => return Ok(s),
+            Ok(Ok(s)) => {
+                // The control connection of FTP is silent during a transfer, and
+                // routers forget such ones.
+                let every = Duration::from_secs(15);
+                let alive = TcpKeepalive::new().with_time(every).with_interval(every);
+                let _ = SockRef::from(&s).set_tcp_keepalive(&alive);
+                return Ok(s);
+            }
             Ok(Err(e)) => last = lost(host, e),
             Err(_) => last = lost(host, SILENT),
         }

@@ -34,8 +34,8 @@ pub fn menu(a: &mut Commander, window: &mut Window, cx: &mut Context<Commander>)
                     .into_iter()
                     .map(|p| {
                         let path = path.clone();
-                        item(p.name.clone(), "", false, move |_, w, cx| {
-                            tell(p.open(&path), &path, w, cx)
+                        item(p.name.clone(), "", false, move |a, w, cx| {
+                            tell(p.open(&path, &a.config.terminal), &path, w, cx)
                         })
                     })
                     .collect();

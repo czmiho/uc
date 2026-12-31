@@ -9241,7 +9241,7 @@ checksum = "b6f5e870be6c3b371b77fe0ee0bafb859fa4964b4404c27de1d380043c4dda20"
 
 [[package]]
 name = "uc-app"
-version = "0.2.1"
+version = "0.2.2"
 dependencies = [
  "embed-resource",
  "uc-manual",
@@ -9250,7 +9250,7 @@ dependencies = [
 
 [[package]]
 name = "uc-archive"
-version = "0.2.1"
+version = "0.2.2"
 dependencies = [
  "bzip2",
  "encoding_rs",
@@ -9273,13 +9273,12 @@ dependencies = [
 
 [[package]]
 name = "uc-core"
-version = "0.2.1"
+version = "0.2.2"
 dependencies = [
  "criterion",
  "directories",
  "encoding_rs",
  "jiff 1.1.1",
- "memchr",
  "proptest",
  "serde",
  "tempfile",
@@ -9289,7 +9288,7 @@ dependencies = [
 
 [[package]]
 name = "uc-i18n"
-version = "0.2.1"
+version = "0.2.2"
 dependencies = [
  "fluent-bundle",
  "parking_lot",
@@ -9300,7 +9299,7 @@ dependencies = [
 
 [[package]]
 name = "uc-import"
-version = "0.2.1"
+version = "0.2.2"
 dependencies = [
  "aes",
  "base64 0.22.1",
@@ -9318,7 +9317,7 @@ dependencies = [
 
 [[package]]
 name = "uc-io"
-version = "0.2.1"
+version = "0.2.2"
 dependencies = [
  "blake3",
  "crc32fast",
@@ -9344,7 +9343,7 @@ dependencies = [
 
 [[package]]
 name = "uc-manual"
-version = "0.2.1"
+version = "0.2.2"
 dependencies = [
  "uc-core",
  "uc-i18n",
@@ -9352,7 +9351,7 @@ dependencies = [
 
 [[package]]
 name = "uc-mrt"
-version = "0.2.1"
+version = "0.2.2"
 dependencies = [
  "jiff 1.1.1",
  "kamadak-exif",
@@ -9369,13 +9368,14 @@ dependencies = [
 
 [[package]]
 name = "uc-net"
-version = "0.2.1"
+version = "0.2.2"
 dependencies = [
  "base64 0.22.1",
  "bytes",
  "http-body",
  "jiff 1.1.1",
  "libunftp",
+ "md-5",
  "parking_lot",
  "percent-encoding",
  "pkcs8",
@@ -9391,6 +9391,7 @@ dependencies = [
  "semver",
  "serde",
  "serde_json",
+ "socket2",
  "suppaftp",
  "tempfile",
  "tokio",
@@ -9404,7 +9405,7 @@ dependencies = [
 
 [[package]]
 name = "uc-ops"
-version = "0.2.1"
+version = "0.2.2"
 dependencies = [
  "blake3",
  "parking_lot",
@@ -9418,8 +9419,9 @@ dependencies = [
 
 [[package]]
 name = "uc-plugin"
-version = "0.2.1"
+version = "0.2.2"
 dependencies = [
+ "embed-resource",
  "serde",
  "serde_json",
  "tempfile",
@@ -9428,7 +9430,7 @@ dependencies = [
 
 [[package]]
 name = "uc-search"
-version = "0.2.1"
+version = "0.2.2"
 dependencies = [
  "blake3",
  "criterion",
@@ -9445,7 +9447,7 @@ dependencies = [
 
 [[package]]
 name = "uc-ui"
-version = "0.2.1"
+version = "0.2.2"
 dependencies = [
  "async-channel",
  "dirs 6.0.0",
@@ -9471,7 +9473,7 @@ dependencies = [
 
 [[package]]
 name = "uc-vault"
-version = "0.2.1"
+version = "0.2.2"
 dependencies = [
  "argon2",
  "chacha20poly1305",

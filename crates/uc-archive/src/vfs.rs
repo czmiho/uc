@@ -655,6 +655,18 @@ impl ArchiveVfs {
         Ok(())
     }
 
+    /// By the path of the file; only a 7z has them.
+    pub(crate) fn attributes_7z(&self) -> HashMap<String, u32> {
+        let Backend::SevenZ { archive, .. } = &self.backend else { return HashMap::new() };
+        let files = archive.files.iter().filter(|f| f.has_windows_attributes);
+        files
+            .filter_map(|f| {
+                let key = Tree::key(&shown_name(ArchiveKind::SevenZ, &f.name))?;
+                Some((key, f.windows_attributes))
+            })
+            .collect()
+    }
+
     fn password_7z(&self) -> sevenz_rust2::Password {
         sevenz_rust2::Password::new(self.options.password.as_deref().unwrap_or(""))
     }
@@ -673,6 +685,7 @@ impl ArchiveVfs {
             let modified = f.has_last_modified_date.then(|| f.last_modified_date.into());
             let mut meta = file_meta(f.is_directory, f.size, mode, modified);
             meta.hidden = f.has_windows_attributes && f.windows_attributes & 2 != 0;
+            meta.readonly = f.has_windows_attributes && f.windows_attributes & 1 != 0;
             self.encrypted |= f.has_stream && a.is_file_encrypted(i);
             let data = if f.has_stream { Data::Entry(i) } else { Data::None };
             self.tree
@@ -1122,10 +1135,18 @@ pub(crate) fn shown_name(kind: ArchiveKind, name: &str) -> String {
 /// Alt+Shift+F9: decode everything and compare checksums. Returns the damaged
 /// files.
 pub fn test(ctx: &JobCtx, a: &ArchiveVfs) -> VfsResult<Vec<VfsError>> {
+    test_some(ctx, a, &|_| true)
+}
+
+pub(crate) fn test_some(
+    ctx: &JobCtx,
+    a: &ArchiveVfs,
+    which: &dyn Fn(&str) -> bool,
+) -> VfsResult<Vec<VfsError>> {
     let mut files: Vec<_> = a
         .tree
         .files()
-        .filter(|(_, n)| n.meta.kind == FileKind::File)
+        .filter(|(p, n)| n.meta.kind == FileKind::File && which(p))
         .map(|(p, n)| {
             let order = match n.data {
                 Data::Entry(i) => i as u64,

@@ -27,11 +27,70 @@ pub fn program(program: &OsStr, args: &[OsString], dir: Option<&Path>) -> io::Re
 
 /// What the user has typed: a program with its arguments, then the file.
 pub fn typed(line: &str, file: &Path) -> io::Result<()> {
-    let parts = split_command(line);
-    let (p, args) = parts.split_first().ok_or(io::ErrorKind::InvalidInput)?;
-    let mut args: Vec<OsString> = args.iter().map(OsString::from).collect();
-    args.push(file.into());
-    program(p.as_ref(), &args, file.parent())
+    start(&configured_command(line), file, file.parent())
+}
+
+/// A program with its arguments, then the file.
+fn start(parts: &[String], file: &Path, dir: Option<&Path>) -> io::Result<()> {
+    let (name, args) = parts.split_first().ok_or(io::ErrorKind::InvalidInput)?;
+    let found = if Os::CURRENT == Os::Mac { on_mac(name) } else { OnMac::Program(name.into()) };
+    match found {
+        OnMac::Program(p) => {
+            let mut args: Vec<OsString> = args.iter().map(OsString::from).collect();
+            args.push(file.into());
+            program(&p, &args, dir)
+        }
+        OnMac::App => {
+            let mut c = Command::new("open");
+            c.args(["-a", name]).arg(file);
+            if !args.is_empty() {
+                c.arg("--args").args(args);
+            }
+            // It ends at once, and only it knows whether there is such an application.
+            let out = c.stdin(Stdio::null()).output()?;
+            if out.status.success() {
+                return Ok(());
+            }
+            let text = String::from_utf8_lossy(&out.stderr).trim().to_string();
+            Err(io::Error::new(io::ErrorKind::NotFound, text))
+        }
+    }
+}
+
+enum OnMac {
+    Program(OsString),
+    App,
+}
+
+fn is_app(name: &str) -> bool {
+    Path::new(name).extension().is_some_and(|e| e == "app")
+}
+
+/// A program started from the Finder does not know the paths of the user, such
+/// as those of Homebrew. What is not there either is the name of an application.
+fn on_mac(name: &str) -> OnMac {
+    static PATHS: std::sync::OnceLock<Vec<PathBuf>> = std::sync::OnceLock::new();
+    if is_app(name) {
+        return OnMac::App;
+    }
+    if name.contains('/') {
+        return OnMac::Program(name.into());
+    }
+    let find = |paths: &[PathBuf]| paths.iter().map(|d| d.join(name)).find(|p| p.is_file());
+    let own = std::env::var_os("PATH").unwrap_or_default();
+    find(&std::env::split_paths(&own).collect::<Vec<_>>())
+        .or_else(|| {
+            find(PATHS.get_or_init(|| {
+                let mut c = Command::new(std::env::var_os("SHELL").unwrap_or("/bin/sh".into()));
+                let out = c.args(["-l", "-c", "printenv PATH"]).stdin(Stdio::null()).output();
+                let out = out.map(|o| o.stdout).unwrap_or_default();
+                // Before it may come a greeting.
+                let text = String::from_utf8_lossy(&out);
+                let line = text.lines().last().unwrap_or_default();
+                std::env::split_paths(line).collect()
+            }))
+        })
+        .map_or(OnMac::App, |p| OnMac::Program(p.into()))
 }
 
 /// Open with the default application.
@@ -77,7 +136,7 @@ fn run_with(path: &Path, cmd: &str, terminal: &str) -> io::Result<()> {
     if cmd.trim().is_empty() {
         return open(path);
     }
-    let parts = split_command(cmd);
+    let parts = configured_command(cmd);
     let terminal_only = ["vi", "vim", "nvim", "nano", "mcedit", "micro", "hx", "helix", "less"];
     let program = parts[0].clone();
     let base = Path::new(&program).file_stem().unwrap_or(OsStr::new("")).to_string_lossy();
@@ -89,35 +148,43 @@ fn run_with(path: &Path, cmd: &str, terminal: &str) -> io::Result<()> {
         args.push(p.into());
         return terminal_run(&program, &args, terminal);
     }
-    let mut c = Command::new(program);
-    c.args(&args).arg(path);
-    spawn(c)
+    start(&parts, path, None)
 }
 
 /// To be followed by a program and its arguments.
 #[cfg(not(windows))]
 fn in_linux_terminal(configured: &str) -> Command {
     let t = terminal_program(configured);
-    let mut c = Command::new(&t);
-    c.arg(if t.ends_with("gnome-terminal") || t.ends_with("ptyxis") { "--" } else { "-e" });
+    let mut c = Command::new(&t[0]);
+    c.args(&t[1..]).arg(before_program(&t[0]));
     c
 }
 
+/// The option of a terminal that takes all the rest as a program with its
+/// arguments. After `-e` some of them want everything in one word.
 #[cfg(not(windows))]
-fn terminal_program(configured: &str) -> String {
-    if !configured.trim().is_empty() {
-        return configured.trim().into();
+fn before_program(terminal: &str) -> &'static str {
+    let name = Path::new(terminal).file_name().and_then(OsStr::to_str).unwrap_or_default();
+    match name {
+        "gnome-terminal" | "ptyxis" => "--",
+        "xfce4-terminal" | "mate-terminal" => "-x",
+        _ => "-e",
     }
-    if let Some(t) = std::env::var("TERMINAL").ok().filter(|t| !t.is_empty()) {
-        return t;
+}
+
+#[cfg(not(windows))]
+fn terminal_program(configured: &str) -> Vec<String> {
+    if !configured.trim().is_empty() {
+        return configured_command(configured);
+    }
+    if let Some(t) = std::env::var("TERMINAL").ok().filter(|t| !t.trim().is_empty()) {
+        return configured_command(&t);
     }
     let known = ["konsole", "gnome-terminal", "ptyxis", "xfce4-terminal", "kitty", "alacritty"];
     let path = std::env::var_os("PATH").unwrap_or_default();
-    known
-        .into_iter()
-        .find(|t| std::env::split_paths(&path).any(|d| d.join(t).is_file()))
-        .unwrap_or("x-terminal-emulator")
-        .into()
+    let found =
+        known.into_iter().find(|t| std::env::split_paths(&path).any(|d| d.join(t).is_file()));
+    vec![found.unwrap_or("x-terminal-emulator").into()]
 }
 
 pub fn terminal(dir: &Path, configured: &str) -> io::Result<()> {
@@ -125,11 +192,18 @@ pub fn terminal(dir: &Path, configured: &str) -> io::Result<()> {
     {
         let line = match configured.trim() {
             "" => vec![std::env::var("ComSpec").unwrap_or("cmd".into())],
-            // Without quotes, too.
-            c if Path::new(c).is_file() => vec![c.into()],
-            c => split_command(c),
+            c => configured_command(c),
         };
-        new_console(&line[0], &line[1..], Some(dir))
+        let name = Path::new(&line[0]).file_stem().unwrap_or_default();
+        if on_network(dir)
+            && line.len() == 1
+            && name.eq_ignore_ascii_case("cmd")
+            && let Some(d) = dir.to_str().and_then(|d| quote_for(d, true))
+        {
+            // It would start in the directory of Windows instead.
+            return new_console(&line[0], &format!("/k pushd {d}"), None);
+        }
+        new_console(&line[0], &windows_line(&line[1..]), Some(dir))
     }
     #[cfg(not(windows))]
     spawn(terminal_in(dir, configured))
@@ -144,7 +218,12 @@ fn terminal_in(dir: &Path, configured: &str) -> Command {
             c.args(["-a", app]).arg(dir);
             c
         }
-        _ => Command::new(terminal_program(configured)),
+        _ => {
+            let t = terminal_program(configured);
+            let mut c = Command::new(&t[0]);
+            c.args(&t[1..]);
+            c
+        }
     };
     c.current_dir(dir);
     c
@@ -153,13 +232,13 @@ fn terminal_in(dir: &Path, configured: &str) -> Command {
 /// A terminal running `program args…`.
 #[cfg(windows)]
 pub fn terminal_run(program: &str, args: &[String], _configured: &str) -> io::Result<()> {
-    new_console(program, args, None)
+    new_console(program, &windows_line(args), None)
 }
 
 /// A program in a window of its own. Never through `cmd`: it has other rules for
 /// quotes, and names from a server would become commands of this computer.
 #[cfg(windows)]
-fn new_console(program: &str, args: &[String], dir: Option<&Path>) -> io::Result<()> {
+fn new_console(program: &str, args: &str, dir: Option<&Path>) -> io::Result<()> {
     use std::os::windows::ffi::OsStrExt;
     use windows_sys::Win32::UI::{Shell::ShellExecuteW, WindowsAndMessaging::SW_SHOWNORMAL};
     let wide = |s: &OsStr| s.encode_wide().chain([0]).collect::<Vec<u16>>();
@@ -178,7 +257,7 @@ fn new_console(program: &str, args: &[String], dir: Option<&Path>) -> io::Result
         }
     }
     let program = wide(found.as_deref().map_or(OsStr::new(program), Path::as_os_str));
-    let args = wide(OsStr::new(&windows_line(args)));
+    let args = wide(OsStr::new(args));
     let dir = dir.map(|d| wide(d.as_os_str()));
     let dir = dir.as_ref().map_or(std::ptr::null(), |d| d.as_ptr());
     // SAFETY: all texts end with zero and live until the end of the call.
@@ -246,13 +325,35 @@ pub fn shell(line: &str, dir: &Path) -> io::Result<()> {
     shell_with(line, dir, &[])
 }
 
+/// `\\server\share\…`, which `cmd` cannot start in.
+pub fn on_network(dir: &Path) -> bool {
+    use std::path::{Component, Prefix};
+    let first = dir.components().next();
+    matches!(first, Some(Component::Prefix(p)) if matches!(p.kind(), Prefix::UNC(..)))
+}
+
 fn shell_with(line: &str, dir: &Path, files: &[OsString]) -> io::Result<()> {
     #[cfg(windows)]
     let mut c = {
         use std::os::windows::process::CommandExt;
         let mut c = Command::new("cmd");
+        // It has no window of its own, and an empty one would only be closed
+        // by the user, together with the program that works there.
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        c.creation_flags(CREATE_NO_WINDOW);
         // The usual escaping of quotes is not what `cmd` understands.
-        c.raw_arg(format!("/d /s /c \"{line}\""));
+        if on_network(dir) {
+            // `cmd` would start in the directory of Windows instead. This gives
+            // the share a letter for a while.
+            c.env("UC_DIR", dir).env("UC_LINE", line);
+            // The line gets a shell of its own, as `for` and `if` would take
+            // `popd` for a part of them. With `!` it comes there as it is.
+            let enter = "pushd \"!UC_DIR!\" || exit 1";
+            let run = "cmd /d /s /c \"!UC_LINE!\"";
+            c.raw_arg(format!("/d /v:on /s /c \"{enter} & {run} & popd\""));
+        } else {
+            c.raw_arg(format!("/d /s /c \"{line}\"")).current_dir(dir);
+        }
         c
     };
     #[cfg(not(windows))]
@@ -263,10 +364,9 @@ fn shell_with(line: &str, dir: &Path, files: &[OsString]) -> io::Result<()> {
         if Os::CURRENT == Os::Mac {
             c.arg("-l");
         }
-        c.args(["-c", line]);
+        c.args(["-c", line]).current_dir(dir);
         c
     };
-    c.current_dir(dir);
     c.envs(files.iter().enumerate().map(|(i, f)| (variable(i), f)));
     spawn(c)
 }
@@ -368,7 +468,7 @@ fn fill_in(
             match base {
                 Some(b) if first == 'T' => b.join(name).into(),
                 // A name alone is found only where the program starts.
-                None if p.parent() == Some(dir) => {
+                None if p.parent() == Some(dir) && !on_network(dir) => {
                     // Otherwise it would be an option.
                     let option = name.as_encoded_bytes().starts_with(b"-");
                     if option { Path::new(".").join(name).into() } else { name.into() }
@@ -395,8 +495,17 @@ fn fill_in(
             match quote {
                 // Inside of quotes there is no way to write this sign.
                 Some(_) if w.contains(['"', '%']) => return Err(Missing::Name),
-                Some(_) => out += w,
-                None => out += &quote_for(w, true).ok_or(Missing::Name)?,
+                Some(q) => {
+                    out += w;
+                    // Programs read `\"` as a quote inside of the word.
+                    if w.ends_with('\\') && text.get(i) == Some(&q) {
+                        out.push('.');
+                    }
+                }
+                None => {
+                    let q = quote_for(w, true).ok_or(Missing::Name)?;
+                    out += &q.strip_suffix("\\\"").map_or(q.clone(), |s| format!("{s}\\.\""));
+                }
             }
         }
     }
@@ -479,6 +588,15 @@ pub fn unquote(s: &str) -> String {
     }
 }
 
+/// A program from the settings and its arguments. A path with spaces needs no
+/// quotes when it is all there is.
+fn configured_command(s: &str) -> Vec<String> {
+    let p = Path::new(s.trim());
+    // Programs of macOS are directories.
+    let whole = p.is_file() || is_app(s.trim()) && p.is_dir();
+    if whole { vec![s.trim().into()] } else { split_command(s) }
+}
+
 /// Minimal word splitting with double quotes.
 fn split_command(s: &str) -> Vec<String> {
     let (mut out, mut cur, mut q) = (Vec::new(), String::new(), false);
@@ -555,9 +673,88 @@ mod tests {
         assert_eq!(fill("x.exe %N").unwrap(), r#"x.exe "a & b""#);
         assert_eq!(fill(r#""C:\p f\x.exe" "%S""#).unwrap(), r#""C:\p f\x.exe" "a & b" "c""#);
         assert_eq!(fill("%SystemRoot%\\x %S").unwrap(), r#"%SystemRoot%\x "a & b" c"#);
+        // A quote after `\` would belong to the name.
+        let root = Files {
+            here: Some(r"D:\".into()),
+            there: Some(r"\\n\a b\".into()),
+            ..Files::default()
+        };
+        let fill = |line: &str| fill_in(line, &root, Path::new("d"), true).unwrap().0;
+        assert_eq!(fill(r#"x "%P" %P "%P\y""#), r#"x "D:\." D:\ "D:\\y""#);
+        assert_eq!(fill("x %T y"), r#"x "\\n\a b\." y"#);
         let odd = Files { current: Some("d/%A%".into()), ..Files::default() };
         assert_eq!(fill_in("x \"%N\"", &odd, Path::new("d"), true), Err(Missing::Name));
         assert_eq!(fill_in("x %N", &odd, Path::new("d"), true).unwrap().0, r#"x ""^%"A"^%"""#);
+    }
+
+    #[test]
+    #[cfg(windows)]
+    fn commands_work_in_network_directories() {
+        let d = tempfile::tempdir().unwrap();
+        let local = d.path().canonicalize().unwrap();
+        let local = local.to_str().unwrap().trim_start_matches(r"\\?\");
+        // The share for administrators is not everywhere.
+        let dir = std::path::PathBuf::from(format!(r"\\localhost\{}", local.replacen(':', "$", 1)));
+        if std::fs::write(dir.join("a & b.txt"), "text").is_err() {
+            return;
+        }
+        let f = Files { current: Some(dir.join("a & b.txt")), ..Files::default() };
+        let wait = |n: &str| {
+            for _ in 0..100 {
+                if d.path().join(n).exists() {
+                    break;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(100));
+            }
+        };
+        super::button("copy %N one & copy \"a & b.txt\" two", &f, &dir).unwrap().unwrap();
+        wait("two");
+        super::shell("for %f in (one two) do copy \"%f\" \"%f!\"", &dir).unwrap();
+        wait("two!");
+        std::thread::sleep(std::time::Duration::from_millis(300));
+        for n in ["one", "two", "one!", "two!"] {
+            assert_eq!(std::fs::read(d.path().join(n)).unwrap(), b"text", "{n}");
+        }
+    }
+
+    #[test]
+    fn programs_in_settings() {
+        use super::configured_command;
+        let d = tempfile::tempdir().unwrap();
+        let p = d.path().join("a b.exe");
+        std::fs::write(&p, "").unwrap();
+        let p = p.to_str().unwrap();
+        assert_eq!(configured_command(&format!(" {p} ")), [p]);
+        assert_eq!(configured_command(&format!("\"{p}\" -x")), [p, "-x"]);
+        assert_eq!(configured_command("kitty --single-instance"), ["kitty", "--single-instance"]);
+    }
+
+    /// Programs by their name, and what is not one is an application.
+    #[test]
+    #[cfg(target_os = "macos")]
+    fn programs_and_applications() {
+        use super::{OnMac, configured_command, on_mac};
+        let program = |n: &str| match on_mac(n) {
+            OnMac::Program(p) => Some(p),
+            OnMac::App => None,
+        };
+        assert_eq!(program("ls").unwrap(), "/bin/ls");
+        assert_eq!(program("/a/b").unwrap(), "/a/b");
+        assert!(program("TextEdit").is_none() && program("/x/A B.app").is_none());
+        let d = tempfile::tempdir().unwrap();
+        let app = d.path().join("A B.app");
+        std::fs::create_dir(&app).unwrap();
+        assert_eq!(configured_command(app.to_str().unwrap()), [app.to_str().unwrap()]);
+        assert!(super::typed("No such application", d.path()).is_err());
+    }
+
+    #[test]
+    #[cfg(not(windows))]
+    fn programs_in_terminals() {
+        use super::before_program;
+        assert_eq!(before_program("/usr/bin/xfce4-terminal"), "-x");
+        assert_eq!(before_program("gnome-terminal"), "--");
+        assert_eq!(before_program("konsole"), "-e");
     }
 
     /// The shell itself must agree.
@@ -640,14 +837,14 @@ mod tests {
         let command =
             format!("[IO.File]::WriteAllText(\"$pwd\\part\", '{text}'); Rename-Item part out");
         let args = ["-NoProfile", "-Command", &command].map(String::from);
-        super::new_console("powershell", &args, Some(d.path())).unwrap();
+        super::new_console("powershell", &super::windows_line(&args), Some(d.path())).unwrap();
         let end = Instant::now() + Duration::from_secs(60);
         while !d.path().join("out").exists() {
             assert!(Instant::now() < end, "nothing has started");
             std::thread::sleep(Duration::from_millis(50));
         }
         assert_eq!(std::fs::read_to_string(d.path().join("out")).unwrap(), text);
-        assert!(super::new_console("no-such-program", &[], None).is_err());
+        assert!(super::new_console("no-such-program", "", None).is_err());
     }
 
     #[test]

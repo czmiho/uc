@@ -16,6 +16,7 @@ uc-vault.workspace = true
 base64 = "0.22"
 bytes = "1"
 jiff.workspace = true
+md-5 = "0.11"
 http-body = "1"
 parking_lot.workspace = true
 percent-encoding = "2"
@@ -25,6 +26,7 @@ reqwest = { version = "0.12", default-features = false, features = ["rustls-tls-
 russh = { version = "0.67", default-features = false, features = ["ring", "flate2", "cipher-aes-cbc", "cipher-aes-ctr", "cipher-aes-gcm", "kex-dh", "kex-ecdh", "kex-mlkem", "key-ecdsa", "key-rsa", "key-encryption", "hash-sha1"] }
 ring = "0.17"
 semver = "1"
+socket2 = "0.6"
 serde.workspace = true
 serde_json.workspace = true
 russh-sftp = { version = "4", features = ["raw-string"] }

@@ -15,10 +15,9 @@ use std::{
 };
 use uc_core::{FileMetadata, Vfs, VfsError, VfsErrorKind, VfsPath, VfsResult, config::IoConfig};
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Default)]
 pub struct CopyOptions {
     pub overwrite: bool,
-    pub preserve: bool,
     pub io: IoConfig,
     /// Owner and access list on Windows.
     pub security: bool,
@@ -31,20 +30,6 @@ pub struct CopyOptions {
     /// The source will be deleted. Servers may tell only at the end that they
     /// had no room for the data.
     pub settle: bool,
-}
-
-impl Default for CopyOptions {
-    fn default() -> Self {
-        Self {
-            overwrite: false,
-            preserve: true,
-            io: IoConfig::default(),
-            security: false,
-            agreed: None,
-            only_version: None,
-            settle: false,
-        }
-    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -137,6 +122,14 @@ pub fn keep_access(old: &Path, new: &Path) {
     platform::keep_access(old, new);
 }
 
+/// Written to the medium, so that it is read from there again.
+pub fn settle(path: &Path) -> io::Result<()> {
+    let f = File::options().write(true).open(path)?;
+    f.sync_all()?;
+    platform::drop_cache(&f);
+    Ok(())
+}
+
 pub use uc_core::vfs::{TEMP_PREFIX, temp_name};
 
 pub fn copy_file(
@@ -202,19 +195,15 @@ pub fn copy_file(
         );
     }
     tmp.check()?;
-    let mut whole = true;
-    if opts.preserve {
-        let extended = opts.io.copy_extended;
-        whole =
-            platform::copy_attributes(src, &tmp.path, extended, &mut warnings, &|| progress(0))?;
-        // Times before mode: a read-only file could no longer be touched.
-        let r = set_times(&tmp.path, &before);
-        if let Err(e) = r {
-            warnings.push(format!("timestamps not kept: {e}"));
-        }
-        if let Err(e) = platform::copy_mode(&before, &tmp.path) {
-            warnings.push(format!("permissions not kept: {e}"));
-        }
+    let extended = opts.io.copy_extended;
+    let whole =
+        platform::copy_attributes(src, &tmp.path, extended, &mut warnings, &|| progress(0))?;
+    // Times before mode: a read-only file could no longer be touched.
+    if let Err(e) = set_times(&tmp.path, &before) {
+        warnings.push(format!("timestamps not kept: {e}"));
+    }
+    if let Err(e) = platform::copy_mode(&before, &tmp.path) {
+        warnings.push(format!("permissions not kept: {e}"));
     }
     if opts.security {
         platform::copy_security(src, &tmp.path, &mut warnings);
@@ -241,9 +230,7 @@ pub fn copy_file(
     }
     .map_err(dst_err)?;
     tmp.keep = true;
-    if opts.preserve {
-        platform::finish(src, &before, dst, opts.security, &mut warnings);
-    }
+    platform::finish(src, &before, dst, opts.security, &mut warnings);
     Ok(CopyReport { strategy, bytes, keep_source: changed || !whole, warnings })
 }
 
@@ -273,42 +260,58 @@ impl Ctx<'_> {
         let verify = io.verify_after_copy;
         (self.progress)(0)?;
         // Verification must see the bytes, so it rules out in-kernel copies.
-        if io.use_clone
-            && !verify
-            && self.size > 0
-            && platform::try_clone(probe, self.tmp).map_err(|e| self.dst_err(e))?.is_some()
-        {
-            self.temp.made.set(self.temp.id());
-            (self.progress)(self.size)?;
-            return Ok((Strategy::Clone, self.size, None));
+        // An empty file that a step has left for the next one. On a server each
+        // new file and each deleted one takes its time.
+        let mut empty = None;
+        if io.use_clone && !verify && self.size > 0 {
+            let (done, file) = platform::try_clone(probe, self.tmp).map_err(|e| self.dst_err(e))?;
+            if file.is_some() {
+                self.temp.made.set(self.temp.id());
+            }
+            if done {
+                (self.progress)(self.size)?;
+                return Ok((Strategy::Clone, self.size, None));
+            }
+            empty = file;
         }
         let allocated = platform::convert(meta, self.src).allocated;
         if allocated.is_some_and(|a| a + (ALIGN as u64) <= self.size)
             && let Some(segments) = platform::data_segments(probe, self.size)
             && segments.iter().map(|s| s.1).sum::<u64>() < self.size
         {
-            let (dst, _) = self.create(false)?;
+            let dst = self.plain(empty.take())?;
+            // FAT has no such files.
             if platform::make_sparse(&dst).is_ok() {
                 return self.sparse(probe, dst, &segments, verify);
             }
-            // FAT has no such files.
-            drop(dst);
-            std::fs::remove_file(self.tmp).map_err(|e| self.dst_err(e))?;
+            empty = Some(dst);
         }
         let direct = io.direct_io_threshold > 0 && self.size >= io.direct_io_threshold;
         // The kernel shares the data of both files where it can, so without
         // clones it may copy only what would otherwise go through a network.
         let kernel = io.use_clone || platform::is_network(self.tmp);
         if kernel && !verify && !direct && self.size > 0 {
-            let (dst, _) = self.create(false)?;
+            let dst = self.plain(empty.take())?;
             if let Some(n) = self.kernel(probe, &dst)? {
                 self.settle(&dst)?;
                 return Ok((Strategy::Kernel, n, None));
             }
-            drop(dst);
-            std::fs::remove_file(self.tmp).map_err(|e| self.dst_err(e))?;
+            empty = Some(dst);
         }
-        self.pipeline(direct, verify)
+        let dst = match empty {
+            Some(f) if direct => {
+                drop(f);
+                std::fs::remove_file(self.tmp).map_err(|e| self.dst_err(e))?;
+                self.create(true)?
+            }
+            Some(f) => (f, false),
+            None => self.create(direct)?,
+        };
+        self.pipeline(dst, direct, verify)
+    }
+
+    fn plain(&self, empty: Option<File>) -> VfsResult<File> {
+        empty.map_or_else(|| Ok(self.create(false)?.0), Ok)
     }
 
     fn create(&self, direct: bool) -> VfsResult<(File, bool)> {
@@ -404,13 +407,13 @@ impl Ctx<'_> {
     /// buffers: on two disks, both work at the same time.
     fn pipeline(
         &self,
+        (dst, mut dst_direct): (File, bool),
         want_direct: bool,
         verify: bool,
     ) -> VfsResult<(Strategy, u64, Option<blake3::Hash>)> {
         let (file, src_direct) =
             platform::open_source(self.src, want_direct).map_err(|e| self.src_err(e))?;
         let mut src = Input { file, direct: src_direct, path: self.src, pos: 0 };
-        let (dst, mut dst_direct) = self.create(want_direct)?;
         if self.size >= 1 << 20 {
             platform::preallocate(&dst, self.size).map_err(|e| self.dst_err(e))?;
         }

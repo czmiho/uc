@@ -63,6 +63,8 @@ fn command(plugin: &Path) -> VfsResult<HostCommand> {
     if let Some(d) = std::env::current_exe().ok().as_deref().and_then(Path::parent) {
         dirs.extend([d.into(), d.join("../lib/ultimatecommander")]);
     }
+    // Nothing can be added into a signed app of macOS.
+    dirs.push(SETUP.read().data.clone());
     let missing = |m| VfsError::new(VfsErrorKind::Io, m);
     let program = dirs.into_iter().map(|d| d.join(name)).find(|p| p.is_file());
     let program = program.ok_or_else(|| missing(t!("plugin-no-host", name = name)))?;

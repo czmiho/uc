@@ -17,7 +17,7 @@ use std::{
     },
     time::Duration,
 };
-use uc_core::{config::IoConfig, mask::Mask, panel::an_hour_apart, path::windows_name_problem, *};
+use uc_core::{config::IoConfig, mask::Mask, panel::is_older, path::windows_name_problem, *};
 use uc_i18n::t;
 use uc_io::{CopyOptions, copy::TEMP_PREFIX};
 
@@ -43,7 +43,6 @@ pub struct TransferOptions {
     /// Copy what links point to instead of the links. Not used for a move,
     /// which would have to delete what the links point to.
     pub follow_links: bool,
-    pub preserve: bool,
     pub io: IoConfig,
     /// Attempts after a lost connection.
     pub retries: u32,
@@ -66,7 +65,6 @@ impl Default for TransferOptions {
             only: None,
             rename_mask: None,
             follow_links: false,
-            preserve: true,
             io: IoConfig::default(),
             retries: 4,
             retry_delay: Duration::from_secs(1),
@@ -168,17 +166,43 @@ struct Run<'a> {
     made: HashSet<u64>,
 }
 
+/// Wait until a removable disk has everything, when the user wants that.
+pub fn flush(ctx: &JobCtx, dst: &VfsRef, at: &VfsPath, options: &TransferOptions) -> VfsResult<()> {
+    let Some(dir) = dst.local_path(at) else { return Ok(()) };
+    if !options.io.flush_removable {
+        return Ok(());
+    }
+    ctx.set_current(t!("job-flush"));
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || tx.send(uc_io::volumes::flush_removable(&dir)));
+    loop {
+        // A slow disk may take minutes, and only this end can be stopped.
+        match rx.recv_timeout(Duration::from_millis(100)) {
+            Ok(Err(e)) => return Err(VfsError::from(e).at(at)),
+            Err(std::sync::mpsc::RecvTimeoutError::Timeout) => ctx.check()?,
+            _ => return Ok(()),
+        }
+    }
+}
+
 impl Transfer {
     pub fn queue_name(&self) -> String {
         queue_name(&[&self.src, &self.dst])
     }
 
     pub fn run(&self, ctx: &JobCtx) -> VfsResult<()> {
+        self.run_part(ctx, &mut false)?;
+        flush(ctx, &self.dst, &self.dst_dir, &self.options)
+    }
+
+    /// One of several that belong to one job: the answer "skip all" holds for
+    /// all of them. [`flush`] comes after the last one.
+    pub fn run_part(&self, ctx: &JobCtx, skip_all: &mut bool) -> VfsResult<()> {
         let mut r = Run {
             t: self,
             ctx,
             conflict: self.options.conflict,
-            skip_errors: false,
+            skip_errors: *skip_all,
             same_fs: self.src.id() == self.dst.id(),
             windows_names: self.dst.windows_names(&self.dst_dir),
             links: HashMap::new(),
@@ -207,25 +231,8 @@ impl Transfer {
         for n in roots {
             r.root(n)?;
         }
-        self.flush(ctx)
-    }
-
-    fn flush(&self, ctx: &JobCtx) -> VfsResult<()> {
-        let Some(dir) = self.dst.local_path(&self.dst_dir) else { return Ok(()) };
-        if !self.options.io.flush_removable {
-            return Ok(());
-        }
-        ctx.set_current(t!("job-flush"));
-        let (tx, rx) = std::sync::mpsc::channel();
-        std::thread::spawn(move || tx.send(uc_io::volumes::flush_removable(&dir)));
-        loop {
-            // A slow disk may take minutes, and only this end can be stopped.
-            match rx.recv_timeout(Duration::from_millis(100)) {
-                Ok(Err(e)) => return Err(VfsError::from(e).at(&self.dst_dir)),
-                Err(std::sync::mpsc::RecvTimeoutError::Timeout) => ctx.check()?,
-                _ => return Ok(()),
-            }
-        }
+        *skip_all = r.skip_errors;
+        Ok(())
     }
 
     fn target_of(&self, e: &FileEntry) -> VfsResult<VfsPath> {
@@ -437,8 +444,7 @@ impl Run<'_> {
         for (src, dst, created) in dirs.into_iter().rev() {
             // A directory that was already there keeps its own attributes.
             ctx.check()?;
-            let whole =
-                !(self.t.options.preserve && created) || self.directory_attributes(&src, &dst)?;
+            let whole = !created || self.directory_attributes(&src, &dst)?;
             if self.t.remove_source && whole {
                 let known = self.visited.check(&*self.t.src, &src.path);
                 match known.and_then(|()| self.t.src.remove_dir(&src.path)) {
@@ -610,16 +616,16 @@ impl Run<'_> {
     }
 
     /// Anything but a directory, with questions on failure.
-    fn leaf(&mut self, n: &Node, size: u64) -> VfsResult<()> {
-        let mut to = n.dst.clone();
+    fn leaf(&mut self, n: &Node, mut size: u64) -> VfsResult<()> {
+        let (mut to, mut seen) = (n.dst.clone(), n.src.clone());
         let (mut overwrite, mut append) = (false, false);
         loop {
             let before = self.ctx.job.progress().bytes_done;
             let ready = self.visited.check(&*self.t.src, &n.src.path);
-            let ready = ready.and_then(|()| self.source_as_seen(&n.src));
+            let ready = ready.and_then(|()| self.source_as_seen(&seen));
             let once = ready.and_then(|()| match append {
-                true => self.append(&n.src, &to).map(|keep| self.t.remove_source && !keep),
-                false => self.leaf_once(&n.src, &to, overwrite),
+                true => self.append(&seen, &to).map(|keep| self.t.remove_source && !keep),
+                false => self.leaf_once(&seen, &to, overwrite),
             });
             if once.is_ok() && !append {
                 if let Some(s) = &self.t.options.stored {
@@ -668,7 +674,7 @@ impl Run<'_> {
                 && (!overwrite || self.still_agreed(&to).is_err())
             {
                 append = false;
-                match self.decide(&n.src, &to)? {
+                match self.decide(&seen, &to)? {
                     Decision::Write { to: t, overwrite: o } => (to, overwrite) = (t, o),
                     Decision::Append => append = true,
                     Decision::Skip => {
@@ -686,6 +692,15 @@ impl Run<'_> {
             if again.is_none() {
                 self.ctx.credit(size);
                 return Ok(());
+            }
+            // Trying again with an old size would fail in the same way.
+            if self.t.options.expected.is_none() && !seen.meta.kind.is_symlink() {
+                let now = self.t.src.metadata(&seen.path);
+                if let Some(m) = now.ok().filter(|m| m.kind == seen.meta.kind) {
+                    self.ctx.credit(size.saturating_sub(m.size));
+                    self.ctx.add_total(0, m.size.saturating_sub(size));
+                    (size, seen.meta) = (m.size, m);
+                }
             }
         }
     }
@@ -812,11 +827,10 @@ impl Run<'_> {
         let size = target.as_ref().map(|m| m.size);
         Ok(match policy {
             ConflictPolicy::Overwrite => overwrite_if(true),
-            ConflictPolicy::OverwriteOlder => overwrite_if(matches!(
-                (src.meta.modified, target.and_then(|m| m.modified)),
-                (Some(s), Some(t))
-                    if t < s && !(self.t.options.io.ignore_hour && an_hour_apart(s, t))
-            )),
+            ConflictPolicy::OverwriteOlder => overwrite_if(target.as_ref().is_some_and(|t| {
+                let source = (src.meta.modified, src.meta.size);
+                is_older((t.modified, t.size), source, self.t.options.io.ignore_hour)
+            })),
             ConflictPolicy::OverwriteSmaller => overwrite_if(size < Some(src.meta.size)),
             ConflictPolicy::OverwriteLarger => overwrite_if(size > Some(src.meta.size)),
             ConflictPolicy::AutoRename => {
@@ -1104,7 +1118,6 @@ impl Run<'_> {
             }
             let o = CopyOptions {
                 overwrite,
-                preserve: self.t.options.preserve,
                 io: self.t.options.io.clone(),
                 security: self.t.options.io.copy_security,
                 agreed: self.agreed.clone().filter(|_| overwrite),
@@ -1146,9 +1159,7 @@ impl Run<'_> {
             }
             match dst.copy_file(&e.path, to, overwrite) {
                 Ok(()) => {
-                    if self.t.options.preserve {
-                        self.generic_attributes(e, to);
-                    }
+                    self.generic_attributes(e, to);
                     self.ctx.credit(e.meta.size);
                     return Ok(false);
                 }
@@ -1251,9 +1262,7 @@ impl Run<'_> {
                 return Err(exchanged(to));
             }
         }
-        if self.t.options.preserve {
-            self.generic_attributes(e, part);
-        }
+        self.generic_attributes(e, part);
         if !own_name {
             return Ok(());
         }
@@ -1375,7 +1384,7 @@ impl Run<'_> {
                 self.ctx.advance(n as u64)?;
             }
             // Before `finish`, which may already replace the old file.
-            if moved != e.meta.size && src.capabilities().remote && !converts {
+            if moved < e.meta.size && src.capabilities().remote && !converts {
                 return Err(VfsError::io(format!(
                     "incomplete transfer: {moved} of {} bytes",
                     e.meta.size
@@ -1383,6 +1392,14 @@ impl Run<'_> {
                 .at(&e.path));
             }
             self.source_as_seen(e)?;
+            if moved > e.meta.size && src.capabilities().remote && !converts {
+                // Something has been added to it since it was listed. A move
+                // says so itself and leaves the source.
+                self.ctx.add_total(0, moved - e.meta.size);
+                if !self.t.remove_source {
+                    self.ctx.warn(t!("warn-source", path = e.path.to_string()));
+                }
+            }
             if overwrite && !own_name {
                 self.still_agreed(part)?;
             }

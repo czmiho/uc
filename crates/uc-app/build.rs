@@ -3,14 +3,14 @@
 
 use std::{env::var, path::Path};
 
+#[cfg(windows)]
+include!("../../packaging/windows/resource.rs");
+
 fn main() -> std::io::Result<()> {
     // The texts are compiled into `uc-manual`, so a change runs this again.
     println!("cargo::rerun-if-changed=build.rs");
-    println!("cargo::rerun-if-changed=../../packaging/windows");
     #[cfg(windows)]
-    embed_resource::compile("../../packaging/windows/uc.rc", embed_resource::NONE)
-        .manifest_optional()
-        .expect("the icon");
+    describe("Ultimate Commander", "uc", false);
     let out = var("OUT_DIR").expect("set by Cargo");
     // <profile>/build/…/out, with one or two levels between them.
     let build = Path::new(&out).ancestors().find(|d| d.ends_with("build"));

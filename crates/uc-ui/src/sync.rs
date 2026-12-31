@@ -10,7 +10,7 @@ use component::menu::{ContextMenuExt as _, DropdownMenu as _};
 use parking_lot::Mutex;
 use std::{ffi::OsString, ops::Range, sync::Arc};
 use uc_archive::{ArchiveVfs, Archives};
-use uc_core::{FileEntry, VfsPath, config::SyncPreset, format, mask::Mask};
+use uc_core::{FileEntry, VfsPath, config::SyncPreset, format, keymap::Os, mask::Mask};
 use uc_ops::{
     Job, JobState, Start,
     sync::{Action, Side, SyncItem, SyncOptions, compare},
@@ -85,6 +85,9 @@ pub fn open(a: &mut Commander, cx: &mut Context<Commander>) {
         marked.into_iter().filter_map(|e| e.path.relative_to(&base)).collect()
     });
     let ignore_hour = a.config.io.ignore_hour;
+    // Local disks of these systems do not tell `a` from `A`.
+    let ignore_case =
+        Os::CURRENT != Os::Linux && [&left, &right].iter().any(|s| s.path.as_local().is_some());
     crate::tool_window(&t!("cmd-sync-dirs"), 1040., 680., cx, move |window, cx| {
         cx.new(|cx| {
             let mask = cx.new(|cx| InputState::new(window, cx));
@@ -139,7 +142,7 @@ pub fn open(a: &mut Commander, cx: &mut Context<Commander>) {
                 start: [left.path.clone(), right.path.clone()],
                 left,
                 right,
-                o: SyncOptions { ignore_hour, ..Default::default() },
+                o: SyncOptions { ignore_hour, ignore_case, ..Default::default() },
                 paths,
                 mask,
                 marked,
@@ -447,7 +450,11 @@ impl SyncView {
         let view = cx.weak_entity();
         self.job = Some(self.app.update(cx, |a, cx| {
             let job = a.jobs.submit(title, queue, Start::Now, move |ctx| {
-                let pack = uc_archive::PackOptions { temp_dir: temp_dir(), ..Default::default() };
+                let pack = uc_archive::PackOptions {
+                    verify: options.io.verify_after_copy,
+                    temp_dir: temp_dir(),
+                    ..Default::default()
+                };
                 let (to, mut done) = ([&l, &r], [false; 2]);
                 let r =
                     uc_archive::sync(ctx, to, &archives, &items, trash, &options, &pack, &mut done);

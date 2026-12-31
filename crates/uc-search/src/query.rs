@@ -2,7 +2,7 @@ use crate::content::ContentMatcher;
 use regex::{Regex, RegexBuilder};
 use serde::{Deserialize, Serialize};
 use std::time::{Duration, SystemTime};
-use uc_core::{FileEntry, FileKind, mask::Mask, text::TextEncoding, text::nfc};
+use uc_core::{FileEntry, FileKind, FileMetadata, mask::Mask, text::TextEncoding, text::nfc};
 
 /// Everything the search dialog can express. Serializable, so it is also the
 /// format of saved presets.
@@ -185,6 +185,8 @@ pub struct Compiled {
     pub(crate) content: Option<ContentMatcher>,
     pub(crate) negate: bool,
     files_only: bool,
+    /// What counts is in the file, not in a link to it.
+    pub(crate) behind_links: bool,
 }
 
 impl Query {
@@ -222,6 +224,7 @@ impl Query {
             attrs: self.attrs,
             content: text.map(ContentMatcher::new).transpose()?,
             negate: text.is_some_and(|t| t.negate),
+            behind_links: (text.is_some() || self.size.is_some()) && self.duplicates.is_none(),
             files_only: text.is_some() || self.duplicates.is_some() || self.size.is_some(),
         })
     }
@@ -255,23 +258,31 @@ impl Compiled {
 
     /// Everything except the content.
     pub fn matches_entry(&self, e: &FileEntry) -> bool {
-        let m = &e.meta;
-        if self.files_only && m.kind != FileKind::File {
-            return false;
-        }
+        self.matches(e, &e.meta)
+    }
+
+    pub(crate) fn matches_name(&self, e: &FileEntry) -> bool {
         let name = e.name.to_string_lossy();
-        let named = match &self.name {
+        match &self.name {
             Name::Mask(m) => m.matches(&name),
             Name::Regex { re, path: false } => re.is_match(&nfc(&name)),
             Name::Regex { re, .. } => re.is_match(&nfc(&e.path.to_string().replace('\\', "/"))),
-        };
+        }
+    }
+
+    /// `m` belongs to the entry, or to what it leads to.
+    pub(crate) fn matches(&self, e: &FileEntry, m: &FileMetadata) -> bool {
+        if self.files_only && m.kind != FileKind::File {
+            return false;
+        }
+        let named = self.matches_name(e);
         let is = |want: Option<bool>, have: bool| want.is_none_or(|w| w == have);
         named
             && self.size.is_none_or(|s| s.matches(m.size))
             && self.oldest.is_none_or(|t| m.modified.is_some_and(|x| x >= t))
             && self.newest.is_none_or(|t| m.modified.is_some_and(|x| x <= t))
             && is(self.attrs.directory, m.is_dir())
-            && is(self.attrs.symlink, m.kind.is_symlink())
+            && is(self.attrs.symlink, e.meta.kind.is_symlink())
             && is(self.attrs.hidden, m.hidden)
             && is(self.attrs.readonly, m.readonly)
             && is(self.attrs.executable, m.is_executable())

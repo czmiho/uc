@@ -656,3 +656,101 @@ fn a_surplus_file_changed_during_a_question_is_not_deleted() {
     assert_eq!(fs::read_to_string(t.p("r/x2")).unwrap(), "worked on");
     assert!(t.p("r/x1").exists() && !t.p("r/x3").exists(), "{:?}", c.job.log());
 }
+
+/// One "skip all" is enough, and what can be copied is copied.
+#[cfg(unix)]
+#[test]
+fn directories_that_cannot_be_made_are_skipped() {
+    use std::{
+        os::unix::fs::PermissionsExt,
+        sync::atomic::{AtomicUsize, Ordering::SeqCst},
+    };
+    let t = Two::new();
+    for d in ["one", "two"] {
+        put(&t.p(&format!("l/{d}/new/file")), "x", 0);
+        fs::create_dir(t.p(&format!("r/{d}"))).unwrap();
+        fs::set_permissions(t.p(&format!("r/{d}")), fs::Permissions::from_mode(0o555)).unwrap();
+    }
+    if fs::write(t.p("r/one/x"), "").is_ok() {
+        return; // root
+    }
+    let items = t.compare(&SyncOptions::default());
+    let asked = Arc::new(AtomicUsize::new(0));
+    let n = asked.clone();
+    let c = JobCtx::detached(move |_| {
+        n.fetch_add(1, SeqCst);
+        uc_ops::Answer::SkipAll
+    });
+    let (l, r) = t.sides();
+    execute(&c, &l, &r, &items, false, &TransferOptions::default()).unwrap();
+    for d in ["one", "two"] {
+        fs::set_permissions(t.p(&format!("r/{d}")), fs::Permissions::from_mode(0o755)).unwrap();
+        assert!(!t.p(&format!("r/{d}/new")).exists());
+    }
+    assert_eq!(asked.load(SeqCst), 1);
+    assert!(t.p("r/sub/deep/left only.txt").exists() && t.p("l/other/right only.txt").exists());
+    assert!(c.job.log().iter().any(|w| w.contains("one/new/file")), "{:?}", c.job.log());
+}
+
+/// Windows refuses a name like `Why?` even when it is only asked about it, and
+/// what is in such a directory is left out with it.
+#[test]
+fn names_that_the_target_refuses_are_skipped() {
+    struct Strict(std::path::PathBuf);
+    impl Strict {
+        fn real(&self, p: &VfsPath) -> VfsResult<VfsPath> {
+            let p = p.as_posix().unwrap().trim_start_matches('/');
+            match p.contains('#') {
+                true => Err(VfsError::new(VfsErrorKind::InvalidName, "invalid name")),
+                false => Ok(VfsPath::local(self.0.join(p))),
+            }
+        }
+    }
+    impl Vfs for Strict {
+        fn id(&self) -> String {
+            "strict".into()
+        }
+        fn capabilities(&self) -> VfsCapabilities {
+            VfsCapabilities { write: true, rename: true, ..VfsCapabilities::READ_ONLY }
+        }
+        fn root(&self) -> VfsPath {
+            VfsPath::posix("/")
+        }
+        fn read_dir(&self, p: &VfsPath) -> VfsResult<Vec<FileEntry>> {
+            let list = LocalVfs.read_dir(&self.real(p)?)?;
+            Ok(list.into_iter().map(|e| FileEntry::new(p.join(&e.name), e.meta)).collect())
+        }
+        fn symlink_metadata(&self, p: &VfsPath) -> VfsResult<FileMetadata> {
+            LocalVfs.symlink_metadata(&self.real(p)?)
+        }
+        fn open_read(&self, p: &VfsPath, at: u64) -> VfsResult<Box<dyn std::io::Read + Send>> {
+            LocalVfs.open_read(&self.real(p)?, at)
+        }
+        fn mkdir(&self, p: &VfsPath) -> VfsResult<()> {
+            LocalVfs.mkdir(&self.real(p)?)
+        }
+        fn create(&self, p: &VfsPath, o: CreateOptions) -> VfsResult<Box<dyn VfsWrite>> {
+            LocalVfs.create(&self.real(p)?, o)
+        }
+        fn rename(&self, from: &VfsPath, to: &VfsPath, overwrite: bool) -> VfsResult<()> {
+            LocalVfs.rename(&self.real(from)?, &self.real(to)?, overwrite)
+        }
+        fn remove_file(&self, p: &VfsPath) -> VfsResult<()> {
+            LocalVfs.remove_file(&self.real(p)?)
+        }
+    }
+    let t = tempfile::tempdir().unwrap();
+    let (l, r) = (t.path().join("l"), t.path().join("r"));
+    fs::create_dir_all(&r).unwrap();
+    // A character that every system takes, so that this runs in Windows too.
+    for f in ["Why#/deep/er/file", "Why#/file", "good/file"] {
+        put(&l.join(f), "x", 0);
+    }
+    let left = Side { vfs: Arc::new(LocalVfs), path: VfsPath::local(l) };
+    let right = Side { vfs: Arc::new(Strict(r.clone())), path: VfsPath::posix("/") };
+    let c = JobCtx::detached(|_| uc_ops::Answer::SkipAll);
+    let items = compare(&c, &left, &right, &SyncOptions::default()).unwrap();
+    execute(&c, &left, &right, &items, false, &TransferOptions::default()).unwrap();
+    assert!(r.join("good/file").exists(), "{:?}", c.job.log());
+    assert!(c.job.log().iter().any(|w| w.contains("Why#")), "{:?}", c.job.log());
+}

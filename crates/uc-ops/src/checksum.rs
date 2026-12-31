@@ -1,7 +1,11 @@
 //! Create and verify checksum files.
 
-use crate::{JobCtx, delete::guarded};
-use uc_core::{FileEntry, Vfs, VfsError, VfsErrorKind, VfsPath, VfsResult};
+use crate::{
+    JobCtx,
+    delete::{ask_unreadable, guarded},
+};
+use std::cell::Cell;
+use uc_core::{FileEntry, FileKind, Vfs, VfsError, VfsErrorKind, VfsPath, VfsResult};
 use uc_io::hash::{Algorithm, hash_reader, parse_list, write_list};
 
 /// The file that a line is about. Lists from Windows have `\`, which is part of
@@ -42,14 +46,30 @@ pub fn create(
         parse_list(algorithm, &write_list(algorithm, &one)).is_ok_and(|l| l == one)
             && (e.path.relative_to(base).is_none() || locate(vfs, base, &one[0].0) == e.path)
     };
-    let mut skip = false;
+    // Both ways to ask share the answer.
+    let skip = Cell::new(false);
     let mut files = Vec::new();
-    crate::walk::walk(vfs, items, &|| ctx.check(), &mut Err, &mut |e| {
-        if e.meta.kind == uc_core::FileKind::File {
+    let mut unreadable = |e| {
+        let mut all = skip.get();
+        let again = ask_unreadable(ctx, &mut all, e);
+        skip.set(all);
+        again
+    };
+    crate::walk::walk(vfs, items, &|| ctx.check(), &mut unreadable, &mut |mut e| {
+        let mut all = skip.get();
+        if e.meta.kind == (FileKind::Symlink { to_dir: false }) {
+            // Reading it gives what it leads to.
+            let m = guarded(ctx, &mut all, || vfs.metadata(&e.path))?;
+            skip.set(all);
+            let Some(m) = m else { return Ok(false) };
+            e.meta = m;
+        }
+        if e.meta.kind == FileKind::File {
             if !found_again(&e) {
                 let m = "this name cannot be written to a list of checksums";
                 let e = VfsError::new(VfsErrorKind::InvalidName, m).at(&e.path);
-                guarded(ctx, &mut skip, || Err::<(), _>(e.clone()))?;
+                guarded(ctx, &mut all, || Err::<(), _>(e.clone()))?;
+                skip.set(all);
                 return Ok(false);
             }
             ctx.add_total(1, e.meta.size);
@@ -57,13 +77,26 @@ pub fn create(
         }
         Ok(true)
     })?;
-    let mut out = Vec::new();
+    let (mut out, mut skip) = (Vec::new(), skip.get());
     for e in files {
         ctx.set_current(e.path.to_string());
-        let r = vfs.open_read(&e.path, 0)?;
-        let h = hash_reader(r, algorithm, &|n| ctx.advance(n)).map_err(|x| x.at(&e.path))?;
-        out.push((name(&e), h));
+        let read = || {
+            let before = ctx.job.progress().bytes_done;
+            let r = vfs.open_read(&e.path, 0)?;
+            hash_reader(r, algorithm, &|n| ctx.advance(n)).map_err(|x| {
+                ctx.retract(ctx.job.progress().bytes_done.saturating_sub(before));
+                x.at(&e.path)
+            })
+        };
+        // Hours of reading are not thrown away for one file.
+        match guarded(ctx, &mut skip, read)? {
+            Some(h) => out.push((name(&e), h)),
+            None => ctx.credit(e.meta.size),
+        }
         ctx.file_done();
+    }
+    if out.is_empty() {
+        return Err(VfsError::new(VfsErrorKind::InvalidInput, "there is no file to be read"));
     }
     Ok(write_list(algorithm, &out))
 }

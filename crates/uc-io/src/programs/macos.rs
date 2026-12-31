@@ -32,7 +32,7 @@ pub fn for_file(file: &Path) -> Vec<Program> {
     })
 }
 
-pub fn open(app: &Start, file: &Path) -> io::Result<()> {
+pub fn open(app: &Start, file: &Path, _: &str) -> io::Result<()> {
     let args = ["-a".into(), app.into(), file.into()];
     crate::launch::program("open".as_ref(), &args, None)
 }

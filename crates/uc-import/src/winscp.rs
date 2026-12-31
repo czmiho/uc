@@ -5,7 +5,7 @@ use crate::{
 };
 use uc_core::{text::TextEncoding, viewer::parse_hex};
 use uc_i18n::t;
-use uc_vault::{Connection, Jump, Protocol, Secret};
+use uc_vault::{Connection, Jump, Protocol, Proxy, ProxyKind, Secret};
 
 /// `WinSCP.ini`, or a `.reg` export of its registry key. Without the master
 /// password, passwords protected by it are left out, with a warning.
@@ -137,6 +137,26 @@ fn session(
             user: u,
         });
     }
+    let method = s.get("ProxyMethod").unwrap_or_default().to_ascii_lowercase();
+    let kind = match method.as_str() {
+        "2" | "socks5" => Some(ProxyKind::Socks5),
+        "3" | "http" => Some(ProxyKind::Http),
+        _ => None,
+    };
+    if let Some(kind) = kind {
+        let user = text("ProxyUsername");
+        // Its own defaults are not written down.
+        let host = Some(text("ProxyHost")).filter(|h| !h.is_empty()).unwrap_or("proxy".into());
+        let password = match text("ProxyPassword") {
+            p if p.is_empty() => secret("ProxyPasswordEnc", &user, &host),
+            p => Secret::new(p),
+        };
+        let port = s.number("ProxyPort").and_then(|p| p.try_into().ok()).unwrap_or(80);
+        c.proxy = Some(Proxy { kind, host, port, user, password });
+    }
+    if kind.is_none() && !matches!(method.as_str(), "" | "0" | "none") {
+        warnings.push(t!("import-w-proxy", name = name.to_string()));
+    }
     (c.host, c.user) = (host, user);
     if c.protocol.is_webdav() {
         // There it is the way to the files, not just where to begin.
@@ -259,11 +279,13 @@ mod tests {
              [Sessions\\My%20Work/Web%20%C4%8D]\nHostName=web.test\nPortNumber=2222\nUserName=joe\nFSProtocol=2\n\
              Password={}\nPublicKeyFile=C:%5Ckeys%5Cid.ppk\nRemoteDirectory=/var/www\nTunnel=1\n\
              TunnelHostName=jump.test\nTunnelUserName=j\n\
+             ProxyMethod=3\nProxyHost=proxy.test\nProxyUsername=p\nProxyPasswordEnc={}\n\
              [Sessions\\ftp]\nHostName=f.test\nFSProtocol=5\nFtps=3\nFtpPasvMode=0\nPassword=0123\n\
              [Sessions\\dav]\nHostName=d\nFSProtocol=6\nFtps=1\nPortNumber=443\nRemoteDirectory=/remote.php/dav\n\
              [Sessions\\s3]\nHostName=s\nFSProtocol=7\nS3UrlStyle=1\nS3DefaultRegion=x\nRemoteDirectory=/b/a/c\n\
-             [Sessions\\new]\nHostName=d\nFSProtocol=99\n[Sessions\\empty/]\n",
-            encode("heslo č", "joeweb.test", 7)
+             ProxyMethod=1\n[Sessions\\new]\nHostName=d\nFSProtocol=99\n[Sessions\\empty/]\n",
+            encode("heslo č", "joeweb.test", 7),
+            encode("pp", "pproxy.test", 3)
         );
         let i = winscp(data.as_bytes(), None).unwrap();
         let c = &i.connections;
@@ -276,10 +298,14 @@ mod tests {
         assert_eq!((c[0].protocol, c[0].port), (Protocol::Sftp, 2222));
         let j = c[0].jump.as_ref().unwrap();
         assert_eq!((j.host.as_str(), j.port, j.user.as_str()), ("jump.test", 22, "j"));
+        let p = c[0].proxy.as_ref().unwrap();
+        assert_eq!((p.kind, p.host.as_str(), p.port), (ProxyKind::Http, "proxy.test", 80));
+        assert_eq!((p.user.as_str(), p.password.expose()), ("p", "pp"));
+        assert_eq!(c[1].proxy, None);
         assert_eq!((c[1].protocol, c[1].passive), (Protocol::FtpsExplicit, false));
-        // .ppk, unreadable password, unsupported protocol, and a Windows path
+        // .ppk, SOCKS4, unreadable password, unsupported protocol, and a Windows path
         // where that is a foreign one.
-        let want = if cfg!(windows) { 3 } else { 4 };
+        let want = if cfg!(windows) { 4 } else { 5 };
         assert_eq!(i.warnings.len(), want, "{:?}", i.warnings);
     }
 

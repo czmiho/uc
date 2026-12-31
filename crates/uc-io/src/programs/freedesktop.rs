@@ -130,12 +130,12 @@ fn program(text: &str, file: PathBuf) -> Option<Program> {
     Some(Program { name, start })
 }
 
-pub fn open(p: &Start, file: &Path) -> io::Result<()> {
+pub fn open(p: &Start, file: &Path, terminal: &str) -> io::Result<()> {
     let line = command(p, file);
     let (program, args) = line.split_first().ok_or(io::ErrorKind::InvalidData)?;
     if p.terminal {
         let args: Vec<_> = args.iter().map(|a| a.to_string_lossy().into_owned()).collect();
-        return launch::terminal_run(&program.to_string_lossy(), &args, "");
+        return launch::terminal_run(&program.to_string_lossy(), &args, terminal);
     }
     launch::program(program, args, file.parent())
 }

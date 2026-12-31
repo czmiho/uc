@@ -5,14 +5,16 @@
 
 use crate::{
     Ask, AskKind, Field, NetOptions, Prompter, RUNTIME, block,
-    http::{self, Data, Http, Node, Patience, REPEAT, encode, escape, kind_of, xml},
+    http::{self, Data, Http, Node, Patience, REPEAT, SLOW, encode, escape, kind_of, xml},
     names, sigv4,
 };
 use bytes::{Bytes, BytesMut};
 use jiff::{Timestamp, fmt::rfc2822};
+use md5::{Digest, Md5};
 use parking_lot::{Mutex, RwLock};
 use reqwest::{Method, Response, StatusCode};
 use std::{
+    borrow::Cow,
     collections::{HashMap, HashSet},
     io::{self, Read, Write},
     sync::{
@@ -26,7 +28,7 @@ use uc_core::{
     CreateOptions, FileEntry, FileKind, FileMetadata, Vfs, VfsCapabilities, VfsError,
     VfsErrorKind as Kind, VfsPath, VfsResult, VfsWrite,
 };
-use uc_vault::{Connection, Secret};
+use uc_vault::{Connection, Protocol, Secret};
 
 /// Larger files go in parts, some of them at the same time.
 const PART: u64 = 8 << 20;
@@ -36,7 +38,7 @@ const MAX_PARTS: u64 = 10_000;
 const COPY: u64 = 1 << 30;
 
 /// A part is what a lost connection costs.
-const STUBBORN: Patience = Patience { again: 5, slow: true };
+const STUBBORN: Patience = Patience { again: 5, slow: SLOW };
 
 struct Shared {
     c: Connection,
@@ -76,6 +78,8 @@ struct Page {
 struct Head {
     meta: FileMetadata,
     etag: String,
+    /// What else belongs to the object and has to be copied with it.
+    more: Headers,
 }
 
 fn whole_seconds(t: Timestamp) -> Option<SystemTime> {
@@ -148,7 +152,7 @@ fn refused(status: StatusCode, error: Option<&Node>) -> VfsError {
     VfsError::new(kind, m)
 }
 
-type Headers = Vec<(&'static str, String)>;
+type Headers = Vec<(Cow<'static, str>, String)>;
 
 impl Shared {
     /// Sign and send. Errors of the server come back as such.
@@ -163,7 +167,9 @@ impl Shared {
     ) -> VfsResult<Response> {
         let payload = sigv4::sha256(&data);
         let query = sigv4::query(query);
-        let in_host = self.in_host && !bucket.is_empty();
+        // A name with dots would not fit the certificate.
+        let fits = !(bucket.contains('.') && self.c.protocol == Protocol::S3);
+        let in_host = self.in_host && !bucket.is_empty() && fits;
         let host = if in_host { format!("{bucket}.{}", self.host) } else { self.host.clone() };
         let path = match (bucket, in_host) {
             ("", _) => "/".to_string(),
@@ -183,7 +189,7 @@ impl Shared {
                 let now = Timestamp::now();
                 let time = now.strftime("%Y%m%dT%H%M%SZ").to_string();
                 let mut signed: Vec<(&str, &str)> =
-                    headers.iter().map(|(k, v)| (*k, v.as_str())).collect();
+                    headers.iter().map(|(k, v)| (&**k, v.as_str())).collect();
                 signed.extend([("x-amz-content-sha256", payload.as_str()), ("x-amz-date", &time)]);
                 let mut r = self.http.client.request(method.clone(), &url);
                 for (k, v) in &signed {
@@ -324,7 +330,19 @@ impl Shared {
         // The client takes the length of an answer without a body for zero.
         let size = header(&r, "content-length").parse().unwrap_or(0);
         let time = rfc2822::parse(header(&r, "last-modified")).ok();
-        Ok(Head { meta: file(size, time.map(|t| t.timestamp())), etag: header(&r, "etag").into() })
+        let kept = |n: &str| {
+            let of_content = ["type", "disposition", "encoding", "language"];
+            n.strip_prefix("content-").is_some_and(|n| of_content.contains(&n))
+                || n == "cache-control"
+                || n.starts_with("x-amz-meta-")
+        };
+        let more = r.headers().iter().filter(|(n, _)| kept(n.as_str()));
+        let more = more.filter_map(|(n, v)| Some((n.to_string().into(), v.to_str().ok()?.into())));
+        Ok(Head {
+            meta: file(size, time.map(|t| t.timestamp())),
+            etag: header(&r, "etag").into(),
+            more: more.collect(),
+        })
     }
 
     async fn metadata(&self, bucket: &str, key: &str) -> VfsResult<FileMetadata> {
@@ -363,7 +381,7 @@ impl Shared {
     /// Not every service heeds this, so it is only the last safeguard.
     fn only_new(&self, overwrite: bool, h: &mut Headers) {
         if !overwrite && !self.plain.load(Relaxed) {
-            h.push(("if-none-match", "*".into()));
+            h.push(("if-none-match".into(), "*".into()));
         }
     }
 
@@ -388,12 +406,26 @@ impl Shared {
         }
     }
 
+    /// Is this very content there? When an answer is lost, the next attempt
+    /// finds what the first one has stored.
+    async fn has(&self, bucket: &str, key: &str, etag: &str) -> bool {
+        let there = self.head(bucket, key).await;
+        there.is_ok_and(|h| h.etag.trim_matches('"').eq_ignore_ascii_case(etag))
+    }
+
     async fn put(&self, bucket: &str, key: &str, data: Bytes, overwrite: bool) -> VfsResult<()> {
-        self.guarded(overwrite, |h| {
+        let r = self.guarded(overwrite, |h| {
             self.ask(Method::PUT, (bucket, key), &[], h, data.clone(), STUBBORN)
-        })
-        .await
-        .map(drop)
+        });
+        match r.await {
+            Err(e)
+                if e.kind == Kind::AlreadyExists
+                    && self.has(bucket, key, &sigv4::hex(Md5::digest(&data))).await =>
+            {
+                Ok(())
+            }
+            r => r.map(drop),
+        }
     }
 
     async fn delete(&self, bucket: &str, key: &str) -> VfsResult<()> {
@@ -418,9 +450,9 @@ impl Shared {
         Ok(())
     }
 
-    async fn start_parts(&self, bucket: &str, key: &str) -> VfsResult<String> {
+    async fn start_parts(&self, bucket: &str, key: &str, h: Headers) -> VfsResult<String> {
         let q = [("uploads", "")];
-        let r = self.ask(Method::POST, (bucket, key), &q, vec![], Bytes::new(), REPEAT).await?;
+        let r = self.ask(Method::POST, (bucket, key), &q, h, Bytes::new(), REPEAT).await?;
         match self.document(r).await?.text("UploadId") {
             "" => Err(VfsError::io("the server does not take files in parts")),
             id => Ok(id.into()),
@@ -444,12 +476,20 @@ impl Shared {
             "<CompleteMultipartUpload xmlns=\"http://s3.amazonaws.com/doc/2006-03-01/\">{list}\
              </CompleteMultipartUpload>"
         ));
-        self.guarded(overwrite, async |h| {
+        let r = self.guarded(overwrite, async |h| {
             let q = [("uploadId", id)];
             let r = self.ask(Method::POST, (bucket, key), &q, h, body.clone(), STUBBORN).await?;
             self.document(r).await.map(drop)
-        })
-        .await
+        });
+        match (r.await, joined(parts)) {
+            (Err(e), Some(tag))
+                if matches!(e.kind, Kind::AlreadyExists | Kind::NotFound)
+                    && self.has(bucket, key, &tag).await =>
+            {
+                Ok(())
+            }
+            (r, _) => r,
+        }
     }
 
     /// Parts that nobody puts together would be paid for all the time.
@@ -474,8 +514,10 @@ impl Shared {
             self.vacant(to.0, to.1).await?;
         }
         let source = format!("/{}/{}", from.0, encode(from.1.as_bytes(), true));
-        let base =
-            vec![("x-amz-copy-source", source), ("x-amz-copy-source-if-match", old.etag.clone())];
+        let base = vec![
+            ("x-amz-copy-source".into(), source),
+            ("x-amz-copy-source-if-match".into(), old.etag.clone()),
+        ];
         let changed = |e: VfsError| match e.kind {
             Kind::AlreadyExists if overwrite => VfsError::io("the file changed meanwhile"),
             _ => e,
@@ -483,7 +525,7 @@ impl Shared {
         if old.meta.size <= COPY {
             self.guarded(overwrite, async |mut h| {
                 h.extend(base.clone());
-                let p = Patience { again: 0, slow: true };
+                let p = Patience { again: 0, slow: 30 };
                 let r = self.ask(Method::PUT, to, &[], h, Bytes::new(), p).await?;
                 self.document(r).await.map(drop)
             })
@@ -491,14 +533,14 @@ impl Shared {
             .map_err(changed)?;
             return Ok(old);
         }
-        let id = self.start_parts(to.0, to.1).await?;
+        let id = self.start_parts(to.0, to.1, old.more.clone()).await?;
         let r = async {
             let mut parts = Vec::new();
             let step = COPY.max(old.meta.size.div_ceil(MAX_PARTS));
             for (n, at) in (1..).zip((0..old.meta.size).step_by(step as usize)) {
                 let end = (at + step).min(old.meta.size) - 1;
                 let mut h = base.clone();
-                h.push(("x-amz-copy-source-range", format!("bytes={at}-{end}")));
+                h.push(("x-amz-copy-source-range".into(), format!("bytes={at}-{end}")));
                 let number = n.to_string();
                 let q = [("partNumber", number.as_str()), ("uploadId", &id)];
                 let r = self.ask(Method::PUT, to, &q, h, Bytes::new(), STUBBORN).await;
@@ -513,6 +555,18 @@ impl Shared {
         }
         Ok(old)
     }
+}
+
+/// The tag of an object made of `parts`.
+fn joined(parts: &[(u32, String)]) -> Option<String> {
+    let mut all = Md5::new();
+    for (_, tag) in parts {
+        let t = tag.trim_matches('"');
+        for i in (0..32).step_by(2) {
+            all.update([u8::from_str_radix(t.get(i..i + 2)?, 16).ok()?]);
+        }
+    }
+    Some(format!("{}-{}", sigv4::hex(all.finalize()), parts.len()))
 }
 
 /// `s3.eu-west-1.amazonaws.com`
@@ -530,8 +584,9 @@ impl S3Vfs {
     ) -> VfsResult<(Self, String)> {
         let http = Http::new(c, o, prompter.clone())?;
         let host = http.origin.split("://").nth(1).unwrap_or_default().to_string();
+        let name = c.host.to_ascii_lowercase();
         let region = match c.region.trim() {
-            "" => region_of(&c.host).unwrap_or("us-east-1"),
+            "" => region_of(&name).unwrap_or("us-east-1"),
             r => r,
         };
         let bucket = c.location.trim_matches('/');
@@ -539,9 +594,7 @@ impl S3Vfs {
             let m = "only the name of the bucket belongs here";
             return Err(VfsError::new(Kind::InvalidInput, m).at(bucket));
         }
-        // A name with dots would not fit the certificate.
-        let in_host =
-            c.bucket_in_host || (c.host.ends_with(".amazonaws.com") && !bucket.contains('.'));
+        let in_host = c.bucket_in_host || name.ends_with(".amazonaws.com");
         let v = Self(Arc::new(Shared {
             http,
             host,
@@ -691,7 +744,7 @@ impl Vfs for S3Vfs {
         let (b, k) = self.0.object(path)?;
         let h = match offset {
             0 => vec![],
-            n => vec![("range", format!("bytes={n}-"))],
+            n => vec![("range".into(), format!("bytes={n}-"))],
         };
         match block(self.0.ask(Method::GET, (&b, &k), &[], h, Bytes::new(), REPEAT)) {
             Ok(r) => {
@@ -847,7 +900,7 @@ impl Writer {
         let id = match &self.id {
             Some(id) => id.clone(),
             None => {
-                let id = self.s.start_parts(&self.bucket, &self.key).await?;
+                let id = self.s.start_parts(&self.bucket, &self.key, vec![]).await?;
                 self.id.insert(id).clone()
             }
         };
@@ -894,8 +947,11 @@ impl Write for Writer {
 }
 
 impl VfsWrite for Writer {
-    fn finish(mut self: Box<Self>) -> VfsResult<()> {
-        block(async {
+    fn finish(self: Box<Self>) -> VfsResult<()> {
+        self.finish_while(&|_| Ok(()))
+    }
+    fn finish_while(mut self: Box<Self>, check: &dyn Fn(u64) -> VfsResult<()>) -> VfsResult<()> {
+        block(http::unless(check, async {
             if self.id.is_some() {
                 let r = match self.send_part().await {
                     Ok(()) => self.collect(0).await,
@@ -923,7 +979,7 @@ impl VfsWrite for Writer {
             }
             self.id = None;
             Ok(())
-        })
+        }))
     }
 }
 
@@ -967,5 +1023,19 @@ mod tests {
         assert_eq!(e("Unheard", 412), Kind::AlreadyExists);
         assert_eq!(e("InternalError", 200), Kind::Connection);
         assert_eq!(refused(StatusCode::NOT_FOUND, None).kind, Kind::NotFound);
+    }
+
+    #[test]
+    fn tags_of_joined_objects() {
+        // Two parts, `a` and `b`.
+        let tag = |t: &str| format!("\"{t}\"");
+        let parts = [
+            (1, tag("0cc175b9c0f1b6a831c399e269772661")),
+            (2, tag("92eb5ffee6ae2fec3ad71c777531578f")),
+        ];
+        let all =
+            Md5::new().chain_update(Md5::digest("a")).chain_update(Md5::digest("b")).finalize();
+        assert_eq!(joined(&parts), Some(format!("{}-2", sigv4::hex(all))));
+        assert_eq!(joined(&[(1, "č".into())]), None);
     }
 }

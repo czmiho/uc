@@ -789,6 +789,18 @@ pub fn an_hour_apart(a: SystemTime, b: SystemTime) -> bool {
     gap.abs_diff(Duration::from_secs(3600)) <= Duration::from_secs(2)
 }
 
+/// Time and size: is the target older than the source? Servers cut times to
+/// seconds and FAT to even ones, so a copy of the same size is no older for that.
+pub fn is_older(
+    (target, size): (Option<SystemTime>, u64),
+    (source, source_size): (Option<SystemTime>, u64),
+    ignore_hour: bool,
+) -> bool {
+    let (Some(t), Some(s)) = (target, source) else { return false };
+    let cut = if size == source_size { Duration::from_secs(2) } else { Duration::ZERO };
+    s.duration_since(t).is_ok_and(|gap| gap > cut) && !(ignore_hour && an_hour_apart(s, t))
+}
+
 /// When `inner` lies below `outer`, the name inside `outer` that leads to it.
 fn path_child(outer: &VfsPath, inner: &VfsPath) -> Option<OsString> {
     inner.relative_to(outer)?.into_iter().next()
@@ -973,6 +985,9 @@ mod tests {
         let at = |s: u64| t + Duration::from_secs(s);
         assert!(an_hour_apart(t, at(3601)) && an_hour_apart(at(3598), t));
         assert!(!an_hour_apart(t, t) && !an_hour_apart(t, at(3700)) && !an_hour_apart(t, at(7200)));
+        // Of the same size, what a server has cut off does not count.
+        let older = |gap: u64, size| is_older((Some(t), size), (Some(at(gap)), 5), true);
+        assert!(!older(1, 5) && older(1, 6) && older(3, 5) && !older(3600, 6) && !older(0, 6));
     }
 
     #[test]

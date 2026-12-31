@@ -16,7 +16,7 @@ use uc_core::{
 };
 use uc_ops::{
     JobCtx,
-    compare::{RowKind, TextDiff, TextOptions, binary, inline},
+    compare::{Row, RowKind, TextDiff, TextOptions, binary, inline},
 };
 
 const LINE: Pixels = px(18.);
@@ -38,11 +38,22 @@ struct Doc {
 
 struct Content {
     text: String,
-    /// `None` when it cannot be changed.
-    file: Option<TextFile>,
+    file: TextFile,
+    /// The file cannot be written where it is.
+    fixed: bool,
 }
 
 type Docs = [Doc; 2];
+
+/// What a comparison has found out.
+struct Compared {
+    diff: Diff,
+    docs: Option<Docs>,
+    /// To the last byte, whatever is ignored in the text.
+    same: bool,
+    /// The files on the disk, when they were read.
+    versions: [Option<FileMetadata>; 2],
+}
 
 /// All that can be taken back may have this many characters.
 const MAX_UNDO: usize = 256 << 20;
@@ -85,6 +96,7 @@ struct Compare {
     options: TextOptions,
     bytes: bool,
     state: State,
+    same: bool,
     /// The texts with all changes. `state` may still show older ones.
     docs: Option<Docs>,
     request: u64,
@@ -156,6 +168,7 @@ pub fn open_files(files: [File; 2], cx: &mut App) {
                 options: TextOptions::default(),
                 bytes: false,
                 state: State::Loading,
+                same: false,
                 docs: None,
                 request: 0,
                 work: Work::default(),
@@ -174,7 +187,7 @@ pub fn open_files(files: [File; 2], cx: &mut App) {
                 focus: cx.focus_handle(),
             };
             c.focus.focus(window, cx);
-            c.load(None, window, cx);
+            c.load(None, true, window, cx);
             window.on_window_should_close(cx, {
                 let this = cx.weak_entity();
                 move |window, cx| this.update(cx, |v, cx| v.may_close(window, cx)).unwrap_or(true)
@@ -200,17 +213,14 @@ fn read_text(
     if b.len() as u64 > MAX_TEXT {
         return Ok(None);
     }
-    let sample = &b[..b.len().min(8192)];
-    if looks_binary(sample) {
+    if looks_binary(&b[..b.len().min(8192)]) {
         return Ok(None);
     }
-    let encoding = TextEncoding::detect(sample);
-    let file = TextFile::new(&b, encoding).filter(|_| from.0.capabilities().write);
-    let text = match &file {
-        Some(f) => f.text(),
-        None => encoding.decode(&b).trim_start_matches('\u{feff}').to_string(),
-    };
-    Ok(Some(Doc { content: Arc::new(Content { text, file }), version, changed: false }))
+    // From all of it: the first letter with an accent may come late. What
+    // cannot be told in letters is compared as bytes.
+    let Some(file) = TextFile::new(&b, TextEncoding::detect(&b)) else { return Ok(None) };
+    let content = Content { text: file.text(), file, fixed: !from.0.capabilities().write };
+    Ok(Some(Doc { content: Arc::new(content), version, changed: false }))
 }
 
 fn version_of((vfs, e): &File) -> VfsResult<FileMetadata> {
@@ -225,8 +235,7 @@ fn store(file: &File, doc: &Doc) -> VfsResult<Result<FileMetadata, FileMetadata>
     if !same(&old) {
         return Ok(Err(old));
     }
-    let bytes = doc.content.file.as_ref().and_then(TextFile::bytes);
-    let bytes = bytes.ok_or_else(|| VfsError::io(t!("compare-encoding")))?;
+    let bytes = doc.content.file.bytes().ok_or_else(|| VfsError::io(t!("compare-encoding")))?;
     let mut o = CreateOptions::default();
     (o.overwrite, o.size_hint, o.mode) = (true, Some(bytes.len() as u64), old.mode);
     let Some(old) = file.0.local_path(&to) else {
@@ -264,15 +273,20 @@ fn compare(
     docs: Option<Docs>,
     options: TextOptions,
     bytes: bool,
-) -> VfsResult<(Diff, Option<Docs>)> {
+) -> VfsResult<Compared> {
+    let texts = |d: Docs, versions| {
+        let [a, b] = d.each_ref().map(|d| &d.content);
+        let diff = Diff::Text(TextDiff::new(&a.text, &b.text, options));
+        Compared { diff, same: a.file == b.file, docs: Some(d), versions }
+    };
     if let Some(d) = docs {
-        let diff = TextDiff::new(&d[0].content.text, &d[1].content.text, options);
-        return Ok((Diff::Text(diff), Some(d)));
+        let versions = d.each_ref().map(|d| d.version.clone());
+        return Ok(texts(d, versions));
     }
     let own = files.clone();
     // Before the content: a change made meanwhile is found out then.
     let versions = own.each_ref().map(|f| version_of(f).ok());
-    let [v1, v2] = versions;
+    let [v1, v2] = versions.clone();
     let mut copies = Vec::new();
     for (v, e) in &mut files {
         // A pipe would block forever.
@@ -291,8 +305,7 @@ fn compare(
         && let Some(a) = read_text(&files[0], &own[0], v1)?
         && let Some(b) = read_text(&files[1], &own[1], v2)?
     {
-        let diff = TextDiff::new(&a.content.text, &b.content.text, options);
-        return Ok((Diff::Text(diff), Some([a, b])));
+        return Ok(texts([a, b], versions));
     }
     let [l, r] = &files;
     let d = binary(ctx, (&*l.0, &l.1.path), (&*r.0, &r.1.path))?;
@@ -306,12 +319,20 @@ fn compare(
     let open = |f: &File| f.0.open_seek(&f.1.path).map(|s| Arc::new(Mutex::new(s)));
     let sources = [open(l)?, open(r)?];
     let count = d.count + tail.end - tail.start;
-    Ok((Diff::Bytes { rows, count, sources, _copies: copies }, None))
+    let diff = Diff::Bytes { rows, count, sources, _copies: copies };
+    Ok(Compared { diff, docs: None, same: count == 0, versions })
 }
 
 impl Compare {
-    /// The files, or what is in the window of them.
-    fn load(&mut self, docs: Option<Docs>, window: &mut Window, cx: &mut Context<Self>) {
+    /// The files, or what is in the window of them. Then the current
+    /// difference is shown, unless only a line was typed somewhere.
+    fn load(
+        &mut self,
+        docs: Option<Docs>,
+        show: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         self.request += 1;
         self.busy = docs.is_some();
         // At once: closing the window has to ask about a change just made.
@@ -335,12 +356,15 @@ impl Compare {
                     return;
                 }
                 this.busy = false;
+                let at = this.current_row().filter(|_| !show);
                 this.state = match r {
-                    Ok((d, docs)) => {
+                    Ok(c) => {
                         if this.docs.is_none() {
-                            this.docs = docs;
+                            this.docs = c.docs;
                         }
-                        State::Ready(d)
+                        this.same = c.same;
+                        this.on_disk(c.versions);
+                        State::Ready(c.diff)
                     }
                     Err(e) => State::Failed(e.to_string()),
                 };
@@ -348,10 +372,47 @@ impl Compare {
                     State::Ready(Diff::Text(d)) => d.excerpt(AROUND),
                     _ => Vec::new(),
                 };
-                this.jump(true, cx);
+                this.settle(at, show);
+                cx.notify();
             });
         })
         .detach();
+    }
+
+    /// What the header tells about the files.
+    fn on_disk(&mut self, versions: [Option<FileMetadata>; 2]) {
+        for ((_, e), v) in self.files.iter_mut().zip(versions) {
+            e.meta = v.unwrap_or_else(|| e.meta.clone());
+        }
+    }
+
+    /// The first row of the current difference.
+    fn current_row(&self) -> Option<Row> {
+        let State::Ready(Diff::Text(d)) = &self.state else { return None };
+        d.blocks.get(self.block?).map(|r| d.rows[*r])
+    }
+
+    /// The current difference among the new ones: the one with these lines or
+    /// the next one, else one in the same place.
+    fn settle(&mut self, lines: Option<Row>, show: bool) {
+        self.block = match &self.state {
+            State::Ready(Diff::Text(d)) if !d.is_equal() => {
+                let same = |r: &Row| {
+                    lines.is_some_and(|l| match l.left {
+                        Some(_) => r.left == l.left,
+                        None => r.right == l.right,
+                    })
+                };
+                let row = d.rows.iter().position(same);
+                let near = |r| d.block_of(r).unwrap_or(d.blocks.partition_point(|b| *b < r));
+                let i = row.map(near).or(self.block).unwrap_or(0).min(d.blocks.len() - 1);
+                if show {
+                    self.show_row(d.blocks[i]);
+                }
+                Some(i)
+            }
+            _ => None,
+        };
     }
 
     fn is_changed(&self) -> bool {
@@ -359,17 +420,16 @@ impl Compare {
     }
 
     fn can_change(&self, side: usize) -> bool {
-        !self.busy
-            && !self.saving
-            && self.docs.as_ref().is_some_and(|d| d[side].content.file.is_some())
+        !self.busy && !self.saving && self.docs.as_ref().is_some_and(|d| !d[side].content.fixed)
     }
 
     /// With the same files, but another way to compare them.
     fn again(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.take_line(window, cx);
         let docs = self.docs.clone().filter(|_| !self.bytes);
         // They are other ones then.
         self.block = None;
-        self.load(docs, window, cx);
+        self.load(docs, true, window, cx);
     }
 
     fn replace(
@@ -377,22 +437,23 @@ impl Compare {
         side: usize,
         lines: Range<usize>,
         new: &[String],
+        show: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         let Some(mut docs) = self.docs.clone().filter(|_| !self.busy && !self.saving) else {
             return;
         };
-        let Some(mut file) = docs[side].content.file.clone() else { return };
+        let mut file = docs[side].content.file.clone();
         self.undo.push(docs.clone());
         let size = |d: &Docs| d.iter().map(|d| d.content.text.len()).sum::<usize>();
         while self.undo.len() > 1 && self.undo.iter().map(size).sum::<usize>() > MAX_UNDO {
             self.undo.remove(0);
         }
         file.replace(lines, new);
-        docs[side].content = Arc::new(Content { text: file.text(), file: Some(file) });
+        docs[side].content = Arc::new(Content { text: file.text(), file, fixed: false });
         docs[side].changed = true;
-        self.load(Some(docs), window, cx);
+        self.load(Some(docs), show, window, cx);
     }
 
     /// The current difference: that side gets what the other one has.
@@ -408,17 +469,9 @@ impl Compare {
         };
         let [l, r] = d.block(b);
         let (from, range) = if to == 0 { (r, l) } else { (l, r) };
-        // The other one may be a file that cannot be changed.
-        let new: Vec<_> = match &docs[1 - to].content.file {
-            Some(f) => f.lines(from).to_vec(),
-            None => {
-                let all = docs[1 - to].content.text.split_inclusive('\n');
-                all.skip(from.start).take(from.len()).map(str::to_string).collect()
-            }
-        };
+        let new = docs[1 - to].content.file.lines(from).to_vec();
         // This one will be gone, the next one takes its place.
-        self.block = b.checked_sub(1);
-        self.replace(to, range, &new, window, cx);
+        self.replace(to, range, &new, true, window, cx);
     }
 
     fn undo(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -426,37 +479,23 @@ impl Compare {
             && !self.saving
             && let Some(docs) = self.undo.pop()
         {
-            self.block = self.block.and_then(|b| b.checked_sub(1));
-            self.load(Some(docs), window, cx);
+            self.load(Some(docs), true, window, cx);
         }
     }
 
     fn edit_line(&mut self, side: usize, line: usize, window: &mut Window, cx: &mut Context<Self>) {
+        self.take_line(window, cx);
         let State::Ready(Diff::Text(d)) = &self.state else { return };
+        if self.busy || self.saving {
+            return;
+        }
         if !self.can_change(side) {
             return info(t!("compare-fixed"), window, cx);
         }
         let old = [&d.left, &d.right][side][line].clone();
-        let input = cx.new(|cx| InputState::new(window, cx).default_value(old.clone()));
-        let sub = cx.subscribe_in(&input, window, move |v, i, e, window, cx| match e {
-            InputEvent::PressEnter { .. } => {
-                let new = i.read(cx).value().to_string();
-                v.line = None;
-                v.focus.focus(window, cx);
-                let file = v.docs.as_ref().and_then(|d| d[side].content.file.as_ref());
-                let end = file.map(|f| &f.lines(line..line + 1)[0][old.len()..]);
-                if let Some(end) = end.map(str::to_string)
-                    && new != old
-                {
-                    v.block = v.block.and_then(|b| b.checked_sub(1));
-                    v.replace(side, line..line + 1, &[new + &end], window, cx);
-                }
-                cx.notify();
-            }
-            InputEvent::Blur => {
-                v.line = None;
-                cx.notify();
-            }
+        let input = cx.new(|cx| InputState::new(window, cx).default_value(old));
+        let sub = cx.subscribe_in(&input, window, move |v, _, e, window, cx| match e {
+            InputEvent::PressEnter { .. } | InputEvent::Blur => v.take_line(window, cx),
             _ => {}
         });
         input.update(cx, |i, cx| i.focus(window, cx));
@@ -464,7 +503,25 @@ impl Compare {
         cx.notify();
     }
 
+    /// What is being typed becomes a part of the text. Only Esc drops it.
+    fn take_line(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some((side, line, input, _)) = self.line.take() else { return };
+        if input.read(cx).focus_handle(cx).is_focused(window) {
+            self.focus.focus(window, cx);
+        }
+        cx.notify();
+        let State::Ready(Diff::Text(d)) = &self.state else { return };
+        let (old, new) = (&[&d.left, &d.right][side][line], input.read(cx).value().to_string());
+        if new != *old
+            && let Some(docs) = &self.docs
+        {
+            let end = docs[side].content.file.lines(line..line + 1)[0][old.len()..].to_string();
+            self.replace(side, line..line + 1, &[new + &end], false, window, cx);
+        }
+    }
+
     fn save(&mut self, then: Then, window: &mut Window, cx: &mut Context<Self>) {
+        self.take_line(window, cx);
         if self.saving || !self.is_changed() {
             return;
         }
@@ -505,12 +562,13 @@ impl Compare {
                         old.version = new.version.clone();
                     }
                 }
+                v.on_disk(docs.each_ref().map(|d| d.version.clone()));
                 v.docs = Some(docs);
                 match problem {
                     None => match then {
                         Then::Stay => {}
                         Then::Close => window.remove_window(),
-                        Then::Reload => v.load(None, window, cx),
+                        Then::Reload => v.load(None, true, window, cx),
                     },
                     Some(Unsaved::Failed(e)) => notify_error(e, window, cx),
                     Some(Unsaved::Newer(side, version)) => {
@@ -539,6 +597,7 @@ impl Compare {
 
     /// Asks what to do with changes; true when there are none.
     fn may_close(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        self.take_line(window, cx);
         if !self.is_changed() {
             return true;
         }
@@ -548,12 +607,13 @@ impl Compare {
 
     /// The files are read again, and changes made here would be gone.
     fn reload(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.take_line(window, cx);
         if !self.is_changed() {
-            return self.load(None, window, cx);
+            return self.load(None, true, window, cx);
         }
         let this = cx.entity();
         let again = move |window: &mut Window, cx: &mut App| {
-            this.update(cx, |v, cx| v.load(None, window, cx))
+            this.update(cx, |v, cx| v.load(None, true, window, cx))
         };
         self.ask(window, cx, again, Then::Reload);
     }
@@ -803,7 +863,10 @@ impl Render for Compare {
         let (mut count, status) = match &self.state {
             State::Loading => (0, t!("loading")),
             State::Failed(e) => (0, e.clone()),
-            State::Ready(Diff::Text(d)) if d.is_equal() => (d.rows.len(), t!("files-equal")),
+            State::Ready(Diff::Text(d)) if d.is_equal() => {
+                let same = if self.same { t!("files-equal") } else { t!("texts-equal") };
+                (d.rows.len(), same)
+            }
             State::Ready(Diff::Text(d)) => {
                 (d.rows.len(), t!("differences", count = d.blocks.len() as i64))
             }
@@ -911,7 +974,7 @@ impl Render for Compare {
                     )
                     .child(
                         icon_button("save", IconName::Save, format!("{} (Ctrl+S)", t!("save")))
-                            .disabled(!changed || self.saving)
+                            .disabled(!(changed || self.line.is_some()) || self.saving)
                             .on_click(cx.listener(|v, _, w, cx| v.save(Then::Stay, w, cx))),
                     )
                     .child(flag(
@@ -964,6 +1027,7 @@ impl Render for Compare {
                     .child(
                         icon_button("swap", IconName::ArrowLeftRight, t!("swap-sides")).on_click(
                             cx.listener(|v, _, window, cx| {
+                                v.take_line(window, cx);
                                 if v.busy || v.saving {
                                     return;
                                 }
@@ -972,7 +1036,7 @@ impl Render for Compare {
                                 let mut docs = v.docs.clone();
                                 docs.iter_mut().for_each(|d| d.reverse());
                                 let undo = std::mem::take(&mut v.undo);
-                                v.load(docs, window, cx);
+                                v.load(docs, true, window, cx);
                                 v.undo = undo;
                             }),
                         ),
@@ -1018,6 +1082,16 @@ pub struct Shown {
     pub lines: usize,
     pub found: Option<usize>,
     pub not_found: bool,
+    pub block: Option<usize>,
+    pub same: bool,
+    pub sizes: [u64; 2],
+}
+
+#[cfg(test)]
+pub fn edit(window: AnyWindowHandle, side: usize, line: usize, cx: &mut App) {
+    let root = window.downcast::<gpui_kit::base::Root>().unwrap();
+    let view = root.read(cx).unwrap().view().clone().downcast::<Compare>().unwrap();
+    window.update(cx, |_, w, cx| view.update(cx, |v, cx| v.edit_line(side, line, w, cx))).unwrap();
 }
 
 #[cfg(test)]
@@ -1041,6 +1115,9 @@ pub fn shown(window: AnyWindowHandle, cx: &App) -> Shown {
         lines,
         found: v.found,
         not_found: v.not_found,
+        block: v.block,
+        same: v.same,
+        sizes: [0, 1].map(|i| v.files[i].1.meta.size),
     }
 }
 
@@ -1069,14 +1146,31 @@ mod tests {
             false,
         )
         .unwrap();
-        assert!(matches!(r.0, Diff::Text(t) if t.blocks == [1]));
+        assert!(matches!(r.diff, Diff::Text(t) if t.blocks == [1]));
         let mut long = vec![0; 100];
         let x = file("x", &long);
         long[20] = 1;
         long.extend([5; 30]);
         let y = file("y", &long);
         let r = compare(&Work::default().ctx(), [x, y], None, Default::default(), false).unwrap();
-        let Diff::Bytes { rows, count, .. } = r.0 else { panic!() };
+        let Diff::Bytes { rows, count, .. } = r.diff else { panic!() };
         assert_eq!((rows, count), (vec![1, 6, 7, 8], 31));
+
+        // The first letter with an accent comes late, and differs.
+        let late = |b: u8| [&b"plain text\n".repeat(1000)[..], &[b, b'\n']].concat();
+        let same = |a: &[u8], b: &[u8]| {
+            let files = [file("s", a), file("t", b)];
+            let options = TextOptions { ignore_whitespace: true, ..Default::default() };
+            let r = compare(&Work::default().ctx(), files, None, options, false).unwrap();
+            let Diff::Text(t) = r.diff else { panic!() };
+            (t.is_equal(), r.same, r.docs.unwrap()[0].content.file.encoding())
+        };
+        let old = TextEncoding::Windows1250;
+        assert_eq!(same(&late(0x9a), &late(0x9e)), (false, false, old));
+        assert_eq!(same(&late(0x9a), &late(0x9a)), (true, true, old));
+        // The text is, the files are not.
+        assert_eq!(same(b"a\nb\n", b"a\r\nb\r\n"), (true, false, TextEncoding::Utf8));
+        assert_eq!(same(b"a\n", b"\xef\xbb\xbfa\n"), (true, false, TextEncoding::Utf8));
+        assert_eq!(same(b"a b\n", b"a  b\n"), (true, false, TextEncoding::Utf8));
     }
 }

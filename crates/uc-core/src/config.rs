@@ -818,6 +818,9 @@ pub fn write_atomic(file: &Path, data: &[u8], private: bool) -> io::Result<()> {
 }
 
 fn replace(file: &Path, data: &[u8], private: bool, wait: bool) -> io::Result<()> {
+    // Settings kept elsewhere, with a link to them here, stay there.
+    let real = file.is_symlink().then(|| std::fs::canonicalize(file).ok()).flatten();
+    let file = real.as_deref().unwrap_or(file);
     let dir = file.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or(Path::new("."));
     std::fs::create_dir_all(dir)?;
     let mut o = std::fs::OpenOptions::new();
@@ -1044,5 +1047,17 @@ mod tests {
         assert!(c.bars.tools);
         let again: Config = toml::from_str(&toml::to_string(&c).unwrap()).unwrap();
         assert_eq!(again, c);
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn a_link_to_the_settings_stays() {
+        let d = tempfile::tempdir().unwrap();
+        let (real, link) = (d.path().join("real"), d.path().join("link"));
+        std::fs::write(&real, "old").unwrap();
+        std::os::unix::fs::symlink("real", &link).unwrap();
+        write_atomic(&link, b"new", false).unwrap();
+        assert!(link.is_symlink());
+        assert_eq!(std::fs::read(&real).unwrap(), b"new");
     }
 }

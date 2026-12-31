@@ -9,7 +9,7 @@ use crate::{
 use component::menu::DropdownMenu as _;
 use std::{
     cell::{Cell, RefCell},
-    collections::HashMap,
+    collections::BTreeMap,
     io::Read,
     ops::Range,
     rc::Rc,
@@ -21,14 +21,16 @@ use syntect::{
 use uc_core::{
     FileEntry, FileKind, FileMetadata, ReadSeek, Vfs, VfsError, VfsPath, VfsRef, VfsResult, format,
     text::TextEncoding,
-    viewer::{HEX_WIDTH, ViewLine, ViewMode, Viewer, parse_hex},
+    viewer::{HEX_WIDTH, ViewLine, ViewMode, Viewer},
 };
 
 use tempfile::TempPath;
 use uc_io::LocalVfs;
 use uc_ops::JobCtx;
+use uc_search::{TextMode, TextQuery, content::ContentMatcher};
 
 const LINE: Pixels = px(18.);
+const TEXT: Pixels = px(13.);
 const MAX_IMAGE: u64 = 64 << 20;
 const MAX_HIGHLIGHT: u64 = 1 << 20;
 const MAX_CLIPBOARD: u64 = 16 << 20;
@@ -36,7 +38,7 @@ const MAX_CLIPBOARD: u64 = 16 << 20;
 const MAX_QUICK: u64 = 32 << 20;
 
 /// Colours of a line, by the offset the line starts at.
-type Paint = HashMap<u64, Vec<(Range<usize>, Hsla)>>;
+type Paint = BTreeMap<u64, Vec<(Range<usize>, Hsla)>>;
 
 /// Of a file from a server. Lines are read while drawing, which must never wait
 /// for the network.
@@ -112,6 +114,8 @@ pub struct Lister {
     embedded: bool,
     wrap: bool,
     shift: f32,
+    /// Width of a character, as drawn the last time.
+    column: f32,
     /// Of a picture; `None` when it fits the window.
     zoom: Option<f32>,
     pan: ScrollHandle,
@@ -143,9 +147,16 @@ enum Place {
 
 impl Asked {
     /// `None` when there is nothing to look for in this encoding.
-    fn bytes(&self, e: TextEncoding) -> Option<Vec<u8>> {
-        let b = if self.hex { parse_hex(&self.text) } else { e.encode(&self.text) };
-        b.filter(|b| !b.is_empty())
+    fn matcher(&self, e: TextEncoding) -> Option<ContentMatcher> {
+        let mode = if self.hex { TextMode::Hex } else { TextMode::Plain };
+        let query = TextQuery {
+            pattern: self.text.clone(),
+            mode,
+            case_sensitive: self.case,
+            encodings: vec![e],
+            ..Default::default()
+        };
+        ContentMatcher::new(&query).ok().filter(|_| !self.text.is_empty())
     }
 }
 
@@ -306,6 +317,7 @@ impl Lister {
             embedded: true,
             wrap: false,
             shift: 0.,
+            column: 8.,
             zoom: None,
             pan: ScrollHandle::new(),
             held: None,
@@ -703,7 +715,7 @@ impl Lister {
             .open(window, cx, move |_, v, window, cx| {
                 let (hex, case) = (v.flag("hex"), v.flag("case"));
                 let asked = Asked { text: v.text("text"), hex, case };
-                asked.bytes(encoding).ok_or_else(|| t!("invalid-value"))?;
+                asked.matcher(encoding).ok_or_else(|| t!("invalid-value"))?;
                 this.update(cx, |l, cx| {
                     (l.asked, l.found) = (Some(asked), None);
                     l.find_next(window, cx);
@@ -714,15 +726,16 @@ impl Lister {
 
     fn find_next(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         // The encoding may be another one by now.
-        let bytes = |a: &Asked| Some((a.bytes(self.encoding()?)?, !a.hex && !a.case));
-        let Some((needle, ignore_case)) = self.asked.as_ref().and_then(bytes) else {
+        let matcher = |a: &Asked| a.matcher(self.encoding()?);
+        let Some(matcher) = self.asked.as_ref().and_then(matcher) else {
             return self.find_dialog(window, cx);
         };
         let (Some(vfs), Some(e)) = (self.vfs.clone(), self.entry.clone()) else { return };
         let Content::File(v, _, copy, seen) = &self.content else { return };
         let (copy, seen) = (copy.clone(), seen.clone());
-        let from = self.found.as_ref().map_or(v.offset, |f| f.start + 1);
-        let len = needle.len() as u64;
+        // Text in two-byte encodings is found at even places only.
+        let step = if self.asked.as_ref().is_some_and(|a| a.hex) { 1 } else { v.encoding.unit() };
+        let from = self.found.as_ref().map_or(v.offset, |f| f.start + step as u64);
         self.request += 1;
         let request = self.request;
         // With a handle of its own, as the lines are being drawn meanwhile.
@@ -743,7 +756,8 @@ impl Lister {
                     return Ok(Err(()));
                 }
             }
-            Ok(Ok(v.find(&needle, from, ignore_case, &|| ctx.is_cancelled())?))
+            let r = matcher.find_range(v.read_from(from)?, &|| ctx.check())?;
+            Ok(Ok(r.map(|r| r.start + from..r.end + from)))
         });
         cx.spawn_in(window, async move |this, cx| {
             let r = work.await;
@@ -758,11 +772,24 @@ impl Lister {
                         info(t!("error-replaced"), window, cx);
                     }
                     Ok(Ok(Some(at))) => {
-                        l.found = Some(at..at + len);
+                        l.found = Some(at.clone());
+                        let mut column = 0;
                         l.viewer(cx, |v, page| {
-                            v.seek_line_containing(at)?;
+                            v.seek_line_containing(at.start)?;
+                            if v.mode == ViewMode::Text
+                                && let Some(line) = v.lines(1)?.first()
+                            {
+                                let part = |n: u64| n.saturating_sub(line.offset) as usize;
+                                let r = part(at.start)..part(at.end);
+                                let r = line.text_range(v.encoding, r);
+                                column = line.text[..r.end].chars().count();
+                            }
                             v.scroll(-(page as i64 / 3))
                         });
+                        // To the side only when it cannot be seen otherwise.
+                        let width = f32::from(l.area.get().size.width);
+                        let end = (column + 2) as f32 * l.column;
+                        l.shift = if l.wrap || end < width { 0. } else { end - width * 0.7 };
                     }
                     Ok(Ok(None)) => info(t!("not-found"), window, cx),
                     Err(e) => notify_error(e, window, cx),
@@ -855,13 +882,14 @@ impl Lister {
             (r.start < end && l.text.is_char_boundary(r.start) && l.text.is_char_boundary(end))
                 .then_some(r.start..end)
         };
-        let mut runs: Vec<(Range<usize>, HighlightStyle)> = paint
-            .get(&l.offset)
-            .filter(|_| !hex)
+        // It may be only a part of a line, which was wrapped.
+        let whole = paint.range(..=l.offset).next_back().filter(|_| !hex);
+        let mut runs: Vec<(Range<usize>, HighlightStyle)> = whole
             .into_iter()
-            .flatten()
-            .filter_map(|(r, color)| {
-                Some((clip(r)?, HighlightStyle { color: Some(*color), ..Default::default() }))
+            .flat_map(|(at, runs)| runs.iter().map(move |r| ((l.offset - at) as usize, r)))
+            .filter_map(|(skip, (r, color))| {
+                let r = r.start.saturating_sub(skip)..r.end.saturating_sub(skip);
+                Some((clip(&r)?, HighlightStyle { color: Some(*color), ..Default::default() }))
             })
             .collect();
         let selected = self
@@ -910,6 +938,17 @@ impl Render for Lister {
         let mut status = self.entry.as_ref().map(|e| e.display_name()).unwrap_or_default();
         let scale = self.scale();
         let mut thumb = None;
+        let mono = cx.theme().mono_font_family.clone();
+        let text = window.text_system();
+        let advance = text.em_advance(text.resolve_font(&font(mono)), TEXT);
+        self.column = advance.map_or(self.column, f32::from).max(1.);
+        let width = match self.area.get().size.width {
+            w if w > px(0.) => w,
+            _ => window.viewport_size().width,
+        };
+        // Beside the edge, and with a place for the blank after the last word.
+        let columns = (f32::from(width - px(4.)) / self.column) as usize;
+        let columns = self.wrap.then_some(columns.saturating_sub(1).max(8));
         let body = match &mut self.content {
             Content::Nothing => div(),
             Content::Loading => div().p_4().text_color(c.dim).child(t!("loading")),
@@ -943,7 +982,7 @@ impl Render for Lister {
                         .child(picture.size_full().object_fit(ObjectFit::ScaleDown)),
                 }
             }
-            Content::File(v, ..) => match v.lines(count) {
+            Content::File(v, ..) => match v.wrap(columns).and_then(|()| v.lines(count)) {
                 Ok(l) => {
                     self.lines = l;
                     let end = self.lines.last().map_or(v.size, |l| l.offset);
@@ -962,10 +1001,10 @@ impl Render for Lister {
                     let drawn = self.drawn.clone();
                     div()
                         .font_family(cx.theme().mono_font_family.clone())
-                        .text_size(px(13.))
+                        .text_size(TEXT)
                         .line_height(LINE)
                         .pl_1()
-                        .ml(px(-self.shift))
+                        .ml(px(if self.wrap { 0. } else { -self.shift }))
                         .on_children_prepainted(move |b, _, _| *drawn.borrow_mut() = b)
                         .children(lines)
                 }
@@ -1151,6 +1190,14 @@ impl Render for Lister {
                     .child(status),
             )
     }
+}
+
+/// Lines on the screen, what was found, and how far to the side it is.
+#[cfg(test)]
+pub fn seen(window: AnyWindowHandle, cx: &App) -> (Vec<String>, Option<Range<u64>>, f32) {
+    let root = window.downcast::<gpui_kit::base::Root>().unwrap().read(cx).unwrap();
+    let l = root.view().clone().downcast::<Lister>().unwrap().read(cx);
+    (l.lines.iter().map(|l| l.text.clone()).collect(), l.found.clone(), l.shift)
 }
 
 #[cfg(test)]

@@ -18,13 +18,14 @@ use uc_core::{
     FileEntry, FileKind, Vfs, VfsError, VfsErrorKind, VfsPath, VfsRef, VfsResult,
     config::{Confirm, OnConflict},
     mask::Mask,
-    text::fold,
+    text::{TextEncoding, fold},
     vfs::split_extension,
 };
 use uc_io::{LocalVfs, hash::Algorithm};
 use uc_ops::{
     ConflictPolicy, Start, Transfer, TransferOptions,
     checksum::{self as sums, Verdict},
+    delete::guarded,
     split,
 };
 
@@ -472,6 +473,9 @@ pub struct ZipChange {
     pub move_files: bool,
     /// Next to the originals, under other names.
     pub beside: bool,
+    pub conflict: ConflictPolicy,
+    pub follow_links: bool,
+    pub verify: bool,
     pub rename_mask: Option<String>,
     pub keep: Option<VfsPath>,
     pub rename: Option<(VfsPath, String)>,
@@ -503,6 +507,10 @@ pub fn alter_zip(
         rename_mask: change.rename_mask,
         keep_structure_from: change.keep,
         beside: change.beside,
+        conflict: change.conflict,
+        ignore_hour: a.config.io.ignore_hour,
+        follow_links: change.follow_links,
+        verify: change.verify,
         temp_dir: temp_dir(),
         ..Default::default()
     };
@@ -913,6 +921,9 @@ fn send(a: &mut Commander, o: Order, window: &mut Window, cx: &mut Context<Comma
                 && options.conflict == ConflictPolicy::AutoRename
                 && items.iter().any(here),
             add: Some((src, items, dir)),
+            conflict: options.conflict,
+            follow_links: options.follow_links,
+            verify: options.io.verify_after_copy,
             move_files: moving,
             rename_mask,
             keep,
@@ -1000,6 +1011,7 @@ pub fn pack(a: &mut Commander, window: &mut Window, cx: &mut Context<Commander>)
     let (dst, dst_dir) = a.place(1 - side);
     let name = match &items[..] {
         // Not the label, which may be a path.
+        [one] if one.meta.kind.is_dir_like() => one.name.to_string_lossy().into_owned(),
         [one] => split_extension(&one.name.to_string_lossy()).0.to_string(),
         _ => {
             base.file_name().map_or_else(|| "archive".into(), |n| n.to_string_lossy().into_owned())
@@ -1156,18 +1168,31 @@ pub fn unpack(a: &mut Commander, window: &mut Window, cx: &mut Context<Commander
                     window,
                     cx,
                     move |ctx| {
+                        let mut skip_all = false;
                         for e in items {
                             ctx.set_current(e.display_name());
-                            let ar =
-                                ArchiveVfs::open(&src, &e.path, options.clone(), &|| ctx.check())?;
-                            ar.check_password(&|| ctx.check())?;
+                            // A bad one does not keep the others from the user.
+                            let opened = guarded(ctx, &mut skip_all, || {
+                                let check = || ctx.check();
+                                let ar = ArchiveVfs::open(&src, &e.path, options.clone(), &check)?;
+                                ar.check_password(&check)?;
+                                let items = ar.read_dir(&ar.root())?;
+                                Ok((ar, items))
+                            })?;
+                            let Some((ar, items)) = opened else { continue };
                             ar.warnings().iter().for_each(|w| ctx.warn(w.clone()));
                             let ar: VfsRef = Arc::new(ar);
-                            ensure_dir(&dst, &to)?;
-                            let dst_dir =
-                                if own_dir { ensure_own_dir(&dst, &to, &e)? } else { to.clone() };
+                            let dst_dir = guarded(ctx, &mut skip_all, || {
+                                ensure_dir(&dst, &to)?;
+                                Ok(if own_dir {
+                                    ensure_own_dir(&dst, &to, &e)?
+                                } else {
+                                    to.clone()
+                                })
+                            })?;
+                            let Some(dst_dir) = dst_dir else { continue };
                             let t = Transfer {
-                                items: ar.read_dir(&ar.root())?,
+                                items,
                                 src: ar,
                                 dst: dst.clone(),
                                 dst_dir,
@@ -1180,9 +1205,9 @@ pub fn unpack(a: &mut Commander, window: &mut Window, cx: &mut Context<Commander
                                     ..transfer.clone()
                                 },
                             };
-                            t.run(ctx)?;
+                            t.run_part(ctx, &mut skip_all)?;
                         }
-                        Ok(())
+                        uc_ops::flush(ctx, &dst, &to, &transfer)
                     },
                     |a, _, w, cx| a.refresh_all(w, cx),
                 );
@@ -1576,8 +1601,10 @@ pub fn verify_checksum(a: &mut Commander, window: &mut Window, cx: &mut Context<
         window,
         cx,
         move |ctx| {
-            let mut text = String::new();
-            std::io::Read::read_to_string(&mut vfs.open_read(&e.path, 0)?, &mut text)?;
+            let mut data = Vec::new();
+            std::io::Read::read_to_end(&mut vfs.open_read(&e.path, 0)?, &mut data)?;
+            // Old programs for Windows write names in its code page.
+            let text = TextEncoding::detect(&data).decode(&data);
             *out.lock() = sums::verify(ctx, &*vfs, &base, &text, algorithm)?;
             Ok(())
         },

@@ -173,6 +173,7 @@ impl Render for Transfers {
                             ))
                         };
                         let (limit, cancel, answer) = (j.clone(), j.clone(), j.clone());
+                        let (warned, told) = (j.warned(), j.clone());
                         let (m, id) = (manager.clone(), j.id);
                         v_flex()
                             .p_3()
@@ -202,6 +203,16 @@ impl Render for Transfers {
                                                 .label(t!("decide"))
                                                 .on_click(move |_, window, cx| {
                                                     jobs::ask(answer.clone(), window, cx)
+                                                }),
+                                        )
+                                    })
+                                    .when(warned > 0, |d| {
+                                        d.child(
+                                            Button::new(("warnings", n))
+                                                .small()
+                                                .label(format!("{} {warned}", t!("warnings")))
+                                                .on_click(move |_, window, cx| {
+                                                    jobs::report(&told, window, cx)
                                                 }),
                                         )
                                     })

@@ -52,10 +52,17 @@ const PICTURES: [(&str, IconName); 24] = [
     ("flag", IconName::Flag),
 ];
 
-/// The directory of a `cd`.
-fn goes_to(command: &str) -> Option<&str> {
+/// The directory of a `cd`. More than that is for the shell.
+pub fn goes_to(command: &str) -> Option<&str> {
     let to = command.trim().strip_prefix("cd")?;
-    to.starts_with([' ', '\t']).then(|| to.trim())
+    match to.trim() {
+        "" => Some("~"),
+        _ if !to.starts_with([' ', '\t']) => None,
+        t => {
+            let whole = |q| t.starts_with(q) && t.ends_with(q) && !t.contains(&format!("{q} &&"));
+            (!t.contains("&&") || whole('\'') || whole('"')).then_some(t)
+        }
+    }
 }
 
 pub fn title(p: &ToolProgram) -> String {

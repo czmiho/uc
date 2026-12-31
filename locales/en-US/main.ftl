@@ -320,6 +320,7 @@ file-exists = The file already exists.
 import-help = Total Commander (wcx_ftp.ini, wincmd.ini), WinSCP (WinSCP.ini or a .reg export) or a file exported from here (.ucvault, .json).
 import-password = Password of an encrypted .ucvault file, or the master password of Total Commander or WinSCP:
 import-wrong-master = This is not the master password of this file. Leave the field empty to import without the passwords.
+import-no-password = The file is encrypted. Enter its password.
 import-nothing = The file contains no connections.
 import-preview = What will be imported
 import-found = Connections: { $connections }, hotlist directories: { $dirs }
@@ -452,6 +453,7 @@ compare-newer = { $path } has been changed by another program meanwhile. Overwri
 compare-unsaved = These files have changes that are not saved:
 dont-save = Do not save
 files-equal = The files are identical.
+texts-equal = The text is the same, but the files are not identical.
 differences = { $count ->
     [one] { $count } difference
    *[other] { $count } differences
@@ -576,7 +578,7 @@ plugins-help = Packer plugins of Total Commander (WCX) open more kinds of archiv
 plugins-wine = On this system plugins run in Wine, which is an experiment. The first use prepares about 1 GB of its files.
 plugin-add = Add plugin…
 plugin-extensions = Extensions, such as mht;mhtml
-plugin-no-host = { $name } is missing next to the program, so the plugin cannot be used.
+plugin-no-host = The plugin cannot be used without { $name }. It is in the download with “plugins” in its name.
 plugin-no-wine = Plugins need Wine, which is not installed.
 plugin-not-loaded = The plugin cannot be loaded.
 plugin-crashed = The plugin has crashed.
