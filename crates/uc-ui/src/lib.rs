@@ -26,6 +26,7 @@ mod settings;
 mod sync;
 mod theme;
 mod thumbs;
+mod toolbar;
 mod totals;
 mod transfers;
 mod trashcan;

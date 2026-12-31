@@ -1,7 +1,12 @@
 //! Settings (`config.toml`, edited by people) and session state
 //! (`state.toml`, written by the app) in the standard place of each OS.
 
-use crate::{VfsPath, format::SizeStyle, keymap::Profile, panel::Sort};
+use crate::{
+    VfsPath,
+    format::{SizeStyle, SizeUnits},
+    keymap::Profile,
+    panel::Sort,
+};
 use directories::ProjectDirs;
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use std::{
@@ -27,10 +32,28 @@ pub struct Config {
     pub editor: String,
     /// Terminal program; empty picks the system one.
     pub terminal: String,
-    pub confirm_delete: bool,
+    /// Program for Alt+F3; empty is the one that the system would use.
+    pub viewer: String,
+    pub confirm_delete: Confirm,
+    /// F8 moves to the trash; otherwise it deletes for good.
+    pub delete_to_trash: bool,
+    /// Ask before copying files that the mouse has dropped.
+    pub confirm_drop: bool,
+    /// Enter opens an archive as a directory, not in its program.
+    pub archives_as_dirs: bool,
+    /// macOS: Enter opens applications and the like as directories.
+    pub packages_as_dirs: bool,
     /// What the dialogs offer first when the target exists.
     pub on_conflict: OnConflict,
     pub show_hidden: bool,
+    /// Enter and the double click become a single click.
+    pub single_click: bool,
+    pub quick_search: QuickSearch,
+    /// Typed letters may be anywhere in the name.
+    pub search_inside: bool,
+    /// Panels follow what other programs do.
+    pub follow_changes: bool,
+    pub tabs: TabsConfig,
     pub io: IoConfig,
     pub startup: Startup,
     pub history: HistoryConfig,
@@ -58,9 +81,19 @@ impl Default for Config {
             mark_with: MarkButton::Profile,
             editor: String::new(),
             terminal: String::new(),
-            confirm_delete: true,
+            viewer: String::new(),
+            confirm_delete: Confirm::Always,
+            delete_to_trash: true,
+            confirm_drop: true,
+            archives_as_dirs: true,
+            packages_as_dirs: false,
             on_conflict: OnConflict::Ask,
             show_hidden: false,
+            single_click: false,
+            quick_search: QuickSearch::Letters,
+            search_inside: false,
+            follow_changes: true,
+            tabs: TabsConfig::default(),
             io: IoConfig::default(),
             startup: Startup::default(),
             history: HistoryConfig::default(),
@@ -76,6 +109,8 @@ impl Default for Config {
 
 impl Config {
     pub const FONT_SIZES: RangeInclusive<u32> = 8..=32;
+    pub const ICON_SIZES: [u32; 4] = [16, 20, 24, 32];
+    pub const BRIEF_WIDTHS: RangeInclusive<u32> = 80..=1000;
     pub const TIMEOUTS: RangeInclusive<u64> = 1..=600;
     pub const RETRIES: RangeInclusive<u32> = 0..=50;
     pub const HISTORY: RangeInclusive<usize> = 0..=200;
@@ -88,6 +123,9 @@ impl Config {
             *v = (*v).clamp(*r.start(), *r.end());
         }
         limit(&mut self.view.font_size, Self::FONT_SIZES);
+        limit(&mut self.view.brief_width, Self::BRIEF_WIDTHS);
+        limit(&mut self.view.icon_size, Self::ICON_SIZES[0]..=Self::ICON_SIZES[3]);
+        limit(&mut self.bars.tool_size, Self::ICON_SIZES[0]..=Self::ICON_SIZES[3]);
         limit(&mut self.net.timeout_seconds, Self::TIMEOUTS);
         limit(&mut self.net.retries, Self::RETRIES);
         limit(&mut self.history.directories, Self::HISTORY);
@@ -113,7 +151,30 @@ pub struct ViewConfig {
     pub font: String,
     pub font_size: u32,
     pub dates: DateChoice,
+    /// Times in the lists have seconds.
+    pub seconds: bool,
     pub sizes: SizeStyle,
+    pub units: SizeUnits,
+    pub icon_size: u32,
+    pub directories: DirStyle,
+    /// The extension right behind the name, not in a column of its own.
+    pub joined_extension: bool,
+    /// `file2` before `file10`.
+    pub natural_order: bool,
+    /// Directories stay in the order of their names whatever files are sorted by.
+    pub directories_by_name: bool,
+    /// Pixels of one column in the brief view.
+    pub brief_width: u32,
+    /// Whole names of files that do not fit in, under the mouse.
+    pub name_tips: bool,
+    /// Files and directories that panels never show, as `*.bak;Thumbs.db`.
+    pub ignore: String,
+    /// Windows: files marked as both hidden and system stay out of sight, also
+    /// when hidden files are shown.
+    pub hide_system: bool,
+    /// Colours of the file lists in the light and in the dark theme.
+    pub light: ListColors,
+    pub dark: ListColors,
     /// Colours of files by name, the first one that fits is used.
     pub colors: Vec<TypeColor>,
 }
@@ -124,9 +185,125 @@ impl Default for ViewConfig {
             font: String::new(),
             font_size: 13,
             dates: DateChoice::Iso,
+            seconds: false,
             sizes: SizeStyle::Bytes,
+            units: SizeUnits::Binary,
+            icon_size: 16,
+            directories: DirStyle::Plain,
+            joined_extension: false,
+            natural_order: true,
+            directories_by_name: false,
+            brief_width: 210,
+            name_tips: true,
+            ignore: String::new(),
+            hide_system: false,
+            light: ListColors::default(),
+            dark: ListColors::default(),
             colors: Vec::new(),
         }
+    }
+}
+
+/// How the names of directories are written.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum DirStyle {
+    #[default]
+    Plain,
+    /// `[name]`
+    Brackets,
+    /// `name/`
+    Slash,
+}
+
+/// `#rrggbb`, or empty for the colour of the theme.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ListColors {
+    pub text: String,
+    pub background: String,
+    /// Of every other line.
+    pub stripe: String,
+    pub marked: String,
+    pub cursor: String,
+}
+
+impl ListColors {
+    pub const COUNT: usize = 5;
+    pub fn all(&self) -> [&String; Self::COUNT] {
+        [&self.text, &self.background, &self.stripe, &self.marked, &self.cursor]
+    }
+    pub fn of([text, background, stripe, marked, cursor]: [String; Self::COUNT]) -> Self {
+        Self { text, background, stripe, marked, cursor }
+    }
+}
+
+/// When deleting asks first. In the file it is `true`, `false` or
+/// `"directories"`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(from = "ConfirmText", into = "ConfirmText")]
+pub enum Confirm {
+    #[default]
+    Always,
+    Directories,
+    Never,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(untagged)]
+enum ConfirmText {
+    Plain(bool),
+    Some(Only),
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+enum Only {
+    Directories,
+}
+
+impl From<ConfirmText> for Confirm {
+    fn from(t: ConfirmText) -> Self {
+        match t {
+            ConfirmText::Plain(true) => Self::Always,
+            ConfirmText::Plain(false) => Self::Never,
+            ConfirmText::Some(Only::Directories) => Self::Directories,
+        }
+    }
+}
+impl From<Confirm> for ConfirmText {
+    fn from(c: Confirm) -> Self {
+        match c {
+            Confirm::Always => Self::Plain(true),
+            Confirm::Never => Self::Plain(false),
+            Confirm::Directories => Self::Some(Only::Directories),
+        }
+    }
+}
+
+/// Keys that look for a file by its name in the panel.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum QuickSearch {
+    #[default]
+    Letters,
+    /// With Alt; letters alone go to the command line.
+    Alt,
+    CtrlAlt,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct TabsConfig {
+    /// The line with tabs is there also when there is only one.
+    pub show_single: bool,
+    /// New ones go behind all others, not next to the current one.
+    pub at_end: bool,
+}
+
+impl Default for TabsConfig {
+    fn default() -> Self {
+        Self { show_single: true, at_end: false }
     }
 }
 
@@ -149,10 +326,15 @@ pub struct TypeColor {
 
 impl TypeColor {
     pub fn rgb(&self) -> Option<u32> {
-        let hex = self.color.trim().strip_prefix('#')?;
-        let ok = hex.len() == 6 && hex.bytes().all(|b| b.is_ascii_hexdigit());
-        u32::from_str_radix(hex, 16).ok().filter(|_| ok)
+        rgb_of(&self.color)
     }
+}
+
+/// `None` also for what is no colour.
+pub fn rgb_of(text: &str) -> Option<u32> {
+    let hex = text.trim().strip_prefix('#')?;
+    let ok = hex.len() == 6 && hex.bytes().all(|b| b.is_ascii_hexdigit());
+    u32::from_str_radix(hex, 16).ok().filter(|_| ok)
 }
 
 /// What the main window shows besides the files.
@@ -164,11 +346,51 @@ pub struct Bars {
     pub tabs: bool,
     pub command_line: bool,
     pub keys: bool,
+    /// Of the pictures in the tool bar.
+    pub tool_size: u32,
+    /// What the user has put into the tool bar; the usual buttons otherwise.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub buttons: Option<Vec<ToolButton>>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(untagged)]
+pub enum ToolButton {
+    /// The id of a command, or [`ToolButton::LINE`].
+    Command(String),
+    Program(ToolProgram),
+}
+
+impl ToolButton {
+    pub const LINE: &str = "-";
+}
+
+/// A button that starts a program or goes to a directory.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ToolProgram {
+    pub name: String,
+    /// As in the command line, also `cd`, with `%N`, `%S`, `%P` and `%T`.
+    pub command: String,
+    /// Where it starts; empty is the directory of the panel.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub dir: String,
+    /// One of the pictures that the program has; empty is that of the system.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub icon: String,
 }
 
 impl Default for Bars {
     fn default() -> Self {
-        Self { tools: true, volumes: true, tabs: true, command_line: true, keys: true }
+        Self {
+            tools: true,
+            volumes: true,
+            tabs: true,
+            command_line: true,
+            keys: true,
+            tool_size: 20,
+            buttons: None,
+        }
     }
 }
 
@@ -262,8 +484,18 @@ pub struct IoConfig {
     pub verify_after_copy: bool,
     /// Owner and access list on Windows, access list on macOS.
     pub copy_security: bool,
-    /// Copy-on-write clones on the same volume.
+    /// Copy-on-write clones on the same volume. Without them every copy on a
+    /// local disk has data of its own.
     pub use_clone: bool,
+    /// Extended attributes such as tags. What protects the file is kept anyway:
+    /// access lists and the mark of files from the internet on macOS. Windows
+    /// always keeps the streams of a file.
+    pub copy_extended: bool,
+    /// Linux: a copy to a removable disk ends when the data is really there.
+    pub flush_removable: bool,
+    /// Times that differ by one hour are the same: FAT disks and some servers
+    /// move them with daylight saving.
+    pub ignore_hour: bool,
 }
 
 impl Default for IoConfig {
@@ -274,6 +506,9 @@ impl Default for IoConfig {
             verify_after_copy: false,
             copy_security: false,
             use_clone: true,
+            copy_extended: true,
+            flush_removable: false,
+            ignore_hour: false,
         }
     }
 }
@@ -625,6 +860,20 @@ mod tests {
     use super::*;
 
     #[test]
+    fn when_to_ask_before_deleting() {
+        use super::Confirm::*;
+        // As older versions have written it.
+        for (text, c) in [("true", Always), ("false", Never), ("\"directories\"", Directories)] {
+            let read: Config = toml::from_str(&format!("confirm_delete = {text}")).unwrap();
+            assert_eq!(read.confirm_delete, c);
+            let again = toml::to_string_pretty(&read).unwrap();
+            assert!(again.contains(&format!("confirm_delete = {text}")), "{again}");
+            assert_eq!(toml::from_str::<Config>(&again).unwrap(), read);
+        }
+        assert!(toml::from_str::<Config>("confirm_delete = \"sometimes\"").is_err());
+    }
+
+    #[test]
     fn unusable_values() {
         let mut c = Config::default();
         assert_eq!(c.clone().limited(), c);
@@ -777,5 +1026,23 @@ mod tests {
         save(&f, &Config::default()).unwrap();
         assert!(load::<Config>(&f).is_ok());
         assert_eq!(std::fs::read_to_string(other).unwrap(), "other");
+    }
+
+    #[test]
+    fn buttons_of_the_tool_bar() {
+        assert_eq!(toml::from_str::<Config>("").unwrap().bars.buttons, None);
+        let text = r#"
+            [bars]
+            buttons = ["search", "-", { name = "Editor", command = "gimp %S" }]
+        "#;
+        let c: Config = toml::from_str(text).unwrap();
+        let program =
+            ToolProgram { name: "Editor".into(), command: "gimp %S".into(), ..Default::default() };
+        let all = ["search", ToolButton::LINE].map(|s| ToolButton::Command(s.into()));
+        let all = [all.to_vec(), vec![ToolButton::Program(program)]].concat();
+        assert_eq!(c.bars.buttons.as_ref(), Some(&all));
+        assert!(c.bars.tools);
+        let again: Config = toml::from_str(&toml::to_string(&c).unwrap()).unwrap();
+        assert_eq!(again, c);
     }
 }

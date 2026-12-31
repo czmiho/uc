@@ -17,7 +17,7 @@ use std::{
     },
     time::Duration,
 };
-use uc_core::{config::IoConfig, mask::Mask, path::windows_name_problem, *};
+use uc_core::{config::IoConfig, mask::Mask, panel::an_hour_apart, path::windows_name_problem, *};
 use uc_i18n::t;
 use uc_io::{CopyOptions, copy::TEMP_PREFIX};
 
@@ -207,7 +207,25 @@ impl Transfer {
         for n in roots {
             r.root(n)?;
         }
-        Ok(())
+        self.flush(ctx)
+    }
+
+    fn flush(&self, ctx: &JobCtx) -> VfsResult<()> {
+        let Some(dir) = self.dst.local_path(&self.dst_dir) else { return Ok(()) };
+        if !self.options.io.flush_removable {
+            return Ok(());
+        }
+        ctx.set_current(t!("job-flush"));
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || tx.send(uc_io::volumes::flush_removable(&dir)));
+        loop {
+            // A slow disk may take minutes, and only this end can be stopped.
+            match rx.recv_timeout(Duration::from_millis(100)) {
+                Ok(Err(e)) => return Err(VfsError::from(e).at(&self.dst_dir)),
+                Err(std::sync::mpsc::RecvTimeoutError::Timeout) => ctx.check()?,
+                _ => return Ok(()),
+            }
+        }
     }
 
     fn target_of(&self, e: &FileEntry) -> VfsResult<VfsPath> {
@@ -566,9 +584,9 @@ impl Run<'_> {
         let (s, d) = (&self.t.src, &self.t.dst);
         if let (Some(a), Some(b)) = (s.local_path(&src.path), d.local_path(dst)) {
             let mut warnings = Vec::new();
-            let security = self.t.options.io.copy_security;
             let check = || self.ctx.check();
-            let r = uc_io::local::copy_dir_attributes(&a, &b, security, &mut warnings, &check);
+            let io = &self.t.options.io;
+            let r = uc_io::local::copy_dir_attributes(&a, &b, io, &mut warnings, &check);
             warnings.into_iter().for_each(|w| self.ctx.warn(w));
             return r;
         }
@@ -796,7 +814,8 @@ impl Run<'_> {
             ConflictPolicy::Overwrite => overwrite_if(true),
             ConflictPolicy::OverwriteOlder => overwrite_if(matches!(
                 (src.meta.modified, target.and_then(|m| m.modified)),
-                (Some(s), Some(t)) if t < s
+                (Some(s), Some(t))
+                    if t < s && !(self.t.options.io.ignore_hour && an_hour_apart(s, t))
             )),
             ConflictPolicy::OverwriteSmaller => overwrite_if(size < Some(src.meta.size)),
             ConflictPolicy::OverwriteLarger => overwrite_if(size > Some(src.meta.size)),

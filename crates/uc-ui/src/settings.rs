@@ -14,22 +14,30 @@ use component::{
 use std::{ops::RangeInclusive, str::FromStr};
 use uc_core::{
     config::{
-        Config, DateChoice, IconChoice, MarkButton, OnConflict, PluginConfig, ThemeChoice,
-        TypeColor,
+        Config, Confirm, DateChoice, DirStyle, IconChoice, ListColors, MarkButton, OnConflict,
+        PluginConfig, QuickSearch, ThemeChoice, TypeColor, rgb_of,
     },
-    format::SizeStyle,
+    format::{SizeStyle, SizeUnits},
     keymap::{Chord, Command, Os, Profile},
 };
 
-const PAGES: [(&str, IconName); 7] = [
+const PAGES: [(&str, IconName); 8] = [
     ("page-look", IconName::Palette),
     ("page-files", IconName::File),
     ("page-control", IconName::Keyboard),
     ("page-operations", IconName::Copy),
+    ("page-system", IconName::HardDrive),
     ("page-history", IconName::RotateCcwClock),
     ("page-connections", IconName::Server),
     ("page-plugins", IconName::Package),
 ];
+
+// Where a wrong number is.
+const LOOK: usize = 0;
+const FILES: usize = 1;
+const SYSTEM: usize = 4;
+const HISTORY: usize = 5;
+const CONNECTIONS: usize = 6;
 
 type Fonts = SelectState<SearchableVec<SharedString>>;
 
@@ -37,7 +45,10 @@ type Fonts = SelectState<SearchableVec<SharedString>>;
 struct Fields {
     font_size: Entity<InputState>,
     editor: Entity<InputState>,
+    viewer: Entity<InputState>,
     terminal: Entity<InputState>,
+    ignore: Entity<InputState>,
+    brief: Entity<InputState>,
     buffer: Entity<InputState>,
     direct: Entity<InputState>,
     left: Entity<InputState>,
@@ -68,9 +79,10 @@ pub struct SettingsView {
     fields: Fields,
     fonts: Entity<Fonts>,
     colors: Vec<(Entity<InputState>, Entity<ColorPickerState>)>,
+    /// Those of the lists, for the dark theme or for the light one.
+    list: ([Entity<ColorPickerState>; ListColors::COUNT], bool),
     plugins: Vec<PluginRow>,
     shortcuts: Entity<Shortcuts>,
-    advanced: bool,
     cleared: bool,
     error: Option<String>,
     focus: FocusHandle,
@@ -146,7 +158,10 @@ impl SettingsView {
         let fields = Fields {
             font_size: text(c.view.font_size.to_string()),
             editor: text(c.editor.clone()),
+            viewer: text(c.viewer.clone()),
             terminal: text(c.terminal.clone()),
+            ignore: text(c.view.ignore.clone()),
+            brief: text(c.view.brief_width.to_string()),
             buffer: text((c.io.buffer_size >> 10).to_string()),
             direct: text((c.io.direct_io_threshold >> 20).to_string()),
             left: text(c.startup.left.clone()),
@@ -159,6 +174,7 @@ impl SettingsView {
         };
         let shortcuts = cx.new(|cx| Shortcuts::new(app.clone(), window, cx));
         let colors = draft.view.colors.clone();
+        let list = list_pickers(&draft, window, cx);
         let plugins = draft.plugins.clone();
         let mut this = Self {
             app,
@@ -168,9 +184,9 @@ impl SettingsView {
             fields,
             fonts,
             colors: Vec::new(),
+            list,
             plugins: Vec::new(),
             shortcuts,
-            advanced: false,
             cleared: false,
             error: None,
             focus,
@@ -235,12 +251,22 @@ impl SettingsView {
         self.colors.push((mask, cx.new(|cx| ColorPickerState::new(window, cx).default_value(c))));
     }
 
+    /// What is chosen now goes to the theme that it was chosen for.
+    fn keep_list_colors(&self, c: &mut Config, cx: &App) {
+        let (pickers, dark) = &self.list;
+        let chosen = ListColors::of(
+            pickers.each_ref().map(|p| p.read(cx).value().map(to_hex).unwrap_or_default()),
+        );
+        *if *dark { &mut c.view.dark } else { &mut c.view.light } = chosen;
+    }
+
     /// The draft with the text fields, or the page and the message.
     fn collect(&self, cx: &App) -> Result<Config, (usize, String)> {
         let f = &self.fields;
         let text = |i: &Entity<InputState>| i.read(cx).value().trim().to_string();
         let mut c = self.draft.clone();
-        let look = |e| (0, e);
+        self.keep_list_colors(&mut c, cx);
+        let look = |e| (LOOK, e);
         c.view.font_size =
             number(&text(&f.font_size), &t!("font-size"), Config::FONT_SIZES).map_err(look)?;
         let fonts = self.fonts.read(cx);
@@ -266,21 +292,24 @@ impl SettingsView {
                 enabled: p.enabled,
             })
             .collect();
-        (c.editor, c.terminal) = (text(&f.editor), text(&f.terminal));
-        let operations = |e| (3, e);
+        (c.editor, c.viewer) = (text(&f.editor), text(&f.viewer));
+        (c.terminal, c.view.ignore) = (text(&f.terminal), text(&f.ignore));
+        c.view.brief_width = number(&text(&f.brief), &t!("brief-width"), Config::BRIEF_WIDTHS)
+            .map_err(|e| (FILES, e))?;
+        let system = |e| (SYSTEM, e);
         let buffers = Config::BUFFERS.start() >> 10..=Config::BUFFERS.end() >> 10;
         c.io.buffer_size =
-            number(&text(&f.buffer), &t!("buffer-size"), buffers).map_err(operations)? << 10;
+            number(&text(&f.buffer), &t!("buffer-size"), buffers).map_err(system)? << 10;
         c.io.direct_io_threshold =
-            number(&text(&f.direct), &t!("direct-io-from"), 0..=1 << 20).map_err(operations)? << 20;
+            number(&text(&f.direct), &t!("direct-io-from"), 0..=1 << 20).map_err(system)? << 20;
         (c.startup.left, c.startup.right) = (text(&f.left), text(&f.right));
-        let history = |e| (4, e);
+        let history = |e| (HISTORY, e);
         c.history.directories =
             number(&text(&f.directories), &t!("history-directories"), Config::HISTORY)
                 .map_err(history)?;
         c.history.fields =
             number(&text(&f.values), &t!("history-fields"), Config::HISTORY).map_err(history)?;
-        let connections = |e| (5, e);
+        let connections = |e| (CONNECTIONS, e);
         c.vault_lock_minutes =
             number(&text(&f.lock), &t!("vault-lock-minutes"), 0..=10_000).map_err(connections)?;
         c.net.timeout_seconds =
@@ -371,6 +400,31 @@ impl SettingsView {
 
     // --- pages ----------------------------------------------------------------
 
+    fn list_colors(&self, cx: &mut Context<Self>) -> Vec<Div> {
+        let (pickers, dark) = &self.list;
+        let names = [
+            t!("color-text"),
+            t!("color-background"),
+            t!("color-stripe"),
+            t!("color-marked"),
+            t!("color-cursor"),
+        ];
+        let which = if *dark { t!("list-colors-dark") } else { t!("list-colors-light") };
+        let mut out = vec![title(t!("list-colors"), cx), note(which, cx)];
+        out.extend(names.into_iter().zip(pickers).enumerate().map(|(i, (name, p))| {
+            let own = p.read(cx).value().is_some();
+            let select = ColorSelect::new(p).small().placeholder(t!("color-default"));
+            let reset = icon_button(("no-color", i), IconName::RotateCcw, t!("color-default"))
+                .on_click(cx.listener(move |s, _, window, cx| {
+                    s.list.0[i] = cx.new(|cx| ColorPickerState::new(window, cx));
+                    cx.notify();
+                }));
+            let row = h_flex().gap_2().child(div().w(px(130.)).child(select));
+            line(name, row.when(own, |d| d.child(reset)))
+        }));
+        out
+    }
+
     fn look(&mut self, cx: &mut Context<Self>) -> Div {
         let (tags, names): (Vec<_>, Vec<_>) = uc_i18n::languages().into_iter().unzip();
         let mut languages = vec![t!("system-language")];
@@ -415,6 +469,7 @@ impl SettingsView {
             .child(self.check("bar-tabs", t!("bar-tabs"), |c| &mut c.bars.tabs, cx))
             .child(self.check("bar-line", t!("bar-line"), |c| &mut c.bars.command_line, cx))
             .child(self.check("bar-keys", t!("bar-keys"), |c| &mut c.bars.keys, cx))
+            .children(self.list_colors(cx))
     }
 
     fn files(&mut self, cx: &mut Context<Self>) -> Div {
@@ -428,7 +483,8 @@ impl SettingsView {
             |c, i| c.icons = ICONS[i],
             cx,
         );
-        let example = |s: SizeStyle| s.format(1_234_567);
+        let units = self.draft.view.units;
+        let example = |s: SizeStyle| s.format(1_234_567, units);
         let sizes = self.list(
             "sizes",
             SIZES
@@ -438,6 +494,14 @@ impl SettingsView {
                 .collect(),
             index(&SIZES, self.draft.view.sizes),
             |c, i| c.view.sizes = SIZES[i],
+            cx,
+        );
+        const UNITS: [SizeUnits; 3] = [SizeUnits::Decimal, SizeUnits::Binary, SizeUnits::Iec];
+        let units = self.list(
+            "units",
+            UNITS.iter().map(|u| format!("{} = {} B", u.kilobyte(), u.base())).collect(),
+            index(&UNITS, units),
+            |c, i| c.view.units = UNITS[i],
             cx,
         );
         let now = std::time::SystemTime::now();
@@ -450,6 +514,41 @@ impl SettingsView {
             |c, i| c.view.dates = DATES[i],
             cx,
         );
+        let example = t!("dir-example");
+        const STYLES: [DirStyle; 3] = [DirStyle::Plain, DirStyle::Brackets, DirStyle::Slash];
+        let directories = self.list(
+            "dir-style",
+            vec![
+                example.clone(),
+                format!("[{example}]"),
+                format!("{example}{}", std::path::MAIN_SEPARATOR),
+            ],
+            index(&STYLES, self.draft.view.directories),
+            |c, i| c.view.directories = STYLES[i],
+            cx,
+        );
+        let icon_size = self.list(
+            "icon-size",
+            Config::ICON_SIZES.map(|n| n.to_string()).to_vec(),
+            index(&Config::ICON_SIZES, self.draft.view.icon_size),
+            |c, i| c.view.icon_size = Config::ICON_SIZES[i],
+            cx,
+        );
+        let sorting = self.list(
+            "sorting",
+            vec![t!("sort-numbers"), t!("sort-signs")],
+            !self.draft.view.natural_order as usize,
+            |c, i| c.view.natural_order = i == 0,
+            cx,
+        );
+        let sorted_dirs = self.list(
+            "sorted-dirs",
+            vec![t!("dirs-like-files"), t!("dirs-by-name")],
+            self.draft.view.directories_by_name as usize,
+            |c, i| c.view.directories_by_name = i == 1,
+            cx,
+        );
+        let ignore = div().w(px(280.)).child(Input::new(&self.fields.ignore).id("ignore").small());
         let rows = self.colors.iter().enumerate().map(|(i, (mask, color))| {
             h_flex()
                 .gap_2()
@@ -464,10 +563,32 @@ impl SettingsView {
         });
         let rows: Vec<_> = rows.collect();
         page()
-            .child(line(t!("file-icons"), icons))
-            .child(line(t!("size-format"), sizes))
-            .child(line(t!("show-dates"), dates))
             .child(self.check("hidden", t!("cmd-toggle-hidden"), |c| &mut c.show_hidden, cx))
+            .when(cfg!(windows), |d| {
+                let system = t!("hide-system");
+                d.child(self.check("hide-system", system, |c| &mut c.view.hide_system, cx))
+            })
+            .child(line(t!("ignore-files"), ignore))
+            .child(line(t!("dir-style"), directories))
+            .child(self.check(
+                "joined-ext",
+                t!("joined-extension"),
+                |c| &mut c.view.joined_extension,
+                cx,
+            ))
+            .child(self.check("name-tips", t!("name-tips"), |c| &mut c.view.name_tips, cx))
+            .child(line(t!("brief-width"), small("brief-width", &self.fields.brief)))
+            .child(line(t!("sort-names"), sorting))
+            .child(line(t!("sort-dirs"), sorted_dirs))
+            .child(title(t!("columns-and-icons"), cx))
+            .child(line(t!("file-icons"), icons))
+            .when(self.draft.icons != IconChoice::None, |d| {
+                d.child(line(t!("icon-size"), icon_size))
+            })
+            .child(line(t!("size-format"), sizes))
+            .child(line(t!("size-units"), units))
+            .child(line(t!("show-dates"), dates))
+            .child(self.check("seconds", t!("show-seconds"), |c| &mut c.view.seconds, cx))
             .child(title(t!("type-colors"), cx))
             .child(note(t!("type-colors-help"), cx))
             .children(rows)
@@ -498,17 +619,37 @@ impl SettingsView {
             |c, i| c.mark_with = BUTTONS[i],
             cx,
         );
+        const MODES: [QuickSearch; 3] =
+            [QuickSearch::Letters, QuickSearch::Alt, QuickSearch::CtrlAlt];
+        let with = |keys: &str| t!("quick-with", keys = keys.to_string());
+        let keys = match Os::CURRENT {
+            Os::Mac => ["⌥", "⌃⌥"],
+            _ => ["Alt", "Ctrl+Alt"],
+        };
+        let quick = self.list(
+            "quick",
+            vec![t!("quick-letters"), with(keys[0]), with(keys[1])],
+            index(&MODES, self.draft.quick_search),
+            |c, i| c.quick_search = MODES[i],
+            cx,
+        );
         page()
             .h_full()
             .child(line(t!("key-profile"), profile))
             .child(line(t!("mark-with"), mouse))
+            .child(self.check("single-click", t!("single-click"), |c| &mut c.single_click, cx))
+            .child(line(t!("quick-keys"), quick))
+            .when(self.draft.quick_search != QuickSearch::Letters, |d| {
+                d.child(note(t!("quick-line"), cx))
+            })
+            .child(self.check("inside", t!("search-inside"), |c| &mut c.search_inside, cx))
             .when(Os::CURRENT == Os::Mac, |d| {
                 d.child(self.check("strict", t!("strict-ctrl"), |c| &mut c.keys.strict_ctrl, cx))
                     .child(note(t!("mac-function-keys"), cx))
             })
             .child(title(t!("shortcuts"), cx))
             .child(note(t!("shortcuts-at-once"), cx))
-            .child(div().flex_1().min_h_0().child(self.shortcuts.clone()))
+            .child(div().flex_1().min_h(px(200.)).child(self.shortcuts.clone()))
     }
 
     fn operations(&mut self, cx: &mut Context<Self>) -> Div {
@@ -522,15 +663,42 @@ impl SettingsView {
             cx,
         );
         let wide = |id, i| div().w(px(300.)).child(Input::new(i).id(id).small());
-        let (buffer, direct) = (small("buffer", &f.buffer), small("direct", &f.direct));
         let (editor, terminal) = (wide("editor", &f.editor), wide("terminal", &f.terminal));
-        let icon = if self.advanced { IconName::ChevronDown } else { IconName::ChevronRight };
+        let viewer = wide("viewer", &f.viewer);
+        const ASK: [Confirm; 3] = [Confirm::Always, Confirm::Directories, Confirm::Never];
+        let confirm = self.list(
+            "confirm",
+            vec![t!("confirm-always"), t!("confirm-directories"), t!("confirm-never")],
+            index(&ASK, self.draft.confirm_delete),
+            |c, i| c.confirm_delete = ASK[i],
+            cx,
+        );
         page()
             .child(line(t!("editor"), editor))
+            .child(line(t!("viewer"), viewer))
             .child(line(t!("terminal-program"), terminal))
+            .child(self.check("archives", t!("archives-as-dirs"), |c| &mut c.archives_as_dirs, cx))
+            .child(self.check("follow", t!("follow-changes"), |c| &mut c.follow_changes, cx))
+            .child(title(t!("copy-and-delete"), cx))
             .child(line(t!("on-conflict"), conflict))
-            .child(self.check("confirm", t!("confirm-delete"), |c| &mut c.confirm_delete, cx))
             .child(self.check("verify", t!("verify-copy"), |c| &mut c.io.verify_after_copy, cx))
+            .child(self.check("confirm-drop", t!("confirm-drop"), |c| &mut c.confirm_drop, cx))
+            .child(self.check("to-trash", t!("f8-to-trash"), |c| &mut c.delete_to_trash, cx))
+            .child(line(t!("confirm-delete"), confirm))
+    }
+
+    /// What only this system or its file systems have.
+    fn system(&mut self, cx: &mut Context<Self>) -> Div {
+        let f = &self.fields;
+        let (buffer, direct) = (small("buffer", &f.buffer), small("direct", &f.direct));
+        let disks = match Os::CURRENT {
+            Os::Linux => "Btrfs, XFS, bcachefs",
+            Os::Mac => "APFS",
+            Os::Windows => "ReFS, Dev Drive",
+        };
+        page()
+            .child(self.check("clone", t!("use-clone"), |c| &mut c.io.use_clone, cx))
+            .child(note(t!("use-clone-note", disks = disks.to_string()), cx))
             .when(crate::dialogs::ACCESS_LISTS, |d| {
                 d.child(self.check(
                     "security",
@@ -539,24 +707,26 @@ impl SettingsView {
                     cx,
                 ))
             })
-            .child(
-                h_flex().child(
-                    Button::new("advanced")
-                        .small()
-                        .ghost()
-                        .icon(Icon::from(icon))
-                        .label(t!("advanced"))
-                        .on_click(cx.listener(|s, _, _, cx| {
-                            s.advanced = !s.advanced;
-                            cx.notify();
-                        })),
-                ),
-            )
-            .when(self.advanced, |d| {
-                d.child(self.check("clone", t!("use-clone"), |c| &mut c.io.use_clone, cx))
-                    .child(line(t!("buffer-size"), buffer))
-                    .child(line(t!("direct-io-from"), direct))
+            .when(cfg!(unix), |d| {
+                d.child(self.check(
+                    "extended",
+                    t!("copy-extended"),
+                    |c| &mut c.io.copy_extended,
+                    cx,
+                ))
             })
+            .when(cfg!(target_os = "linux"), |d| {
+                let text = t!("flush-removable");
+                d.child(self.check("flush", text, |c| &mut c.io.flush_removable, cx))
+            })
+            .when(cfg!(target_os = "macos"), |d| {
+                let text = t!("packages-as-dirs");
+                d.child(self.check("packages", text, |c| &mut c.packages_as_dirs, cx))
+            })
+            .child(self.check("ignore-hour", t!("ignore-hour"), |c| &mut c.io.ignore_hour, cx))
+            .child(title(t!("large-files"), cx))
+            .child(line(t!("buffer-size"), buffer))
+            .child(line(t!("direct-io-from"), direct))
     }
 
     fn history(&mut self, cx: &mut Context<Self>) -> Div {
@@ -585,6 +755,9 @@ impl SettingsView {
                     .child(line(t!("startup-right"), right))
                     .child(note(t!("startup-empty"), cx))
             })
+            .child(title(t!("bar-tabs"), cx))
+            .child(self.check("tab-single", t!("tabs-single"), |c| &mut c.tabs.show_single, cx))
+            .child(self.check("tab-end", t!("tabs-at-end"), |c| &mut c.tabs.at_end, cx))
             .child(title(t!("history"), cx))
             .child(line(t!("history-directories"), dirs))
             .child(line(t!("history-fields"), values))
@@ -685,6 +858,25 @@ fn default_extensions(plugin: &std::path::Path) -> Option<String> {
     })
 }
 
+fn list_pickers(
+    c: &Config,
+    window: &mut Window,
+    cx: &mut Context<SettingsView>,
+) -> ([Entity<ColorPickerState>; ListColors::COUNT], bool) {
+    let dark = cx.theme().is_dark();
+    let set = if dark { &c.view.dark } else { &c.view.light };
+    let pickers = set.all().map(|text| {
+        cx.new(|cx| {
+            let p = ColorPickerState::new(window, cx);
+            match rgb_of(text) {
+                Some(c) => p.default_value(to_hsla(c)),
+                None => p,
+            }
+        })
+    });
+    (pickers, dark)
+}
+
 fn index<T: PartialEq>(all: &[T], v: T) -> usize {
     all.iter().position(|x| *x == v).unwrap_or(0)
 }
@@ -717,15 +909,22 @@ fn note(text: String, cx: &App) -> Div {
 }
 
 impl Render for SettingsView {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let c = colors(cx);
+        if self.list.1 != cx.theme().is_dark() {
+            let mut draft = self.draft.clone();
+            self.keep_list_colors(&mut draft, cx);
+            self.draft = draft;
+            self.list = list_pickers(&self.draft, window, cx);
+        }
         let content = match self.page {
-            0 => self.look(cx),
-            1 => self.files(cx),
+            LOOK => self.look(cx),
+            FILES => self.files(cx),
             2 => self.control(cx),
             3 => self.operations(cx),
-            4 => self.history(cx),
-            5 => self.connections(cx),
+            SYSTEM => self.system(cx),
+            HISTORY => self.history(cx),
+            CONNECTIONS => self.connections(cx),
             _ => self.plugins(cx),
         };
         let file = self.app.read(cx).dir.join("config.toml").display().to_string();

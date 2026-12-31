@@ -252,7 +252,7 @@
 <p>{{key:make-dir}} demande un nom. <code>2026/spring</code> crée un répertoire dans un autre, <code>draft|final</code> en crée deux côte à côte.</p>
 <p>{{key:new-file}} crée un fichier texte vide et l’ouvre dans l’éditeur. <b>{{cmd-create-link|plain}}</b> crée un <span data-os="linux mac">lien symbolique</span><span data-os="windows">raccourci</span> dans l’autre panneau.</p>
 <h3 id="trash">{{cmd-delete}}</h3>
-<p>{{key:delete}} met les fichiers à la <span data-os="linux mac">corbeille</span><span data-os="windows">Corbeille</span>. {{key:delete-permanent}} les supprime pour de bon. Dans les deux cas, une confirmation est demandée, sauf si vous désactivez <b>{{confirm-delete}}</b> dans les réglages. Supprimer un lien ne touche jamais à ce vers quoi il mène. Si un autre disque est monté dans un dossier que vous supprimez définitivement, le programme demande avant de supprimer son contenu.</p>
+<p>{{key:delete}} met les fichiers à la <span data-os="linux mac">corbeille</span><span data-os="windows">Corbeille</span>. {{key:delete-permanent}} les supprime pour de bon. <b>{{confirm-delete|plain}}</b>, dans les réglages, détermine si une confirmation est demandée. Supprimer un lien ne touche jamais à ce vers quoi il mène. Si un autre disque est monté dans un dossier que vous supprimez définitivement, le programme demande avant de supprimer son contenu.</p>
 <p><b>{{menu-commands}} › {{cmd-trash-can|plain}}</b> <span data-os="linux windows">liste ce qui a été supprimé. <b>{{trash-restore}}</b> remet les fichiers choisis à leur place, mais jamais par-dessus quelque chose qui s’y trouve maintenant.</span><span data-os="mac">ouvre la corbeille dans le Finder, où les fichiers peuvent être remis en place.</span></p>
 <aside class="warn"><p>Les serveurs et les archives n’ont pas de corbeille : {{key:delete}} y supprime donc définitivement. <span data-os="windows">Les partages réseau et les disques amovibles, comme les clés USB, n’en ont pas non plus. Pour ceux-là, le programme demande toujours, même si la confirmation est désactivée.</span> La boîte de dialogue dit laquelle des deux choses va se produire.</p></aside>
 </section>
@@ -335,7 +335,7 @@
 <section id="view">
 <h2>Voir, modifier et comparer des fichiers</h2>
 <h3 id="viewer">{{cmd-view}}</h3>
-<p>{{key:view}} affiche un fichier sans ouvrir d’autre programme. Seul ce qui est à l’écran est lu, si bien qu’un journal de plusieurs gigaoctets s’ouvre aussi vite qu’une courte note. Sur un répertoire, {{key:view}} calcule sa taille.</p>
+<p>{{key:view}} affiche un fichier sans ouvrir d’autre programme. Seul ce qui est à l’écran est lu, si bien qu’un journal de plusieurs gigaoctets s’ouvre aussi vite qu’une courte note. Sur un répertoire, {{key:view}} calcule sa taille. {{key:view-external}} l’ouvre dans un autre programme.</p>
 <table>
 <thead><tr><th>Touche</th><th>Dans la visionneuse</th></tr></thead>
 <tbody>
@@ -657,11 +657,16 @@
 <p>{{key:settings}} ouvre les réglages. <b>{{apply}}</b> enregistre les modifications et laisse la fenêtre ouverte, pour que vous en voyiez l’effet.</p>
 
 <h3 id="settings-look">{{page-look}}</h3>
-<p><b>{{language|plain}}</b> et <b>{{theme|plain}}</b> peuvent suivre le système. {{cmd-toggle-theme}} est aussi un bouton de la barre d’outils. C’est ici que vous choisissez la police des listes de fichiers et sa taille, et les barres affichées par la fenêtre.</p>
+<p><b>{{language|plain}}</b> et <b>{{theme|plain}}</b> peuvent suivre le système. {{cmd-toggle-theme}} est aussi un bouton de la barre d’outils. C’est ici que vous choisissez la police des listes de fichiers et sa taille, et les barres affichées par la fenêtre. Sous <b>{{list-colors}}</b>, vous pouvez choisir vos propres couleurs, séparément pour le thème clair et le thème sombre.</p>
 <p>Le programme est fourni en quatorze langues. La plupart des traductions doivent encore être vérifiées par des personnes dont c’est la langue maternelle.</p>
 
+<h3 id="toolbar">{{bar-tools}}</h3>
+<p>Cliquez sur la barre d’outils avec le bouton droit et choisissez <b>{{cmd-tool-bar|plain}}</b>. À gauche se trouvent les commandes qui peuvent avoir un bouton, à droite celles qui en ont un. Vous pouvez changer leur ordre, placer des lignes entre elles et choisir la taille des images. Le bouton droit sur un bouton permet aussi de le retirer aussitôt. S’ils ne tiennent pas tous, la molette de la souris les fait défiler.</p>
+<p><b>{{tool-program}}</b> ajoute un bouton pour un programme ou un répertoire à vous. {{tool-help}} Écrivez les signes sans guillemets, les noms avec des espaces sont pris en charge. Le plus rapide est de faire glisser un programme, un fichier ou un répertoire d’un panneau vers la barre.</p>
+
 <h3 id="settings-files">{{page-files}}</h3>
-<p>Les icônes, l’écriture des tailles et des dates, et l’affichage ou non des fichiers cachés. Sous <b>{{type-colors}}</b>, vous donnez une couleur à des types de fichiers, par exemple à tous les <code>*.zip; *.7z</code>. Le premier masque qui convient décide ; placez donc les cas particuliers en tête.</p>
+<p>Les icônes, l’écriture des tailles et des dates, et l’affichage ou non des fichiers cachés. Quand les chiffres ne tiennent pas dans la colonne, la taille s’affiche avec des unités, par exemple <code>1.2 MB</code>. Sous <b>{{type-colors}}</b>, vous donnez une couleur à des types de fichiers, par exemple à tous les <code>*.zip; *.7z</code>. Le premier masque qui convient décide ; placez donc les cas particuliers en tête.</p>
+<p>Les fichiers qui correspondent à un masque de <b>{{ignore-files|plain}}</b> restent invisibles même quand les fichiers cachés sont affichés. Les répertoires peuvent se distinguer par des crochets ou une barre oblique, et les noms peuvent être triés signe par signe au lieu de la valeur des nombres.</p>
 
 <h3 id="settings-control">{{page-control}}</h3>
 <p><b>{{key-profile|plain}}</b> : il y en a deux jeux. <b>Total Commander</b> est celui par défaut. Le jeu <b>{{profile-native}}</b> remplace les suivants par ceux qu’utilisent les autres programmes :</p>
@@ -679,6 +684,7 @@
 </tbody>
 </table>
 <p>Pour choisir <strong>votre propre raccourci</strong>, cherchez la commande dans la liste, appuyez sur <b>{{change}}</b> puis sur les nouvelles touches. Elles remplacent tous les raccourcis de la commande. Si elles appartenaient à une autre commande, le programme vous dit laquelle les a perdues. <b>{{reset}}</b> revient à l’origine. Ces changements s’appliquent aussitôt.</p>
+<p><b>{{quick-keys|plain}}</b> peut attendre <kbd data-os="linux windows">Alt</kbd><kbd data-os="mac">⌥</kbd> avec une lettre ; les lettres seules commencent alors une commande dans la ligne de commande. Avec <b>{{single-click}}</b>, le marquage à la souris ne change pas.</p>
 <div data-os="mac">
 <p>Sur un Mac, les raccourcis utilisent <kbd>⌘</kbd> là où les autres systèmes ont Ctrl ; <b>{{strict-ctrl}}</b> change cela. {{mac-function-keys}}</p>
 </div>
@@ -687,8 +693,18 @@
 <ul>
 <li><b>{{editor|plain}}</b> et <b>{{terminal-program|plain}}</b> : une commande, options comprises. Un chemin contenant des espaces se met entre guillemets.<span data-os="linux"> Les éditeurs qui s’exécutent dans un terminal, comme <code>vim</code> ou <code>nano</code>, en reçoivent un.</span></li>
 <li><b>{{on-conflict|plain}}</b> et <b>{{verify-copy}}</b> déterminent ce que propose la boîte de dialogue de copie.</li>
-<li><b>{{confirm-delete}}</b> : demander avant de supprimer.</li>
-<li><b>{{advanced}}</b> : le clonage, la taille du tampon et la copie sans passer par le cache du système. Les valeurs par défaut conviennent ; ne les changez que si vous mesurez la différence.</li>
+<li><b>{{viewer|plain}}</b> : le programme que lance {{key:view-external}}.</li>
+<li><b>{{archives-as-dirs}}</b> : si l’option est désactivée, {{key1:open}} ouvre les archives dans leur propre programme. {{key:package-contents}} y entre toujours.</li>
+<li><b>{{confirm-delete|plain}}</b> : toujours, seulement pour les répertoires, ou jamais. Sans <b>{{f8-to-trash}}</b>, {{key:delete}} supprime aussi pour de bon.</li>
+</ul>
+
+<h3 id="settings-system">{{page-system}}</h3>
+<ul>
+<li><b>{{use-clone}}</b> : désactivez l’option si chaque copie doit vraiment être enregistrée une seconde fois, par exemple pour se protéger d’un endroit abîmé du disque.</li>
+<li data-os="linux mac"><b>{{copy-extended}}</b> : <span data-os="linux">Les listes d’accès (ACL) sont conservées même sans cette option.</span><span data-os="mac">La marque des fichiers téléchargés depuis internet est conservée même sans cette option.</span></li>
+<li data-os="linux"><b>{{flush-removable}}</b> : la copie dure plus longtemps, mais ensuite plus aucune donnée n’attend en mémoire. Éjectez quand même le disque avant de le débrancher.</li>
+<li><b>{{ignore-hour}}</b> : vaut pour le remplacement des fichiers plus anciens et pour la synchronisation.</li>
+<li><b>{{large-files}}</b> : les valeurs par défaut conviennent ; ne les changez que si vous mesurez la différence.</li>
 </ul>
 
 <h3 id="settings-history">{{page-history}}</h3>
@@ -764,6 +780,7 @@
 <thead><tr><th>Commande</th><th>Raccourci</th></tr></thead>
 <tbody>
 <tr><td>{{cmd-view}}</td><td>{{key:view}}</td></tr>
+<tr><td>{{cmd-view-external}}</td><td>{{key:view-external}}</td></tr>
 <tr><td>{{cmd-edit}}</td><td>{{key:edit}}</td></tr>
 <tr><td>{{cmd-new-file}}</td><td>{{key:new-file}}</td></tr>
 <tr><td>{{cmd-copy}}</td><td>{{key:copy}}</td></tr>
@@ -890,6 +907,7 @@
 <thead><tr><th>Commande</th><th>Raccourci</th></tr></thead>
 <tbody>
 <tr><td>{{cmd-settings|plain}}</td><td>{{key:settings}}</td></tr>
+<tr><td>{{cmd-tool-bar|plain}}</td><td>{{key:tool-bar}}</td></tr>
 <tr><td>{{cmd-toggle-theme}}</td><td>{{key:toggle-theme}}</td></tr>
 <tr><td>{{cmd-manual}}</td><td>{{key:manual}}</td></tr>
 <tr><td>{{cmd-help}}</td><td>{{key:help}}</td></tr>
@@ -903,8 +921,8 @@
 <h2>Venir de Total Commander</h2>
 <p>Les deux panneaux, les touches de fonction, les masques, les codes du renommage par lot et la manière de marquer sont ceux dont vous avez l’habitude. Vos serveurs et vos répertoires favoris peuvent être <a href="#import">importés</a>. Voici ce qui diffère :</p>
 <ul>
-<li><strong>Les plugins</strong> ne fonctionnent pas. Beaucoup de choses pour lesquelles on les installe sont intégrées : SFTP, WebDAV, S3, 7z et les sommes de contrôle.</li>
-<li>Il n’y a <strong>pas de barre de boutons modifiable</strong>, pas de menu utilisateur ni de colonnes personnalisées.</li>
+<li>Parmi les <strong>plugins</strong>, seuls ceux pour les archives (WCX) fonctionnent. Beaucoup de choses pour lesquelles on les installe sont intégrées : SFTP, WebDAV, S3, 7z et les sommes de contrôle.</li>
+<li>Il n’y a <strong>qu’une seule barre de boutons</strong>, pas de menu utilisateur ni de colonnes personnalisées.</li>
 <li>Les archives RAR ne peuvent qu’être lues. ZIP, 7z et tar peuvent être modifiés.</li>
 <li>{{key:edit-path}} modifie le chemin. La place prise par les fichiers est indiquée par <b>{{cmd-occupied-space|plain}}</b>, ou par {{key:toggle-select-size}} sur un répertoire.</li>
 <li>La ligne de commande n’affiche pas la sortie ; {{key:terminal}} ouvre un terminal.</li>

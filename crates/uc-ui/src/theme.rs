@@ -2,7 +2,10 @@
 //! component library, adjusted to the same palette.
 
 use crate::prelude::*;
-use uc_core::{FileEntry, FileKind, config::ThemeChoice};
+use uc_core::{
+    FileEntry, FileKind,
+    config::{ListColors, ThemeChoice, rgb_of},
+};
 
 #[derive(Clone, Copy)]
 pub struct Colors {
@@ -90,6 +93,25 @@ pub fn colors(cx: &App) -> Colors {
 }
 
 impl Colors {
+    /// With what the user has chosen for the lists of files.
+    pub fn with(mut self, own: &ListColors) -> Self {
+        let [text, background, stripe, marked, cursor] = own.all().map(|s| rgb_of(s).map(c));
+        if let Some(t) = text {
+            (self.text, self.dir, self.dim) = (t, t, t.opacity(0.7));
+        }
+        if let Some(b) = background {
+            (self.panel, self.stripe) = (b, b);
+        }
+        self.stripe = stripe.unwrap_or(self.stripe);
+        self.selected = marked.unwrap_or(self.selected);
+        if let Some(b) = cursor {
+            let Rgba { r, g, b: blue, .. } = b.to_rgb();
+            let light = 0.3 * r + 0.59 * g + 0.11 * blue > 0.5;
+            (self.cursor, self.cursor_text) = (b, c(if light { 0x000000 } else { 0xffffff }));
+        }
+        self
+    }
+
     pub fn of_entry(&self, e: &FileEntry) -> Hsla {
         let base = match e.meta.kind {
             FileKind::Symlink { .. } => self.link,

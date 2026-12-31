@@ -70,6 +70,7 @@ commands! {
     SelectionToFile = "selection-to-file", SelectionFromFile = "selection-from-file",
     SelectionFromClip = "selection-from-clip", BranchMarked = "branch-marked",
     SyncBrowsing = "sync-browsing", ViewThumbs = "view-thumbs", TreePanel = "tree-panel",
+    ViewExternal = "view-external", ToolBar = "tool-bar",
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord, Default)]
@@ -218,6 +219,7 @@ const TC: &[(&str, Command)] = {
         ("ctrl+num+", SelectAll),
         ("ctrl+num-", UnselectAll),
         ("f3", View),
+        ("alt+f3", ViewExternal),
         ("f4", Edit),
         ("shift+f4", NewFile),
         ("f5", Copy),

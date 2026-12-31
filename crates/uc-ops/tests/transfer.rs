@@ -395,6 +395,27 @@ fn copy_and_move_trees_everywhere() {
 }
 
 #[test]
+fn an_hour_makes_nothing_older() {
+    for (ignore_hour, gap, want) in
+        [(false, 3600, "new"), (true, 3600, "old"), (true, 3601, "old"), (true, 7200, "new")]
+    {
+        let e = env();
+        put(&e.a, &[("f", "new")]);
+        put(&e.b, &[("f", "old")]);
+        let earlier = SystemTime::now() - Duration::from_secs(gap);
+        let f = fs::File::options().write(true).open(e.b.join("f")).unwrap();
+        f.set_modified(earlier).unwrap();
+        let mut t = transfer(&e.a, &e.b, false);
+        t.options.conflict = ConflictPolicy::OverwriteOlder;
+        t.options.io.ignore_hour = ignore_hour;
+        // Asks for nothing when the disk cannot be pulled out.
+        t.options.io.flush_removable = true;
+        run(&t, never).unwrap();
+        assert_eq!(tree(&e.b), [format!("f={want}")], "{ignore_hour} {gap}");
+    }
+}
+
+#[test]
 fn conflicts() {
     let cases: &[(Answer, &str, &[&str])] = &[
         (Answer::Overwrite, "new", &["f.txt=new"]),

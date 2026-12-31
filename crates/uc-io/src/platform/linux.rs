@@ -41,7 +41,9 @@ pub fn explain(_: &Path, e: io::Error) -> io::Error {
     e
 }
 
-pub fn copy_extended(src: &Path, dst: &Path, warnings: &mut Vec<String>) {
+/// Unless `all`, only what says who may do what with the file. Without its
+/// access list a file would be open to its whole group.
+pub fn copy_extended(src: &Path, dst: &Path, all: bool, warnings: &mut Vec<String>) {
     // Most files have none.
     if rfs::llistxattr(src, &mut [0u8; 256][..]).is_ok_and(|n| n == 0) {
         return;
@@ -57,6 +59,9 @@ pub fn copy_extended(src: &Path, dst: &Path, warnings: &mut Vec<String>) {
     };
     let mut value = vec![0u8; 64 * 1024];
     for name in names[..n].split(|b| *b == 0).filter(|n| !n.is_empty()) {
+        if !all && !name.starts_with(b"system.") && !name.starts_with(b"security.") {
+            continue;
+        }
         let name = OsStr::from_bytes(name);
         let r = rfs::lgetxattr(src, name, &mut value[..])
             .and_then(|n| rfs::lsetxattr(dst, name, &value[..n], XattrFlags::empty()));
@@ -176,6 +181,16 @@ pub fn list_volumes() -> Vec<Volume> {
         }
     }
     out
+}
+
+/// Writes everything that waits in memory for a disk that may be pulled out.
+/// Other disks return at once.
+pub fn flush_removable(path: &Path) -> io::Result<()> {
+    let all = list_volumes();
+    match crate::volumes::find(&all, path) {
+        Some(v) if v.kind == VolumeKind::Removable => Ok(rfs::syncfs(File::open(path)?)?),
+        _ => Ok(()),
+    }
 }
 
 pub fn describe(v: &mut Volume) {

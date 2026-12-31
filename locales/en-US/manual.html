@@ -252,7 +252,7 @@
 <p>{{key:make-dir}} asks for a name. <code>2026/spring</code> creates one directory inside another, <code>draft|final</code> creates two next to each other.</p>
 <p>{{key:new-file}} creates an empty text file and opens it in the editor. <b>{{cmd-create-link|plain}}</b> makes a <span data-os="linux mac">symbolic link</span><span data-os="windows">shortcut</span> in the other panel.</p>
 <h3 id="trash">{{cmd-delete}}</h3>
-<p>{{key:delete}} moves files to the <span data-os="linux mac">trash</span><span data-os="windows">recycle bin</span>. {{key:delete-permanent}} deletes them for good. Both ask first, unless you switch off <b>{{confirm-delete}}</b> in the settings. Deleting a link never touches what it leads to. If another disk is connected inside a directory that you delete for good, the program asks before it deletes what is on that disk.</p>
+<p>{{key:delete}} moves files to the <span data-os="linux mac">trash</span><span data-os="windows">recycle bin</span>. {{key:delete-permanent}} deletes them for good. Whether to ask first is set by <b>{{confirm-delete|plain}}</b> in the settings. Deleting a link never touches what it leads to. If another disk is connected inside a directory that you delete for good, the program asks before it deletes what is on that disk.</p>
 <p><b>{{menu-commands}} › {{cmd-trash-can|plain}}</b> <span data-os="linux windows">lists what was deleted. <b>{{trash-restore}}</b> puts the chosen files back where they were, but never over something that is there now.</span><span data-os="mac">opens the trash in the Finder, where files can be put back.</span></p>
 <aside class="warn"><p>Servers and archives have no trash, so {{key:delete}} deletes there permanently. <span data-os="windows">Neither do network shares and removable disks such as USB sticks. For those the program always asks, even if confirming is switched off.</span> The dialog says which of the two will happen.</p></aside>
 </section>
@@ -335,7 +335,7 @@
 <section id="view">
 <h2>Viewing, editing and comparing files</h2>
 <h3 id="viewer">{{cmd-view}}</h3>
-<p>{{key:view}} shows a file without opening another program. It reads only what is on the screen, so a log of many gigabytes opens as fast as a short note. On a directory, {{key:view}} counts its size.</p>
+<p>{{key:view}} shows a file without opening another program. It reads only what is on the screen, so a log of many gigabytes opens as fast as a short note. On a directory, {{key:view}} counts its size. {{key:view-external}} opens it in another program.</p>
 <table>
 <thead><tr><th>Key</th><th>In the viewer</th></tr></thead>
 <tbody>
@@ -657,11 +657,16 @@
 <p>{{key:settings}} opens the settings. <b>{{apply}}</b> saves the changes and leaves the window open, so that you can see the effect.</p>
 
 <h3 id="settings-look">{{page-look}}</h3>
-<p><b>{{language|plain}}</b> and <b>{{theme|plain}}</b> can follow the system. {{cmd-toggle-theme}} is also a button in the toolbar. Here you choose the font and its size for the lists of files, and which bars the window shows.</p>
+<p><b>{{language|plain}}</b> and <b>{{theme|plain}}</b> can follow the system. {{cmd-toggle-theme}} is also a button in the toolbar. Here you choose the font and its size for the lists of files, and which bars the window shows. Under <b>{{list-colors}}</b> you can choose colors of your own, separately for the light and the dark theme.</p>
 <p>Fourteen languages come with the program. Most translations still need to be checked by native speakers.</p>
 
+<h3 id="toolbar">{{bar-tools}}</h3>
+<p>Click the toolbar with the right button and choose <b>{{cmd-tool-bar|plain}}</b>. On the left are the commands that can have a button, on the right those that have one now. You can change their order, put lines between them and choose the size of the pictures. The right button on a button also takes it away at once. When they do not all fit, the wheel of the mouse moves them.</p>
+<p><b>{{tool-program}}</b> makes a button for a program or a directory of your own. {{tool-help}} Write the signs without quotation marks, names with spaces are taken care of. The quickest way is to drag a program, a file or a directory from a panel to the toolbar.</p>
+
 <h3 id="settings-files">{{page-files}}</h3>
-<p>Icons, the way sizes and dates are written, and whether to show hidden files. Under <b>{{type-colors}}</b> you give types of files a color, for example all <code>*.zip; *.7z</code>. The first mask that fits decides, so put special ones first.</p>
+<p>Icons, the way sizes and dates are written, and whether to show hidden files. When the digits do not fit into the column, the size is shown with units, such as <code>1.2 MB</code>. Under <b>{{type-colors}}</b> you give types of files a color, for example all <code>*.zip; *.7z</code>. The first mask that fits decides, so put special ones first.</p>
+<p>Files that fit a mask in <b>{{ignore-files|plain}}</b> stay out of sight even when hidden files are shown. Directories can be told apart by brackets or a slash, and names can be sorted sign by sign instead of by the value of numbers.</p>
 
 <h3 id="settings-control">{{page-control}}</h3>
 <p><b>{{key-profile|plain}}</b> has two sets. <b>Total Commander</b> is the default. <b>{{profile-native}}</b> changes these to what other programs use:</p>
@@ -679,6 +684,7 @@
 </tbody>
 </table>
 <p>To choose <strong>your own shortcut</strong>, find the command in the list, press <b>{{change}}</b> and then the new keys. They replace all shortcuts the command had. If they belonged to another command, the program tells you which one has lost them. <b>{{reset}}</b> returns to the original. These changes apply at once.</p>
+<p><b>{{quick-keys|plain}}</b> can wait for <kbd data-os="linux windows">Alt</kbd><kbd data-os="mac">⌥</kbd> together with a letter; letters alone then begin a command in the command line. With <b>{{single-click}}</b> the marking of files with the mouse stays as it is.</p>
 <div data-os="mac">
 <p>On a Mac the shortcuts use <kbd>⌘</kbd> where other systems have Ctrl; <b>{{strict-ctrl}}</b> changes that. {{mac-function-keys}}</p>
 </div>
@@ -687,8 +693,18 @@
 <ul>
 <li><b>{{editor|plain}}</b> and <b>{{terminal-program|plain}}</b>: a command, options included. A path with spaces belongs in quotes.<span data-os="linux"> Editors that run in a terminal, such as <code>vim</code> or <code>nano</code>, get one.</span></li>
 <li><b>{{on-conflict|plain}}</b> and <b>{{verify-copy}}</b> set what the dialog for copying offers.</li>
-<li><b>{{confirm-delete}}</b>: ask before deleting.</li>
-<li><b>{{advanced}}</b>: cloning, the size of the buffer and copying past the cache of the system. The defaults are fine; change them only if you measure the difference.</li>
+<li><b>{{viewer|plain}}</b>: the program that {{key:view-external}} starts.</li>
+<li><b>{{archives-as-dirs}}</b>: when it is off, {{key1:open}} opens archives in their own program. {{key:package-contents}} still goes inside.</li>
+<li><b>{{confirm-delete|plain}}</b>: always, only for directories, or never. Without <b>{{f8-to-trash}}</b>, {{key:delete}} deletes for good, too.</li>
+</ul>
+
+<h3 id="settings-system">{{page-system}}</h3>
+<ul>
+<li><b>{{use-clone}}</b>: switch it off if every copy should really be stored a second time, for example as a protection against damaged places on the disk.</li>
+<li data-os="linux mac"><b>{{copy-extended}}</b>: <span data-os="linux">Access lists (ACL) are kept even without it.</span><span data-os="mac">The mark of files downloaded from the internet is kept even without it.</span></li>
+<li data-os="linux"><b>{{flush-removable}}</b>: copying takes longer, but afterwards no data wait in memory. Still eject the disk before you unplug it.</li>
+<li><b>{{ignore-hour}}</b>: for replacing older files and for synchronizing.</li>
+<li><b>{{large-files}}</b>: the defaults are fine; change them only if you measure the difference.</li>
 </ul>
 
 <h3 id="settings-history">{{page-history}}</h3>
@@ -764,6 +780,7 @@
 <thead><tr><th>Command</th><th>Shortcut</th></tr></thead>
 <tbody>
 <tr><td>{{cmd-view}}</td><td>{{key:view}}</td></tr>
+<tr><td>{{cmd-view-external}}</td><td>{{key:view-external}}</td></tr>
 <tr><td>{{cmd-edit}}</td><td>{{key:edit}}</td></tr>
 <tr><td>{{cmd-new-file}}</td><td>{{key:new-file}}</td></tr>
 <tr><td>{{cmd-copy}}</td><td>{{key:copy}}</td></tr>
@@ -890,6 +907,7 @@
 <thead><tr><th>Command</th><th>Shortcut</th></tr></thead>
 <tbody>
 <tr><td>{{cmd-settings|plain}}</td><td>{{key:settings}}</td></tr>
+<tr><td>{{cmd-tool-bar|plain}}</td><td>{{key:tool-bar}}</td></tr>
 <tr><td>{{cmd-toggle-theme}}</td><td>{{key:toggle-theme}}</td></tr>
 <tr><td>{{cmd-manual}}</td><td>{{key:manual}}</td></tr>
 <tr><td>{{cmd-help}}</td><td>{{key:help}}</td></tr>
@@ -903,8 +921,8 @@
 <h2>Coming from Total Commander</h2>
 <p>The two panels, the function keys, masks, the placeholders of the multi-rename tool and the way of marking are what you are used to. Your servers and your hotlist can be <a href="#import">imported</a>. This is different:</p>
 <ul>
-<li><strong>Plugins</strong> do not work. Many things for which people install them are built in: SFTP, WebDAV, S3, 7z and checksums.</li>
-<li>There is <strong>no editable button bar</strong>, no user menu and no columns of your own.</li>
+<li>Of the <strong>plugins</strong> only those for archives (WCX) work. Many things for which people install them are built in: SFTP, WebDAV, S3, 7z and checksums.</li>
+<li>There is <strong>only one button bar</strong>, no user menu and no columns of your own.</li>
 <li>RAR archives can only be read. ZIP, 7z and tar can be changed.</li>
 <li>{{key:edit-path}} edits the path. The space that files take is shown by <b>{{cmd-occupied-space|plain}}</b>, or by {{key:toggle-select-size}} on a directory.</li>
 <li>The command line does not show output; {{key:terminal}} opens a terminal.</li>

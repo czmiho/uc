@@ -98,6 +98,17 @@ fn symmetric() {
 }
 
 #[test]
+fn an_hour_is_no_difference() {
+    let t = Two::new();
+    put(&t.p("l/summer"), "same", 3600);
+    put(&t.p("r/summer"), "same", 0);
+    assert_eq!(actions(&t.compare(&SyncOptions::default()))["summer"], Action::ToLeft);
+    let o = SyncOptions { ignore_hour: true, ..Default::default() };
+    let a = actions(&t.compare(&o));
+    assert_eq!((a["summer"], a["older"]), (Action::Equal, Action::ToLeft));
+}
+
+#[test]
 fn asymmetric_makes_a_copy() {
     let t = Two::new();
     fs::remove_file(t.p("l/clash")).unwrap();

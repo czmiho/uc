@@ -527,7 +527,8 @@ impl SearchView {
             let side = a.active;
             let mut p = a.here().duplicate();
             p.locked = false;
-            a.sides[side].tabs.open(p);
+            let at_end = a.config.tabs.at_end;
+            a.sides[side].tabs.open(p, at_end);
             a.go(side, list, VfsPath::posix("/"), Goto::Normal(None), window, cx);
         });
         window.remove_window();
@@ -655,7 +656,12 @@ impl SearchView {
         }
     }
 
-    fn rows(&mut self, r: Range<usize>, cx: &mut Context<Self>) -> Vec<AnyElement> {
+    fn rows(
+        &mut self,
+        r: Range<usize>,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> Vec<AnyElement> {
         let c = colors(cx);
         let origin = self.session.as_ref().map(|s| s.origin.clone());
         r.filter_map(|i| {
@@ -683,9 +689,13 @@ impl SearchView {
                         h.group.map(|g| div().w(px(44.)).text_color(c.dim).child(g.to_string())),
                     )
                     .child(div().flex_1().min_w_0().truncate().child(name))
-                    .child(
-                        div().w(px(100.)).text_right().child(format::file_size(h.entry.meta.size)),
-                    )
+                    .child(div().w(px(100.)).flex_none().text_right().child(size_text(
+                        h.entry.meta.size,
+                        "",
+                        px(100.),
+                        false,
+                        window,
+                    )))
                     .child(
                         div().w(date_width()).text_right().child(
                             h.entry.meta.modified.map(format::date_time).unwrap_or_default(),
@@ -1177,7 +1187,7 @@ impl Render for SearchView {
                             uniform_list(
                                 "hits",
                                 self.shown.len(),
-                                cx.processor(|v, r, _, cx| v.rows(r, cx)),
+                                cx.processor(|v, r, w, cx| v.rows(r, w, cx)),
                             )
                             .track_scroll(&self.scroll)
                             .size_full(),

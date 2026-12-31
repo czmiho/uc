@@ -5,7 +5,8 @@ use std::{
     time::{Duration, SystemTime},
 };
 
-/// Sizes of files in lists.
+/// Sizes of files in lists. What does not fit is written with units, see
+/// `size_forms`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum SizeStyle {
@@ -16,6 +17,49 @@ pub enum SizeStyle {
     Kilobytes,
     /// `1.2 MB`
     Auto,
+}
+
+/// What a kilobyte is, and its sign.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub enum SizeUnits {
+    #[serde(rename = "KB1000")]
+    Decimal,
+    /// As in Total Commander and Windows.
+    #[default]
+    #[serde(rename = "KB1024")]
+    Binary,
+    #[serde(rename = "KiB")]
+    Iec,
+}
+
+impl SizeUnits {
+    pub fn base(self) -> u32 {
+        if self == Self::Decimal { 1000 } else { 1024 }
+    }
+
+    pub fn kilobyte(self) -> &'static str {
+        if self == Self::Iec { "KiB" } else { "KB" }
+    }
+
+    /// `1.4 GB`
+    pub fn format(self, n: u64) -> String {
+        self.with_places(n, 1)
+    }
+
+    fn with_places(self, n: u64, places: usize) -> String {
+        const U: [&str; 7] = ["", "K", "M", "G", "T", "P", "E"];
+        let (base, scale) = (self.base() as f64, 10f64.powi(places as i32));
+        let (mut v, mut i) = (n as f64, 0);
+        // What would be rounded to a thousand takes the next unit.
+        while (if i == 0 { v } else { (v * scale).round() / scale }) >= base && i + 1 < U.len() {
+            v /= base;
+            i += 1;
+        }
+        match i {
+            0 => format!("{n} B"),
+            _ => format!("{v:.places$} {}{}", U[i], &self.kilobyte()[1..]),
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -78,34 +122,44 @@ pub fn local_time(t: SystemTime, format: &str) -> String {
 }
 
 impl SizeStyle {
-    pub fn format(self, n: u64) -> String {
+    pub fn format(self, n: u64, units: SizeUnits) -> String {
         match self {
             Self::Bytes => grouped(n),
             // Only an empty file has none.
-            Self::Kilobytes => format!("{} KB", grouped(n.div_ceil(1024))),
-            Self::Auto => human_size(n),
+            Self::Kilobytes => {
+                format!("{} {}", grouped(n.div_ceil(units.base() as u64)), units.kilobyte())
+            }
+            Self::Auto => units.format(n),
         }
     }
 }
 
 /// How the program writes dates and sizes, like the language of its texts.
-static STYLES: RwLock<(DateStyle, SizeStyle)> = RwLock::new((DateStyle::Iso, SizeStyle::Bytes));
+static STYLES: RwLock<(DateStyle, bool, SizeStyle, SizeUnits)> =
+    RwLock::new((DateStyle::Iso, false, SizeStyle::Bytes, SizeUnits::Binary));
 
-pub fn set_styles(dates: DateStyle, sizes: SizeStyle) {
-    *STYLES.write().unwrap_or_else(|e| e.into_inner()) = (dates, sizes);
+/// `seconds` is for the lists of files.
+pub fn set_styles(dates: DateStyle, seconds: bool, sizes: SizeStyle, units: SizeUnits) {
+    *STYLES.write().unwrap_or_else(|e| e.into_inner()) = (dates, seconds, sizes, units);
 }
 
-fn styles() -> (DateStyle, SizeStyle) {
+fn styles() -> (DateStyle, bool, SizeStyle, SizeUnits) {
     *STYLES.read().unwrap_or_else(|e| e.into_inner())
 }
 
-/// Size in a list of files.
-pub fn file_size(n: u64) -> String {
-    styles().1.format(n)
+/// Size in a list of files, from what the user has chosen to what takes the
+/// least room. Digits must never be cut off, nobody would know how many.
+pub fn size_forms(n: u64) -> [String; 3] {
+    let (_, _, style, units) = styles();
+    [style.format(n, units), units.format(n), units.with_places(n, 0)]
 }
 
 pub fn date_style() -> DateStyle {
     styles().0
+}
+
+pub fn has_seconds() -> bool {
+    styles().1
 }
 
 /// `1 234 567`
@@ -121,19 +175,13 @@ pub fn grouped(n: u64) -> String {
     out
 }
 
-/// `1.4 GB`, 1024-based as in Total Commander.
+/// `1.4 GB`, in the units of the settings.
 pub fn human_size(n: u64) -> String {
-    const U: [&str; 7] = ["B", "KB", "MB", "GB", "TB", "PB", "EB"];
-    let (mut v, mut i) = (n as f64, 0);
-    while v >= 1024.0 && i + 1 < U.len() {
-        v /= 1024.0;
-        i += 1;
-    }
-    if i == 0 { format!("{n} B") } else { format!("{v:.1} {}", U[i]) }
+    styles().3.format(n)
 }
 
 pub fn date_time(t: SystemTime) -> String {
-    date_style().format(t, false)
+    date_style().format(t, has_seconds())
 }
 
 pub fn date_time_seconds(t: SystemTime) -> String {
@@ -203,10 +251,25 @@ mod tests {
         if let Some(t) = SystemTime::UNIX_EPOCH.checked_add(Duration::from_secs(1 << 62)) {
             assert_eq!(Iso.format(t, true), "");
         }
-        assert_eq!(SizeStyle::Bytes.format(1025), "1\u{a0}025");
-        assert_eq!(SizeStyle::Kilobytes.format(1025), "2 KB");
-        assert_eq!(SizeStyle::Kilobytes.format(0), "0 KB");
-        assert_eq!(SizeStyle::Auto.format(1536), "1.5 KB");
+        use SizeUnits::*;
+        assert_eq!(SizeStyle::Bytes.format(1025, Iec), "1\u{a0}025");
+        assert_eq!(SizeStyle::Kilobytes.format(1025, Binary), "2 KB");
+        assert_eq!(SizeStyle::Kilobytes.format(1025, Iec), "2 KiB");
+        assert_eq!(SizeStyle::Kilobytes.format(2000, Decimal), "2 KB");
+        assert_eq!(SizeStyle::Kilobytes.format(0, Binary), "0 KB");
+        assert_eq!(SizeStyle::Auto.format(1536, Binary), "1.5 KB");
+        for (n, binary, decimal, iec) in [
+            (999, "999 B", "999 B", "999 B"),
+            (1000, "1000 B", "1.0 KB", "1000 B"),
+            // Not `1024.0 KB`.
+            ((1 << 20) - 1, "1.0 MB", "1.0 MB", "1.0 MiB"),
+            (999_999, "976.6 KB", "1.0 MB", "976.6 KiB"),
+            (5_000_000_000, "4.7 GB", "5.0 GB", "4.7 GiB"),
+            (u64::MAX, "16.0 EB", "18.4 EB", "16.0 EiB"),
+        ] {
+            assert_eq!([Binary, Decimal, Iec].map(|u| u.format(n)), [binary, decimal, iec]);
+        }
+        assert_eq!(size_forms(1_234_567), ["1\u{a0}234\u{a0}567", "1.2 MB", "1 MB"]);
     }
 
     #[test]

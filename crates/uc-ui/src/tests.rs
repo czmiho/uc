@@ -872,7 +872,9 @@ impl uc_core::Vfs for SomeTrash {
 /// Files must not be lost for good by a key that usually only throws them away.
 #[gpui_kit::test]
 fn asks_where_there_is_no_trash(cx: &mut TestAppContext) {
-    let mut f = Fixture::start(cx, |_, start| start.config.confirm_delete = false);
+    let mut f = Fixture::start(cx, |_, start| {
+        start.config.confirm_delete = uc_core::config::Confirm::Never
+    });
     let main = f.main;
     cx.update(|cx| {
         f.app.update(cx, |a, _| {
@@ -2829,4 +2831,243 @@ fn drags_files_everywhere(cx: &mut TestAppContext) {
         let s = &f.app.read(cx).sides;
         assert_eq!((s[0].tabs.items.len(), s[1].tabs.items.len()), (1, 2));
     });
+}
+
+/// Each choice of the settings changes what a key or the mouse does.
+#[gpui_kit::test]
+fn choices_change_keys_and_mouse(cx: &mut TestAppContext) {
+    use uc_core::config::{Confirm, QuickSearch};
+    let mut f = Fixture::start(cx, |p, s| {
+        std::fs::write(p.join("left/p.zip"), "").unwrap();
+        s.config.quick_search = QuickSearch::Alt;
+        s.config.search_inside = true;
+        s.config.bars.command_line = false;
+        s.config.tabs.show_single = false;
+        s.config.tabs.at_end = true;
+        s.config.single_click = true;
+        s.config.delete_to_trash = false;
+        s.config.confirm_delete = Confirm::Directories;
+        s.config.view.ignore = "p.*".into();
+    });
+    let main = f.main;
+    // Out of sight, whatever else is shown.
+    assert_eq!(f.names(0, cx), ["sub", "a.txt", "b.txt"]);
+    let current = |f: &Fixture, cx: &mut TestAppContext| {
+        cx.update(|cx| f.app.read(cx).here().current().map(|e| e.display_name()))
+    };
+    // With Alt the letters search, and go on without it.
+    f.keys(main, "alt-t", cx);
+    assert_eq!(current(&f, cx).as_deref(), Some("a.txt"));
+    f.keys(main, "escape alt-b", cx);
+    f.typed(main, ".", cx);
+    assert_eq!(current(&f, cx).as_deref(), Some("b.txt"));
+    cx.update(|cx| assert_eq!(f.app.read(cx).sides[0].quick, "b."));
+    f.keys(main, "escape", cx);
+    // Alone they belong to the command line, which comes along.
+    assert!(!f.has(main, "command-line", cx));
+    f.typed(main, "l", cx);
+    f.typed(main, "s", cx);
+    assert!(f.has(main, "command-line", cx));
+    cx.update(|cx| assert_eq!(f.app.read(cx).command_line.read(cx).value(), "ls"));
+    f.keys(main, "escape", cx);
+
+    // The line with tabs comes with the second one, which is the last.
+    assert!(!f.has(main, "new-tab", cx));
+    f.run(Command::NewTab, cx);
+    assert!(f.has(main, "new-tab", cx));
+    f.run(Command::PrevTab, cx);
+    f.run(Command::NewTab, cx);
+    cx.update(|cx| {
+        let t = &f.app.read(cx).sides[0].tabs;
+        assert_eq!((t.active, t.items.len()), (2, 3));
+    });
+    f.run(Command::CloseAllTabs, cx);
+
+    // Files go for good and without a question, directories do not.
+    f.focus(0, "b.txt", cx);
+    f.run(Command::Delete, cx);
+    f.until(cx, "the deleted file", |f, _| !f.path("left/b.txt").exists());
+    f.focus(0, "sub", cx);
+    f.run(Command::Delete, cx);
+    f.until(cx, "the question", |f, cx| {
+        cx.update_window(f.main, |_, w, cx| w.has_active_dialog(cx)).unwrap()
+    });
+    f.keys(main, "escape", cx);
+    assert!(f.path("left/sub").exists());
+
+    // One click is enough. Without the line of tabs the files are higher.
+    let at = f.row(0, "sub", cx) - point(px(0.), px(24.));
+    cx.update_window(main, |_, w, cx| {
+        w.render_frame(cx);
+        w.pointer_down(at, MouseButton::Left, cx);
+        w.pointer_up(at, MouseButton::Left, cx);
+    })
+    .unwrap();
+    f.until(cx, "the directory", |f, cx| f.names(0, cx) == ["deep"]);
+}
+
+#[gpui_kit::test]
+fn dropped_files_are_copied_at_once(cx: &mut TestAppContext) {
+    let mut f = Fixture::start(cx, |_, s| {
+        s.config.confirm_drop = false;
+        s.config.follow_changes = false;
+    });
+    let from = f.row(0, "a.txt", cx);
+    let to = from + point(px(600.), px(100.));
+    f.drag(from, to, cx);
+    f.until(cx, "the copy", |f, _| f.path("right/a.txt").exists());
+    // Nobody tells about changes of other programs.
+    cx.update(|cx| assert!(f.app.read(cx).sides.iter().all(|s| s.watched.is_none())));
+}
+
+/// Names, columns and colours of the lists.
+#[gpui_kit::test]
+fn choices_change_the_lists(cx: &mut TestAppContext) {
+    use uc_core::config::DirStyle;
+    let mut f = Fixture::new(cx);
+    let main = f.main;
+    f.run(Command::Settings, cx);
+    let w = f.tool(cx);
+    f.click(w, "page-files", cx);
+    for id in ["joined-ext", "seconds"] {
+        f.click(w, id, cx);
+    }
+    f.click(w, "brief-width", cx);
+    f.keys(w, "secondary-a", cx);
+    f.typed(w, "7", cx);
+    // Too narrow: the page stays, with the reason.
+    f.click(w, "page-system", cx);
+    f.click(w, "clone", cx);
+    f.click(w, "ignore-hour", cx);
+    f.click(w, "ok", cx);
+    assert!(f.has(w, "brief-width", cx));
+    f.click(w, "brief-width", cx);
+    f.keys(w, "secondary-a", cx);
+    f.typed(w, "300", cx);
+    f.click(w, "ok", cx);
+    f.until(cx, "the closed window", |_, cx| cx.windows().len() == 1);
+    cx.update(|cx| {
+        let c = &f.app.read(cx).config;
+        assert!(!c.io.use_clone && c.io.ignore_hour && c.view.seconds);
+        assert_eq!((c.view.brief_width, f.app.read(cx).columns()[0]), (300, px(0.)));
+    });
+
+    let app = f.app.clone();
+    cx.update_window(main, |_, w, cx| {
+        app.update(cx, |a, cx| {
+            let v = &mut a.config.view;
+            (v.directories, v.icon_size) = (DirStyle::Brackets, 32);
+            v.light.text = "#112233".into();
+            v.light.cursor = "#000080".into();
+            v.dark = v.light.clone();
+            a.apply_config(w, cx);
+            // The icon needs higher rows.
+            assert_eq!(a.sides[0].row(), px(36.));
+            let (c, usual) = (a.list_colors(cx), colors(cx));
+            assert_eq!(c.text, rgb(0x112233).into());
+            assert_eq!((c.cursor_text, c.panel), (rgb(0xffffff).into(), usual.panel));
+        });
+        // Styles of names are only for the eyes.
+        w.render_frame(cx);
+    })
+    .unwrap();
+    assert_eq!(f.names(0, cx), ["sub", "a.txt", "b.txt"]);
+    f.run(Command::ViewBrief, cx);
+    cx.update_window(main, |_, w, cx| w.render_frame(cx)).unwrap();
+    f.until(cx, "the brief view", |f, cx| cx.update(|cx| f.app.read(cx).sides[0].grid().1 == 1));
+}
+
+/// Nobody knows how many digits there are behind dots.
+#[gpui_kit::test]
+fn sizes_get_units_when_they_do_not_fit(cx: &mut TestAppContext) {
+    use uc_core::format::{grouped, human_size};
+    let f = Fixture::new(cx);
+    cx.update_window(f.main, |_, w, _| {
+        let n = 1_234_567_890;
+        let text = |room| crate::widgets::size_text(n, "≥ ", px(room), true, w);
+        assert_eq!(text(500.), format!("≥ {}", grouped(n)));
+        assert_eq!(text(75.), format!("≥ {}", human_size(n)));
+        // The least there is, however narrow.
+        assert_eq!(text(3.), "≥ 1 GB");
+    })
+    .unwrap();
+}
+
+/// The tool bar has what the user wants there, also programs.
+#[gpui_kit::test]
+fn tool_bar_is_changed(cx: &mut TestAppContext) {
+    use uc_core::config::{ToolButton, ToolProgram};
+    let mut f = Fixture::new(cx);
+    let main = f.main;
+    let buttons = |f: &Fixture, cx: &mut TestAppContext| {
+        cx.update(|cx| f.app.read(cx).config.bars.buttons.clone())
+    };
+    // Two commands are on the bar already, so nothing is added twice.
+    let settings = uc_core::keymap::Command::Settings;
+    f.run(Command::ToolBar, cx);
+    f.click(main, "tool-filter", cx);
+    f.typed(main, "synchronize dir", cx);
+    f.click(main, "tool-add", cx);
+    f.click(main, "ok", cx);
+    assert_eq!(buttons(&f, cx), None);
+
+    // A new one, a line and a program.
+    f.run(Command::ToolBar, cx);
+    f.click(main, "tool-filter", cx);
+    f.typed(main, "swap", cx);
+    f.click(main, "tool-add", cx);
+    f.click(main, "tool-line", cx);
+    f.click(main, "tool-up", cx);
+    f.click(main, "tool-program", cx);
+    let line = match cfg!(windows) {
+        true => "echo %N> done.txt",
+        false => "printf %%s %N > done.txt",
+    };
+    f.typed(main, line, cx);
+    f.click(main, "ok", cx);
+    f.until(cx, "no dialog", |f, cx| !f.has(main, "ok", cx));
+    let list = buttons(&f, cx).unwrap();
+    let tail = |s: &str| ToolButton::Command(s.into());
+    let program = ToolButton::Program(ToolProgram { command: line.into(), ..Default::default() });
+    assert_eq!(
+        list[list.len() - 4..],
+        [tail(settings.id()), tail(ToolButton::LINE), program.clone(), tail("swap-panels")]
+    );
+    assert!(f.has(main, "swap-panels", cx));
+    let text = f.read("config/config.toml");
+    assert!(text.contains("swap-panels") && text.contains("done.txt"), "{text}");
+
+    f.focus(0, "a.txt", cx);
+    let ToolButton::Program(p) = program else { unreachable!() };
+    let app = f.app.clone();
+    cx.update_window(main, |_, w, cx| app.update(cx, |a, cx| a.run_tool(&p, w, cx))).unwrap();
+    f.until(cx, "the program", |f, _| f.read("left/done.txt").trim() == "a.txt");
+
+    // A directory dropped on the bar is a button that goes there.
+    let from = f.row(0, "sub", cx);
+    f.drag(from, point(px(1150.), px(40.)), cx);
+    f.until(cx, "the button", |f, cx| buttons(f, cx).unwrap().len() == list.len() + 1);
+    let Some(ToolButton::Program(p)) = buttons(&f, cx).unwrap().pop() else { panic!() };
+    assert_eq!(p.name, "sub");
+    cx.update_window(main, |_, w, cx| app.update(cx, |a, cx| a.run_tool(&p, w, cx))).unwrap();
+    f.until(cx, "the directory", |f, cx| f.names(0, cx) == ["deep"]);
+
+    // From its menu a button goes away.
+    let at = cx
+        .update_window(main, |_, w, cx| {
+            w.render_frame(cx);
+            w.find("swap-panels").bounds().center()
+        })
+        .unwrap();
+    cx.update_window(main, |_, w, cx| {
+        w.pointer_down(at, MouseButton::Right, cx);
+        w.pointer_up(at, MouseButton::Right, cx);
+    })
+    .unwrap();
+    f.keys(main, "down down enter", cx);
+    f.until(cx, "it is gone", |f, cx| !f.has(main, "swap-panels", cx));
+    f.run(Command::ToolBar, cx);
+    f.click(main, "tool-usual", cx);
+    f.click(main, "ok", cx);
+    assert_eq!(buttons(&f, cx), None);
 }

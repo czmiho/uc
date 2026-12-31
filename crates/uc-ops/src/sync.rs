@@ -34,6 +34,8 @@ pub struct SyncOptions {
     pub ignore_case: bool,
     /// FAT stores even seconds only, many servers no fractions.
     pub tolerance: Duration,
+    /// Times that differ by one hour are the same.
+    pub ignore_hour: bool,
 }
 
 impl Default for SyncOptions {
@@ -48,6 +50,7 @@ impl Default for SyncOptions {
             hidden: true,
             ignore_case: false,
             tolerance: Duration::from_secs(2),
+            ignore_hour: false,
         }
     }
 }
@@ -350,6 +353,7 @@ fn decide(
     }
     let same_size = l.meta.size == r.meta.size;
     let gap = match (l.meta.modified, r.meta.modified) {
+        (Some(a), Some(b)) if o.ignore_hour && panel::an_hour_apart(a, b) => None,
         (Some(a), Some(b)) if !o.ignore_time => match a.duration_since(b) {
             Ok(d) => (d > o.tolerance).then_some(Action::ToRight),
             Err(e) => (e.duration() > o.tolerance).then_some(Action::ToLeft),

@@ -22,7 +22,9 @@ impl Commander {
         for side in 0..2 {
             let p = self.panel(side);
             // Lists over many directories would take too long to read again.
-            let dir = (!p.is_far()).then(|| p.vfs.local_path(&p.path)).flatten();
+            let dir = (self.config.follow_changes && !p.is_far())
+                .then(|| p.vfs.local_path(&p.path))
+                .flatten();
             if self.sides[side].watched.as_ref().map(|w| &w.dir) == dir.as_ref() {
                 continue;
             }

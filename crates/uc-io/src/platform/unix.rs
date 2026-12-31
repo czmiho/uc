@@ -157,10 +157,11 @@ pub fn data_segments(f: &File, size: u64) -> Option<Vec<(u64, u64)>> {
 pub fn copy_attributes(
     src: &Path,
     dst: &Path,
+    extended: bool,
     warnings: &mut Vec<String>,
     _: &dyn Fn() -> VfsResult<()>,
 ) -> VfsResult<bool> {
-    super::copy_extended(src, dst, warnings);
+    super::copy_extended(src, dst, extended, warnings);
     Ok(true)
 }
 
@@ -179,7 +180,7 @@ pub fn keep_access(old: &Path, new: &Path) {
     let Ok(m) = std::fs::metadata(old) else { return };
     let _ = set_owner(new, Some(m.uid()), Some(m.gid()));
     let _ = set_owner(new, None, Some(m.gid()));
-    super::copy_extended(old, new, &mut Vec::new());
+    super::copy_extended(old, new, true, &mut Vec::new());
     let same = std::fs::metadata(new).is_ok_and(|n| n.gid() == m.gid());
     let _ = set_mode(new, m.mode() & if same { 0o777 } else { 0o707 });
 }

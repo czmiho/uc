@@ -26,7 +26,7 @@ native program written in Rust, drawn by the graphics card with
 The same panels, keys and tools on **Linux, macOS and Windows**, and on each of
 them what belongs there: the trash, icons, disks as they come and go,
 permissions and ACLs, Finder tags, NTFS streams. Copies within one Btrfs, XFS,
-APFS or ReFS volume are cloned and done at once.
+APFS or ReFS volume are cloned and done at once, unless you prefer real ones.
 
 ### Servers
 
@@ -102,7 +102,11 @@ of a song.
   system's own menu for files
 - Checksums, splitting and combining files, occupied space, permissions and owner
   of whole trees
-- Light and dark theme, your own shortcuts, a manual under F1
+- **A toolbar of your own:** right-click it to choose and order its buttons, drag
+  programs and directories there, start programs with the marked files
+- Sizes with units when their digits do not fit, by 1000 or by 1024
+- Light and dark theme, your own colors of the lists, size of icons and shortcuts,
+  a manual under F1
 - Tells you about a new version, by itself only if you allow it; nothing is
   installed behind your back
 - **14 languages:** Bahasa Indonesia, Čeština, Deutsch, English, Español,
@@ -122,6 +126,7 @@ of a song.
 | `Tab` | the other panel |
 | `Insert`, `Space`, right button | mark a file |
 | `F3` `F4` | view, edit |
+| `Alt+F3` | view in another program |
 | `F5` `F6` `F7` `F8` | copy, move, new directory, delete |
 | `Alt+F7` | search |
 | `Ctrl+M` | multi-rename |

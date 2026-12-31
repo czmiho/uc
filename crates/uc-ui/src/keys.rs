@@ -1,7 +1,10 @@
 //! From key events of the toolkit to the chords of `uc_core::keymap`.
 
 use crate::prelude::*;
-use uc_core::keymap::{Chord, Os};
+use uc_core::{
+    config::QuickSearch,
+    keymap::{Chord, Os},
+};
 
 pub fn chord(k: &Keystroke) -> Chord {
     let m = k.modifiers;
@@ -29,6 +32,18 @@ pub fn typed(k: &Keystroke) -> Option<&str> {
         return None;
     }
     k.key_char.as_deref().filter(|s| !s.is_empty() && !s.chars().any(char::is_control))
+}
+
+/// The letter or digit of a quick search that needs other keys as well.
+pub fn letter_with(k: &Keystroke, mode: QuickSearch) -> Option<&str> {
+    let m = k.modifiers;
+    let ctrl = match mode {
+        QuickSearch::Letters => return None,
+        QuickSearch::Alt => false,
+        QuickSearch::CtrlAlt => true,
+    };
+    let one = k.key.chars().next().is_some_and(char::is_alphanumeric) && k.key.chars().count() == 1;
+    (m.alt && m.control == ctrl && !m.platform && one).then_some(&*k.key)
 }
 
 /// Shortcut as the user of this system knows it.

@@ -3,7 +3,7 @@
 use std::{
     ffi::{OsStr, OsString},
     io,
-    path::Path,
+    path::{Path, PathBuf},
     process::{Command, Stdio},
 };
 use uc_core::keymap::Os;
@@ -65,9 +65,20 @@ pub fn edit(path: &Path, configured: &str, terminal: &str) -> io::Result<()> {
         .into_iter()
         .flatten()
         .find(|s| !s.trim().is_empty());
-    let Some(cmd) = cmd else { return open(path) };
-    let parts = split_command(&cmd);
-    let terminal_only = ["vi", "vim", "nvim", "nano", "mcedit", "micro", "hx", "helix"];
+    run_with(path, &cmd.unwrap_or_default(), terminal)
+}
+
+/// Alt+F3: the configured viewer, or the default program.
+pub fn view(path: &Path, configured: &str, terminal: &str) -> io::Result<()> {
+    run_with(path, configured, terminal)
+}
+
+fn run_with(path: &Path, cmd: &str, terminal: &str) -> io::Result<()> {
+    if cmd.trim().is_empty() {
+        return open(path);
+    }
+    let parts = split_command(cmd);
+    let terminal_only = ["vi", "vim", "nvim", "nano", "mcedit", "micro", "hx", "helix", "less"];
     let program = parts[0].clone();
     let base = Path::new(&program).file_stem().unwrap_or(OsStr::new("")).to_string_lossy();
     let in_terminal = terminal_only.contains(&base.as_ref())
@@ -232,6 +243,10 @@ pub fn terminal_run(program: &str, args: &[String], configured: &str) -> io::Res
 
 /// The command line below the panels: run through the user's shell.
 pub fn shell(line: &str, dir: &Path) -> io::Result<()> {
+    shell_with(line, dir, &[])
+}
+
+fn shell_with(line: &str, dir: &Path, files: &[OsString]) -> io::Result<()> {
     #[cfg(windows)]
     let mut c = {
         use std::os::windows::process::CommandExt;
@@ -252,7 +267,181 @@ pub fn shell(line: &str, dir: &Path) -> io::Result<()> {
         c
     };
     c.current_dir(dir);
+    c.envs(files.iter().enumerate().map(|(i, f)| (variable(i), f)));
     spawn(c)
+}
+
+fn variable(i: usize) -> String {
+    format!("UC_FILE_{i}")
+}
+
+/// What `%P`, `%T`, `%N` and `%S` in the command of a button mean.
+#[derive(Debug, Default)]
+pub struct Files {
+    /// Directories of this panel and of the other one.
+    pub here: Option<PathBuf>,
+    pub there: Option<PathBuf>,
+    /// The file under the cursor.
+    pub current: Option<PathBuf>,
+    /// The marked ones, or that under the cursor.
+    pub marked: Vec<PathBuf>,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum Missing {
+    /// The panel shows a place that is not on this computer.
+    Place,
+    File,
+    /// `cmd` has no way to write the name.
+    Name,
+}
+
+/// Run the command of a button.
+pub fn button(line: &str, files: &Files, dir: &Path) -> Result<io::Result<()>, Missing> {
+    let (line, values) = fill_in(line, files, dir, cfg!(windows))?;
+    Ok(shell_with(&line, dir, &values))
+}
+
+/// Puts files into a command. A name must never become a part of the command,
+/// whatever quotes there are around it. So a shell of Unix gets variables and
+/// their values; `cmd` replaces variables too early for that, but there no name
+/// contains a quote.
+fn fill_in(
+    line: &str,
+    files: &Files,
+    dir: &Path,
+    windows: bool,
+) -> Result<(String, Vec<OsString>), Missing> {
+    let text: Vec<char> = line.chars().collect();
+    // `%PATH%` is a variable of Windows, `%P%N` are two of ours.
+    let sign = |i: usize| {
+        let c = text.get(i + 1).filter(|c| text[i] == '%' && "PTNS".contains(**c))?;
+        let ends = text.get(i + 2).is_none_or(|n| !n.is_alphanumeric() && *n != '_');
+        ends.then_some(*c)
+    };
+    let (mut out, mut values, mut quote, mut i) = (String::new(), Vec::new(), None, 0);
+    while i < text.len() {
+        let Some(first) = sign(i) else {
+            let c = text[i];
+            match (c, quote) {
+                ('%', _) if text.get(i + 1) == Some(&'%') && !windows => i += 1,
+                // The next one is nothing special.
+                ('\\', None | Some('"')) if !windows => {
+                    out.push(c);
+                    i += 1;
+                    if let Some(next) = text.get(i) {
+                        out.push(*next);
+                    }
+                    i += 1;
+                    continue;
+                }
+                ('"', None) => quote = Some(c),
+                ('\'', None) if !windows => quote = Some(c),
+                (_, Some(q)) if q == c => quote = None,
+                _ => {}
+            }
+            out.push(c);
+            i += 1;
+            continue;
+        };
+        i += 2;
+        // A directory and what follows are one path.
+        let (base, what) = match first {
+            'P' | 'T' => {
+                let base = if first == 'P' { &files.here } else { &files.there };
+                let next = text.get(i).and_then(|_| sign(i)).filter(|c| "NS".contains(*c));
+                i += if next.is_some() { 2 } else { 0 };
+                (Some(base.as_ref().ok_or(Missing::Place)?), next)
+            }
+            c => (None, Some(c)),
+        };
+        let list: Vec<&PathBuf> = match what {
+            Some('N') => files.current.iter().collect(),
+            Some(_) => files.marked.iter().collect(),
+            None => Vec::new(),
+        };
+        if what.is_some() && list.is_empty() {
+            return Err(if files.here.is_none() { Missing::Place } else { Missing::File });
+        }
+        let word = |p: &PathBuf| -> OsString {
+            let name = p.file_name().unwrap_or(p.as_os_str());
+            match base {
+                Some(b) if first == 'T' => b.join(name).into(),
+                // A name alone is found only where the program starts.
+                None if p.parent() == Some(dir) => {
+                    // Otherwise it would be an option.
+                    let option = name.as_encoded_bytes().starts_with(b"-");
+                    if option { Path::new(".").join(name).into() } else { name.into() }
+                }
+                _ => p.into(),
+            }
+        };
+        let words: Vec<OsString> = match (what, base) {
+            (None, Some(b)) => vec![b.into()],
+            _ => list.into_iter().map(word).collect(),
+        };
+        for (n, w) in words.into_iter().enumerate() {
+            let q = quote.map(String::from).unwrap_or_default();
+            // Each one is a word of its own.
+            if n > 0 {
+                out += &format!("{q} {q}");
+            }
+            if !windows {
+                out += &format!("{q}\"${}\"{q}", variable(values.len()));
+                values.push(w);
+                continue;
+            }
+            let w = w.to_str().ok_or(Missing::Name)?;
+            match quote {
+                // Inside of quotes there is no way to write this sign.
+                Some(_) if w.contains(['"', '%']) => return Err(Missing::Name),
+                Some(_) => out += w,
+                None => out += &quote_for(w, true).ok_or(Missing::Name)?,
+            }
+        }
+    }
+    Ok((out, values))
+}
+
+/// The program that a command starts, for its picture.
+pub fn program_of(line: &str) -> String {
+    let mut rest = line.trim_start();
+    let mut word = || {
+        let end = match rest.chars().next() {
+            Some(q @ ('"' | '\'')) => rest[1..].find(q).map(|i| i + 2),
+            _ => rest.find(char::is_whitespace),
+        };
+        let (w, tail) = rest.split_at(end.unwrap_or(rest.len()));
+        rest = tail.trim_start();
+        unquote(w)
+    };
+    let first = word();
+    // Programs of macOS are directories.
+    if first == "open" && word() == "-a" { word() } else { first }
+}
+
+/// A command that opens the file, or goes to the directory. `None` when there
+/// is no way to write its name.
+pub fn command_for(path: &Path) -> Option<String> {
+    let name = quote(path.to_str()?)?;
+    if path.is_dir() && !crate::is_package(path) {
+        return Some(format!("cd {name}"));
+    }
+    #[cfg(unix)]
+    let executable = {
+        use std::os::unix::fs::PermissionsExt;
+        path.metadata().is_ok_and(|m| m.permissions().mode() & 0o111 != 0)
+    };
+    #[cfg(windows)]
+    let executable = true;
+    // See `fill_in`.
+    let name = if cfg!(windows) { name } else { name.replace('%', "%%") };
+    Some(match Os::CURRENT {
+        Os::Mac if path.extension().is_some_and(|e| e == "app") => format!("open -a {name}"),
+        _ if executable => name,
+        Os::Mac => format!("open {name}"),
+        _ => format!("xdg-open {name}"),
+    })
 }
 
 /// A file name as one harmless word for [`shell`]. `None` when `cmd` has no
@@ -312,6 +501,97 @@ fn split_command(s: &str) -> Vec<String> {
 
 #[cfg(test)]
 mod tests {
+    use super::{Files, Missing, fill_in, program_of};
+    use std::path::Path;
+
+    #[cfg(unix)]
+    fn files() -> Files {
+        Files {
+            here: Some("/a b".into()),
+            there: Some("/c".into()),
+            current: Some("/a b/x y.txt".into()),
+            marked: vec!["/a b/-r".into(), "/a b/$(z)'\".txt".into()],
+        }
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn files_in_commands_of_buttons() {
+        use std::ffi::OsString;
+        let fill = |line: &str| fill_in(line, &files(), Path::new("/a b"), false);
+        let v = |s: &str| s.replace('#', "UC_FILE_");
+        for (line, command, values) in [
+            ("gimp %N", r#"gimp "$#0""#, &["x y.txt"] as &[&str]),
+            ("x --a=\"%N\"", "x --a=\"\"\"$#0\"\"\"", &["x y.txt"]),
+            ("x '%P%N' %T", r#"x ''"$#0"'' "$#1""#, &["/a b/x y.txt", "/c"]),
+            ("x %T%N", r#"x "$#0""#, &["/c/x y.txt"]),
+            ("x %P/z", r#"x "$#0"/z"#, &["/a b"]),
+            // Not an option, and not a command.
+            ("rm %S", r#"rm "$#0" "$#1""#, &["./-r", "$(z)'\".txt"]),
+            (r#"x \"%N"#, r#"x \""$#0""#, &["x y.txt"]),
+            ("date +%Y %PATH% 100%% %n", "date +%Y %PATH% 100% %n", &[]),
+        ] {
+            let values = values.iter().map(OsString::from).collect::<Vec<_>>();
+            assert_eq!(fill(line), Ok((v(command), values)), "{line}");
+        }
+        let elsewhere = fill_in("x %N", &files(), Path::new("/"), false).unwrap();
+        assert_eq!(elsewhere.1, ["/a b/x y.txt"]);
+        let none = Files::default();
+        assert_eq!(fill_in("x %S", &none, Path::new("/"), false), Err(Missing::Place));
+        let empty = Files { here: Some("/".into()), ..Files::default() };
+        assert_eq!(fill_in("x %N", &empty, Path::new("/"), false), Err(Missing::File));
+        assert!(fill_in("ls", &none, Path::new("/"), false).is_ok());
+    }
+
+    #[test]
+    fn files_in_commands_of_windows() {
+        let f = Files {
+            here: Some("d".into()),
+            current: Some("d/a & b".into()),
+            marked: vec!["d/a & b".into(), "d/c".into()],
+            ..Files::default()
+        };
+        let fill = |line: &str| fill_in(line, &f, Path::new("d"), true).map(|(line, _)| line);
+        assert_eq!(fill("x.exe %N").unwrap(), r#"x.exe "a & b""#);
+        assert_eq!(fill(r#""C:\p f\x.exe" "%S""#).unwrap(), r#""C:\p f\x.exe" "a & b" "c""#);
+        assert_eq!(fill("%SystemRoot%\\x %S").unwrap(), r#"%SystemRoot%\x "a & b" c"#);
+        let odd = Files { current: Some("d/%A%".into()), ..Files::default() };
+        assert_eq!(fill_in("x \"%N\"", &odd, Path::new("d"), true), Err(Missing::Name));
+        assert_eq!(fill_in("x %N", &odd, Path::new("d"), true).unwrap().0, r#"x ""^%"A"^%"""#);
+    }
+
+    /// The shell itself must agree.
+    #[test]
+    #[cfg(unix)]
+    fn names_never_become_commands() {
+        let line = r#"printf '%%s\n' %S "%S" '%S' "a$(printf "%S")b""#;
+        let (line, values) = fill_in(line, &files(), Path::new("/a b"), false).unwrap();
+        for shell in ["sh", "bash", "zsh", "fish"] {
+            let mut c = std::process::Command::new(shell);
+            c.args(["-c", &line]);
+            c.envs(values.iter().enumerate().map(|(i, v)| (super::variable(i), v)));
+            let Ok(out) = c.output() else { continue };
+            let text = String::from_utf8(out.stdout).unwrap();
+            let lines: Vec<_> = text.lines().take(6).collect();
+            assert_eq!(lines, ["./-r", "$(z)'\".txt"].repeat(3), "{shell} {line}");
+            assert!(!String::from_utf8_lossy(&out.stderr).contains("not found"), "{shell}");
+        }
+    }
+
+    #[test]
+    fn programs_of_commands() {
+        for (line, program) in [
+            ("gimp %S", "gimp"),
+            ("'/a b/c' x", "/a b/c"),
+            (r#""C:\a b\c.exe""#, r"C:\a b\c.exe"),
+            ("open -a '/A B.app' %S", "/A B.app"),
+            ("open x", "open"),
+            ("", ""),
+        ] {
+            assert_eq!(program_of(line), program);
+        }
+    }
+
     #[test]
     fn command_splitting() {
         assert_eq!(super::split_command("\"/a b/code\"  --wait"), ["/a b/code", "--wait"]);

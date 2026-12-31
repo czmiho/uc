@@ -252,7 +252,7 @@
 <p>{{key:make-dir}} pede um nome. <code>2026/spring</code> cria um diretório dentro de outro; <code>draft|final</code>, dois lado a lado.</p>
 <p>{{key:new-file}} cria um arquivo de texto vazio e o abre no editor. <b>{{cmd-create-link|plain}}</b> cria um <span data-os="linux mac">link simbólico</span><span data-os="windows">atalho</span> no outro painel.</p>
 <h3 id="trash">{{cmd-delete}}</h3>
-<p>{{key:delete}} move os arquivos para a <span data-os="linux mac">lixeira</span><span data-os="windows">Lixeira</span>. {{key:delete-permanent}} os exclui para sempre. Nos dois casos há uma pergunta antes, a menos que você desative <b>{{confirm-delete}}</b> nas configurações. Excluir um link nunca toca naquilo a que ele leva. Se houver outro disco conectado dentro de um diretório que você exclui definitivamente, o programa pergunta antes de excluir o conteúdo dele.</p>
+<p>{{key:delete}} move os arquivos para a <span data-os="linux mac">lixeira</span><span data-os="windows">Lixeira</span>. {{key:delete-permanent}} os exclui para sempre. Se haverá uma pergunta antes é definido por <b>{{confirm-delete|plain}}</b> nas configurações. Excluir um link nunca toca naquilo a que ele leva. Se houver outro disco conectado dentro de um diretório que você exclui definitivamente, o programa pergunta antes de excluir o conteúdo dele.</p>
 <p><b>{{menu-commands}} › {{cmd-trash-can|plain}}</b> <span data-os="linux windows">mostra o que foi excluído. <b>{{trash-restore}}</b> devolve os arquivos escolhidos ao lugar de origem, mas nunca por cima de algo que esteja lá agora.</span><span data-os="mac">abre a lixeira no Finder, onde os arquivos podem ser devolvidos.</span></p>
 <aside class="warn"><p>Servidores e arquivos compactados não têm lixeira, então ali {{key:delete}} exclui permanentemente. <span data-os="windows">Compartilhamentos de rede e discos removíveis, como pen drives, também não têm. Nesses casos o programa sempre pergunta, mesmo com a confirmação desativada.</span> A caixa de diálogo diz qual das duas coisas vai acontecer.</p></aside>
 </section>
@@ -335,7 +335,7 @@
 <section id="view">
 <h2>Ver, editar e comparar arquivos</h2>
 <h3 id="viewer">{{cmd-view}}</h3>
-<p>{{key:view}} mostra um arquivo sem abrir outro programa. Só é lido o que está na tela, por isso um log de muitos gigabytes abre tão rápido quanto uma nota curta. Em um diretório, {{key:view}} calcula o tamanho dele.</p>
+<p>{{key:view}} mostra um arquivo sem abrir outro programa. Só é lido o que está na tela, por isso um log de muitos gigabytes abre tão rápido quanto uma nota curta. Em um diretório, {{key:view}} calcula o tamanho dele. {{key:view-external}} o abre em outro programa.</p>
 <table>
 <thead><tr><th>Tecla</th><th>No visualizador</th></tr></thead>
 <tbody>
@@ -657,11 +657,16 @@
 <p>{{key:settings}} abre as configurações. <b>{{apply}}</b> salva as alterações e deixa a janela aberta para você ver o efeito.</p>
 
 <h3 id="settings-look">{{page-look}}</h3>
-<p><b>{{language|plain}}</b> e <b>{{theme|plain}}</b> podem seguir o sistema. {{cmd-toggle-theme}} é também um botão da barra de ferramentas. Aqui você escolhe ainda a fonte das listas de arquivos e o tamanho dela, e quais barras a janela mostra.</p>
+<p><b>{{language|plain}}</b> e <b>{{theme|plain}}</b> podem seguir o sistema. {{cmd-toggle-theme}} é também um botão da barra de ferramentas. Aqui você escolhe ainda a fonte das listas de arquivos e o tamanho dela, e quais barras a janela mostra. Em <b>{{list-colors}}</b> você pode escolher suas próprias cores, separadamente para o tema claro e o escuro.</p>
 <p>O programa vem com catorze idiomas. A maioria das traduções ainda precisa ser revisada por falantes nativos.</p>
 
+<h3 id="toolbar">{{bar-tools}}</h3>
+<p>Clique na barra de ferramentas com o botão direito e escolha <b>{{cmd-tool-bar|plain}}</b>. À esquerda estão os comandos que podem ter um botão e à direita os que têm um agora. Você pode mudar a ordem, pôr linhas entre eles e escolher o tamanho das imagens. O botão direito sobre um botão também permite removê-lo na hora. Quando não cabem todos, a roda do mouse os desloca.</p>
+<p><b>{{tool-program}}</b> adiciona um botão para um programa ou uma pasta sua. {{tool-help}} Escreva os sinais sem aspas; os nomes com espaços são tratados sozinhos. O mais rápido é arrastar um programa, um arquivo ou uma pasta de um painel para a barra.</p>
+
 <h3 id="settings-files">{{page-files}}</h3>
-<p>Os ícones, a forma de escrever tamanhos e datas, e se os arquivos ocultos são mostrados. Em <b>{{type-colors}}</b> você dá uma cor a tipos de arquivo, por exemplo a todos os <code>*.zip; *.7z</code>. A primeira máscara que corresponder decide, então coloque as especiais no topo.</p>
+<p>Os ícones, a forma de escrever tamanhos e datas, e se os arquivos ocultos são mostrados. Quando os algarismos não cabem na coluna, o tamanho aparece com unidades, por exemplo <code>1.2 MB</code>. Em <b>{{type-colors}}</b> você dá uma cor a tipos de arquivo, por exemplo a todos os <code>*.zip; *.7z</code>. A primeira máscara que corresponder decide, então coloque as especiais no topo.</p>
+<p>Arquivos que correspondem a uma máscara em <b>{{ignore-files|plain}}</b> não aparecem nem quando os ocultos são mostrados. As pastas podem ser diferenciadas por colchetes ou uma barra, e os nomes podem ser ordenados sinal por sinal em vez de pelo valor dos números.</p>
 
 <h3 id="settings-control">{{page-control}}</h3>
 <p><b>{{key-profile|plain}}</b>: há dois conjuntos. O padrão é <b>Total Commander</b>. <b>{{profile-native}}</b> troca os seguintes pelos que outros programas usam:</p>
@@ -679,6 +684,7 @@
 </tbody>
 </table>
 <p>Para definir <strong>o seu próprio atalho</strong>, encontre o comando na lista, pressione <b>{{change}}</b> e depois as novas teclas. Elas substituem todos os atalhos que o comando tinha. Se eram de outro comando, o programa diz qual as perdeu. <b>{{reset}}</b> volta aos originais. Essas alterações valem imediatamente.</p>
+<p><b>{{quick-keys|plain}}</b> pode esperar por <kbd data-os="linux windows">Alt</kbd><kbd data-os="mac">⌥</kbd> junto com uma letra; letras sozinhas iniciam então um comando na linha de comando. Com <b>{{single-click}}</b>, a marcação com o mouse não muda.</p>
 <div data-os="mac">
 <p>No Mac, os atalhos usam <kbd>⌘</kbd> onde os outros sistemas têm Ctrl; <b>{{strict-ctrl}}</b> muda isso. {{mac-function-keys}}</p>
 </div>
@@ -687,8 +693,18 @@
 <ul>
 <li><b>{{editor|plain}}</b> e <b>{{terminal-program|plain}}</b>: um comando, com seus parâmetros. Um caminho com espaços vai entre aspas.<span data-os="linux"> Editores que rodam em um terminal, como <code>vim</code> ou <code>nano</code>, recebem um.</span></li>
 <li><b>{{on-conflict|plain}}</b> e <b>{{verify-copy}}</b> definem o que a caixa de diálogo de cópia sugere.</li>
-<li><b>{{confirm-delete}}</b>: perguntar antes de excluir.</li>
-<li><b>{{advanced}}</b>: a clonagem, o tamanho do buffer e a cópia sem passar pelo cache do sistema. Os valores padrão são bons; mude-os só se for medir a diferença.</li>
+<li><b>{{viewer|plain}}</b>: o programa que {{key:view-external}} inicia.</li>
+<li><b>{{archives-as-dirs}}</b>: se estiver desativado, {{key1:open}} abre os arquivos compactados no programa deles. {{key:package-contents}} continua entrando.</li>
+<li><b>{{confirm-delete|plain}}</b>: sempre, só para pastas ou nunca. Sem <b>{{f8-to-trash}}</b>, {{key:delete}} também exclui para sempre.</li>
+</ul>
+
+<h3 id="settings-system">{{page-system}}</h3>
+<ul>
+<li><b>{{use-clone}}</b>: desative se cada cópia deve mesmo ser gravada uma segunda vez, por exemplo como proteção contra pontos danificados do disco.</li>
+<li data-os="linux mac"><b>{{copy-extended}}</b>: <span data-os="linux">As listas de acesso (ACL) são mantidas mesmo sem esta opção.</span><span data-os="mac">A marca dos arquivos baixados da internet é mantida mesmo sem esta opção.</span></li>
+<li data-os="linux"><b>{{flush-removable}}</b>: a cópia demora mais, mas depois nenhum dado fica esperando na memória. Ainda assim, ejete o disco antes de desconectá-lo.</li>
+<li><b>{{ignore-hour}}</b>: vale para substituir arquivos mais antigos e para sincronizar.</li>
+<li><b>{{large-files}}</b>: os valores padrão são bons; mude-os só se medir a diferença.</li>
 </ul>
 
 <h3 id="settings-history">{{page-history}}</h3>
@@ -764,6 +780,7 @@
 <thead><tr><th>Comando</th><th>Atalho</th></tr></thead>
 <tbody>
 <tr><td>{{cmd-view}}</td><td>{{key:view}}</td></tr>
+<tr><td>{{cmd-view-external}}</td><td>{{key:view-external}}</td></tr>
 <tr><td>{{cmd-edit}}</td><td>{{key:edit}}</td></tr>
 <tr><td>{{cmd-new-file}}</td><td>{{key:new-file}}</td></tr>
 <tr><td>{{cmd-copy}}</td><td>{{key:copy}}</td></tr>
@@ -890,6 +907,7 @@
 <thead><tr><th>Comando</th><th>Atalho</th></tr></thead>
 <tbody>
 <tr><td>{{cmd-settings|plain}}</td><td>{{key:settings}}</td></tr>
+<tr><td>{{cmd-tool-bar|plain}}</td><td>{{key:tool-bar}}</td></tr>
 <tr><td>{{cmd-toggle-theme}}</td><td>{{key:toggle-theme}}</td></tr>
 <tr><td>{{cmd-manual}}</td><td>{{key:manual}}</td></tr>
 <tr><td>{{cmd-help}}</td><td>{{key:help}}</td></tr>
@@ -903,8 +921,8 @@
 <h2>Para quem vem do Total Commander</h2>
 <p>Os dois painéis, as teclas de função, as máscaras, os códigos para renomear vários arquivos e o jeito de marcar são como você conhece. Seus servidores e diretórios favoritos podem ser <a href="#import">importados</a>. O que é diferente:</p>
 <ul>
-<li><strong>Plugins</strong> não funcionam. Muito daquilo para que eles são instalados já está incluído: SFTP, WebDAV, S3, 7z e somas de verificação.</li>
-<li>Não há <strong>barra de botões editável</strong>, nem menu do usuário, nem colunas personalizadas.</li>
+<li>Dos <strong>plugins</strong>, só funcionam os de arquivos compactados (WCX). Muito daquilo para que eles são instalados já está incluído: SFTP, WebDAV, S3, 7z e somas de verificação.</li>
+<li>Há <strong>uma só barra de botões</strong>, e não há menu do usuário nem colunas personalizadas.</li>
 <li>Arquivos RAR só podem ser lidos. ZIP, 7z e tar podem ser alterados.</li>
 <li>{{key:edit-path}} edita o caminho. O espaço que os arquivos ocupam é mostrado por <b>{{cmd-occupied-space|plain}}</b>, ou por {{key:toggle-select-size}} em um diretório.</li>
 <li>A linha de comando não mostra a saída; {{key:terminal}} abre um terminal.</li>

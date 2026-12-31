@@ -252,7 +252,7 @@
 <p>{{key:make-dir}} pide un nombre. <code>2026/spring</code> crea un directorio dentro de otro; <code>draft|final</code>, dos contiguos.</p>
 <p>{{key:new-file}} crea un archivo de texto vacío y lo abre en el editor. <b>{{cmd-create-link|plain}}</b> crea un <span data-os="linux mac">enlace simbólico</span><span data-os="windows">acceso directo</span> en el otro panel.</p>
 <h3 id="trash">{{cmd-delete}}</h3>
-<p>{{key:delete}} mueve los archivos a la <span data-os="linux mac">papelera</span><span data-os="windows">Papelera de reciclaje</span>. {{key:delete-permanent}} los elimina para siempre. En ambos casos se pregunta antes, salvo que desactive <b>{{confirm-delete}}</b> en la configuración. Eliminar un enlace nunca toca aquello a lo que lleva. Si dentro de un directorio que elimina definitivamente hay otro disco conectado, el programa pregunta antes de borrar su contenido.</p>
+<p>{{key:delete}} mueve los archivos a la <span data-os="linux mac">papelera</span><span data-os="windows">Papelera de reciclaje</span>. {{key:delete-permanent}} los elimina para siempre. Si se pregunta antes o no lo decide <b>{{confirm-delete|plain}}</b> en la configuración. Eliminar un enlace nunca toca aquello a lo que lleva. Si dentro de un directorio que elimina definitivamente hay otro disco conectado, el programa pregunta antes de borrar su contenido.</p>
 <p><b>{{menu-commands}} › {{cmd-trash-can|plain}}</b> <span data-os="linux windows">muestra lo que se ha eliminado. <b>{{trash-restore}}</b> devuelve los archivos elegidos a su lugar, pero nunca encima de algo que haya ahora allí.</span><span data-os="mac">abre la papelera en el Finder, donde se pueden recuperar los archivos.</span></p>
 <aside class="warn"><p>Los servidores y los archivos comprimidos no tienen papelera, así que allí {{key:delete}} elimina definitivamente. <span data-os="windows">Tampoco la tienen los recursos de red ni los discos extraíbles, como las memorias USB. Con ellos el programa pregunta siempre, aunque la confirmación esté desactivada.</span> El diálogo dice cuál de las dos cosas va a ocurrir.</p></aside>
 </section>
@@ -335,7 +335,7 @@
 <section id="view">
 <h2>Ver, editar y comparar archivos</h2>
 <h3 id="viewer">{{cmd-view}}</h3>
-<p>{{key:view}} muestra un archivo sin abrir otro programa. Solo se lee lo que cabe en la pantalla, por lo que un registro de muchos gigabytes se abre tan rápido como una nota breve. En un directorio, {{key:view}} calcula su tamaño.</p>
+<p>{{key:view}} muestra un archivo sin abrir otro programa. Solo se lee lo que cabe en la pantalla, por lo que un registro de muchos gigabytes se abre tan rápido como una nota breve. En un directorio, {{key:view}} calcula su tamaño. {{key:view-external}} lo abre en otro programa.</p>
 <table>
 <thead><tr><th>Tecla</th><th>En el visor</th></tr></thead>
 <tbody>
@@ -657,11 +657,16 @@
 <p>{{key:settings}} abre la configuración. <b>{{apply}}</b> guarda los cambios y deja la ventana abierta para que vea el efecto.</p>
 
 <h3 id="settings-look">{{page-look}}</h3>
-<p><b>{{language|plain}}</b> y <b>{{theme|plain}}</b> pueden seguir al sistema. {{cmd-toggle-theme}} es también un botón de la barra de herramientas. Aquí se eligen además la fuente de las listas de archivos y su tamaño, y qué barras muestra la ventana.</p>
+<p><b>{{language|plain}}</b> y <b>{{theme|plain}}</b> pueden seguir al sistema. {{cmd-toggle-theme}} es también un botón de la barra de herramientas. Aquí se eligen además la fuente de las listas de archivos y su tamaño, y qué barras muestra la ventana. En <b>{{list-colors}}</b> puede elegir sus propios colores, por separado para el tema claro y el oscuro.</p>
 <p>El programa incluye catorce idiomas. La mayoría de las traducciones aún tiene que revisarlas alguien que hable el idioma como lengua materna.</p>
 
+<h3 id="toolbar">{{bar-tools}}</h3>
+<p>Haga clic en la barra de herramientas con el botón derecho y elija <b>{{cmd-tool-bar|plain}}</b>. A la izquierda están las órdenes que pueden tener un botón y a la derecha las que lo tienen ahora. Puede cambiar su orden, poner líneas entre ellas y elegir el tamaño de las imágenes. El botón derecho sobre un botón también permite quitarlo al momento. Si no caben todos, la rueda del ratón los desplaza.</p>
+<p><b>{{tool-program}}</b> añade un botón para un programa o un directorio propio. {{tool-help}} Escriba los signos sin comillas; los nombres con espacios se tratan solos. Lo más rápido es arrastrar un programa, un archivo o un directorio desde un panel a la barra.</p>
+
 <h3 id="settings-files">{{page-files}}</h3>
-<p>Los iconos, la forma de escribir tamaños y fechas, y si se muestran los archivos ocultos. En <b>{{type-colors}}</b> puede dar un color a los tipos de archivo, por ejemplo a todos los <code>*.zip; *.7z</code>. Decide la primera máscara que coincide, así que ponga delante los casos especiales.</p>
+<p>Los iconos, la forma de escribir tamaños y fechas, y si se muestran los archivos ocultos. Cuando las cifras no caben en la columna, el tamaño se muestra con unidades, por ejemplo <code>1.2 MB</code>. En <b>{{type-colors}}</b> puede dar un color a los tipos de archivo, por ejemplo a todos los <code>*.zip; *.7z</code>. Decide la primera máscara que coincide, así que ponga delante los casos especiales.</p>
+<p>Los archivos que coinciden con una máscara de <b>{{ignore-files|plain}}</b> no se ven ni siquiera cuando se muestran los ocultos. Los directorios se pueden distinguir con corchetes o una barra, y los nombres se pueden ordenar signo a signo en lugar de por el valor de los números.</p>
 
 <h3 id="settings-control">{{page-control}}</h3>
 <p><b>{{key-profile|plain}}</b>: hay dos juegos. El predeterminado es <b>Total Commander</b>. <b>{{profile-native}}</b> cambia los siguientes por los que usan otros programas:</p>
@@ -679,6 +684,7 @@
 </tbody>
 </table>
 <p>Para definir <strong>su propio atajo</strong>, busque el comando en la lista, pulse <b>{{change}}</b> y luego las teclas nuevas. Sustituyen a todos los atajos que tenía el comando. Si eran de otro comando, el programa le dice cuál las ha perdido. <b>{{reset}}</b> vuelve a los originales. Estos cambios valen de inmediato.</p>
+<p><b>{{quick-keys|plain}}</b> puede esperar a <kbd data-os="linux windows">Alt</kbd><kbd data-os="mac">⌥</kbd> junto con una letra; las letras solas empiezan entonces una orden en la línea de comandos. Con <b>{{single-click}}</b>, la forma de marcar con el ratón no cambia.</p>
 <div data-os="mac">
 <p>En un Mac, los atajos usan <kbd>⌘</kbd> donde otros sistemas tienen Ctrl; <b>{{strict-ctrl}}</b> cambia eso. {{mac-function-keys}}</p>
 </div>
@@ -687,8 +693,18 @@
 <ul>
 <li><b>{{editor|plain}}</b> y <b>{{terminal-program|plain}}</b>: un comando, con sus parámetros. Una ruta con espacios va entre comillas.<span data-os="linux"> Los editores que funcionan en un terminal, como <code>vim</code> o <code>nano</code>, reciben uno.</span></li>
 <li><b>{{on-conflict|plain}}</b> y <b>{{verify-copy}}</b> establecen lo que propone el diálogo de copia.</li>
-<li><b>{{confirm-delete}}</b>: preguntar antes de eliminar.</li>
-<li><b>{{advanced}}</b>: la clonación, el tamaño del búfer y la copia sin pasar por la caché del sistema. Los valores predeterminados son buenos; cámbielos solo si mide la diferencia.</li>
+<li><b>{{viewer|plain}}</b>: el programa que inicia {{key:view-external}}.</li>
+<li><b>{{archives-as-dirs}}</b>: si está desactivado, {{key1:open}} abre los archivos comprimidos en su propio programa. {{key:package-contents}} sigue entrando en ellos.</li>
+<li><b>{{confirm-delete|plain}}</b>: siempre, solo para directorios o nunca. Sin <b>{{f8-to-trash}}</b>, {{key:delete}} también elimina para siempre.</li>
+</ul>
+
+<h3 id="settings-system">{{page-system}}</h3>
+<ul>
+<li><b>{{use-clone}}</b>: desactívelo si cada copia debe guardarse de verdad por segunda vez, por ejemplo como protección contra zonas dañadas del disco.</li>
+<li data-os="linux mac"><b>{{copy-extended}}</b>: <span data-os="linux">Las listas de acceso (ACL) se conservan también sin esta opción.</span><span data-os="mac">La marca de los archivos descargados de internet se conserva también sin esta opción.</span></li>
+<li data-os="linux"><b>{{flush-removable}}</b>: la copia tarda más, pero al terminar no quedan datos esperando en la memoria. Aun así, expulse el disco antes de desconectarlo.</li>
+<li><b>{{ignore-hour}}</b>: se aplica al reemplazar archivos más antiguos y al sincronizar.</li>
+<li><b>{{large-files}}</b>: los valores predeterminados son buenos; cámbielos solo si mide la diferencia.</li>
 </ul>
 
 <h3 id="settings-history">{{page-history}}</h3>
@@ -764,6 +780,7 @@
 <thead><tr><th>Comando</th><th>Atajo</th></tr></thead>
 <tbody>
 <tr><td>{{cmd-view}}</td><td>{{key:view}}</td></tr>
+<tr><td>{{cmd-view-external}}</td><td>{{key:view-external}}</td></tr>
 <tr><td>{{cmd-edit}}</td><td>{{key:edit}}</td></tr>
 <tr><td>{{cmd-new-file}}</td><td>{{key:new-file}}</td></tr>
 <tr><td>{{cmd-copy}}</td><td>{{key:copy}}</td></tr>
@@ -890,6 +907,7 @@
 <thead><tr><th>Comando</th><th>Atajo</th></tr></thead>
 <tbody>
 <tr><td>{{cmd-settings|plain}}</td><td>{{key:settings}}</td></tr>
+<tr><td>{{cmd-tool-bar|plain}}</td><td>{{key:tool-bar}}</td></tr>
 <tr><td>{{cmd-toggle-theme}}</td><td>{{key:toggle-theme}}</td></tr>
 <tr><td>{{cmd-manual}}</td><td>{{key:manual}}</td></tr>
 <tr><td>{{cmd-help}}</td><td>{{key:help}}</td></tr>
@@ -903,8 +921,8 @@
 <h2>Si viene de Total Commander</h2>
 <p>Los dos paneles, las teclas de función, las máscaras, los códigos para renombrar varios archivos y la forma de marcar son como usted los conoce. Sus servidores y directorios favoritos se pueden <a href="#import">importar</a>. Esto es distinto:</p>
 <ul>
-<li><strong>Los complementos (plugins)</strong> no funcionan. Mucho de aquello para lo que se instalan está incluido: SFTP, WebDAV, S3, 7z y sumas de verificación.</li>
-<li>No hay <strong>barra de botones modificable</strong>, ni menú de usuario, ni columnas personalizadas.</li>
+<li>De los <strong>complementos (plugins)</strong> solo funcionan los de archivos comprimidos (WCX). Mucho de aquello para lo que se instalan está incluido: SFTP, WebDAV, S3, 7z y sumas de verificación.</li>
+<li>Hay <strong>una sola barra de botones</strong>, y no hay menú de usuario ni columnas personalizadas.</li>
 <li>Los archivos RAR solo se pueden leer. ZIP, 7z y tar se pueden modificar.</li>
 <li>{{key:edit-path}} edita la ruta. El espacio que ocupan los archivos lo muestra <b>{{cmd-occupied-space|plain}}</b>, o {{key:toggle-select-size}} sobre un directorio.</li>
 <li>La línea de comandos no muestra la salida; {{key:terminal}} abre un terminal.</li>

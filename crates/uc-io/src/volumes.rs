@@ -159,6 +159,18 @@ pub fn find<'a>(all: &'a [Volume], path: &Path) -> Option<&'a Volume> {
     all.iter().filter(|v| path.starts_with(&v.path)).max_by_key(|v| v.path.as_os_str().len())
 }
 
+/// What was copied to a disk that may be pulled out is really there afterwards.
+/// Only Linux keeps gigabytes of it in memory.
+pub fn flush_removable(path: &Path) -> io::Result<()> {
+    #[cfg(target_os = "linux")]
+    return platform::flush_removable(path);
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = path;
+        Ok(())
+    }
+}
+
 /// Runs a program of the system; what it complains about becomes the error.
 #[cfg(unix)]
 pub(crate) fn run(program: &str, args: &[&std::ffi::OsStr]) -> io::Result<()> {

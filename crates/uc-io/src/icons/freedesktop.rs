@@ -11,9 +11,6 @@ use std::{
 };
 use uc_core::{FileEntry, VfsPath};
 
-/// Logical size of the icons in the panels.
-const SIZE: i32 = 16;
-
 pub struct Source {
     types: Types,
     /// The chosen theme, then those it inherits from.
@@ -143,11 +140,11 @@ fn variant(name: &str, dark: bool, exists: impl Fn(&str) -> bool) -> String {
 
 impl Theme {
     /// Also returns the names of the inherited themes.
-    fn read(name: &str, bases: &[PathBuf]) -> Option<(Self, Vec<String>)> {
+    fn read(name: &str, bases: &[PathBuf], size: i32) -> Option<(Self, Vec<String>)> {
         let roots: Vec<PathBuf> =
             bases.iter().map(|b| b.join(name)).filter(|d| d.is_dir()).collect();
         let text = roots.iter().find_map(|r| fs::read_to_string(r.join("index.theme")).ok())?;
-        let (parents, dirs) = parse_theme(&text);
+        let (parents, dirs) = parse_theme(&text, size);
         let dirs = dirs.iter().flat_map(|d| roots.iter().map(move |r| r.join(d)));
         Some((Self { dirs: dirs.filter(|d| d.is_dir()).collect() }, parents))
     }
@@ -164,7 +161,7 @@ fn find_in(dirs: &[PathBuf], name: &str) -> Option<PathBuf> {
 }
 
 /// Inherited themes and the directories ordered by how well their size fits.
-fn parse_theme(text: &str) -> (Vec<String>, Vec<String>) {
+fn parse_theme(text: &str, wanted: i32) -> (Vec<String>, Vec<String>) {
     #[derive(Default)]
     struct Dir {
         kind: String,
@@ -198,10 +195,10 @@ fn parse_theme(text: &str) -> (Vec<String>, Vec<String>) {
             _ => (size - n("Threshold", 2), size + n("Threshold", 2)),
         };
         // Making a bigger picture smaller looks better than the other way.
-        let off = if SIZE < min {
-            min - SIZE
-        } else if SIZE > max {
-            (SIZE - max) * 100
+        let off = if wanted < min {
+            min - wanted
+        } else if wanted > max {
+            (wanted - max) * 100
         } else {
             0
         };
@@ -347,7 +344,7 @@ fn special_dirs() -> HashMap<PathBuf, &'static str> {
 }
 
 impl Source {
-    pub fn load(dark: bool) -> Self {
+    pub fn load(dark: bool, size: u32) -> Self {
         let data = data_dirs();
         let mut bases = vec![home().join(".icons")];
         bases.extend(data.iter().map(|d| d.join("icons")));
@@ -368,7 +365,7 @@ impl Source {
             if name == "hicolor" && !last.is_empty() || !seen.insert(name.clone()) {
                 continue;
             }
-            if let Some((theme, parents)) = Theme::read(&name, &bases) {
+            if let Some((theme, parents)) = Theme::read(&name, &bases, size as i32) {
                 themes.push(theme);
                 waiting.splice(0..0, parents);
             }
@@ -410,6 +407,14 @@ impl Source {
                     VolumeKind::Home => &["user-home", "folder-home"],
                 };
                 names.iter().chain(&["drive-harddisk"]).map(|n| n.to_string()).collect()
+            }
+            Kind::Program(p) => {
+                // Usually they have the same name.
+                let name = Path::new(&**p).file_name()?.to_string_lossy().into_owned();
+                if self.find(&name).is_none() {
+                    return find_in(&self.loose, &name).map(Picture::File);
+                }
+                vec![name]
             }
             Kind::Own(p) => match self.special.get(p) {
                 Some(icon) => vec![icon.to_string(), "folder".into()],
@@ -489,6 +494,7 @@ mod tests {
              ScaledDirectories=a/16@2x\n[a/64]\nSize=64\nType=Fixed\n[a/22]\nSize=22\nType=Fixed\n\
              [a/16]\nSize=16\nType=Fixed\n[a/16@2x]\nSize=16\nScale=2\nType=Fixed\n\
              [a/12]\nSize=12\nType=Fixed\n[s]\nSize=64\nMinSize=20\nMaxSize=256\nType=Scalable\n",
+            16,
         );
         assert_eq!(parents, ["breeze", "hicolor"]);
         assert_eq!(dirs, ["a/16", "a/16@2x", "s", "a/22", "a/64", "a/12"]);
@@ -515,7 +521,7 @@ mod tests {
         {
             return eprintln!("skipped: no icon theme");
         }
-        let s = Source::load(false);
+        let s = Source::load(false, 16);
         if s.themes.len() < 2 {
             return eprintln!("skipped: only hicolor");
         }

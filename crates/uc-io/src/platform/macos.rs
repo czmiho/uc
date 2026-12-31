@@ -12,7 +12,7 @@ use rustix::{
 };
 use std::{
     borrow::Cow,
-    ffi::{CString, OsString},
+    ffi::{CString, OsStr, OsString},
     fs::{File, Metadata},
     io,
     os::{
@@ -126,9 +126,21 @@ fn copyfile(src: &Path, dst: &Path, what: libc::copyfile_flags_t) -> io::Result<
 
 /// Finder tags, comments, resource forks of any size, the quarantine of
 /// downloaded files.
-pub fn copy_extended(src: &Path, dst: &Path, warnings: &mut Vec<String>) {
+/// Unless `all`, only the mark that makes macOS check a file from the internet,
+/// and the second half of old files. Clones have everything already.
+pub fn copy_extended(src: &Path, dst: &Path, all: bool, warnings: &mut Vec<String>) {
+    const KEPT: [&[u8]; 2] = [b"com.apple.quarantine", b"com.apple.ResourceFork"];
     if let Err(e) = copyfile(src, dst, libc::COPYFILE_XATTR) {
         warnings.push(format!("extended attributes not copied: {e}"));
+    }
+    if all {
+        return;
+    }
+    let mut names = vec![0u8; 64 * 1024];
+    let n = rfs::llistxattr(dst, &mut names[..]).unwrap_or(0);
+    for name in names[..n].split(|b| *b == 0).filter(|n| !n.is_empty() && !KEPT.contains(n)) {
+        // Some belong to the system and stay.
+        let _ = rfs::lremovexattr(dst, OsStr::from_bytes(name));
     }
 }
 

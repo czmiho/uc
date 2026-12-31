@@ -252,7 +252,7 @@
 <p>{{key:make-dir}} pyta o nazwę. <code>2026/spring</code> tworzy jeden katalog w drugim, <code>draft|final</code> tworzy dwa obok siebie.</p>
 <p>{{key:new-file}} tworzy pusty plik tekstowy i otwiera go w edytorze. <b>{{cmd-create-link|plain}}</b> tworzy w drugim panelu <span data-os="linux mac">dowiązanie symboliczne</span><span data-os="windows">skrót</span>.</p>
 <h3 id="trash">{{cmd-delete}}</h3>
-<p>{{key:delete}} przenosi pliki do <span data-os="linux mac">kosza</span><span data-os="windows">Kosza</span>. {{key:delete-permanent}} usuwa je na zawsze. W obu przypadkach program najpierw pyta, chyba że wyłączysz w ustawieniach opcję <b>{{confirm-delete}}</b>. Usunięcie dowiązania nigdy nie narusza tego, do czego ono prowadzi. Jeśli w trwale usuwanym katalogu podłączony jest inny dysk, program zapyta, zanim usunie jego zawartość.</p>
+<p>{{key:delete}} przenosi pliki do <span data-os="linux mac">kosza</span><span data-os="windows">Kosza</span>. {{key:delete-permanent}} usuwa je na zawsze. O tym, czy program najpierw pyta, decyduje w ustawieniach opcja <b>{{confirm-delete|plain}}</b>. Usunięcie dowiązania nigdy nie narusza tego, do czego ono prowadzi. Jeśli w trwale usuwanym katalogu podłączony jest inny dysk, program zapyta, zanim usunie jego zawartość.</p>
 <p><b>{{menu-commands}} › {{cmd-trash-can|plain}}</b> <span data-os="linux windows">pokazuje, co zostało usunięte. <b>{{trash-restore}}</b> odkłada wybrane pliki tam, gdzie były, ale nigdy nie zastępuje tego, co jest tam teraz.</span><span data-os="mac">otwiera kosz w Finderze, gdzie pliki można odłożyć na miejsce.</span></p>
 <aside class="warn"><p>Serwery i archiwa nie mają kosza, więc {{key:delete}} usuwa tam trwale. <span data-os="windows">Nie mają go też udziały sieciowe i dyski wymienne, takie jak pamięci USB. W ich przypadku program pyta zawsze, nawet przy wyłączonym potwierdzaniu.</span> Okno mówi, która z tych dwóch rzeczy nastąpi.</p></aside>
 </section>
@@ -335,7 +335,7 @@
 <section id="view">
 <h2>Podgląd, edycja i porównywanie plików</h2>
 <h3 id="viewer">{{cmd-view}}</h3>
-<p>{{key:view}} pokazuje plik bez otwierania innego programu. Czyta tylko to, co jest na ekranie, więc dziennik o wielkości wielu gigabajtów otwiera się tak szybko jak krótka notatka. Na katalogu {{key:view}} oblicza jego rozmiar.</p>
+<p>{{key:view}} pokazuje plik bez otwierania innego programu. Czyta tylko to, co jest na ekranie, więc dziennik o wielkości wielu gigabajtów otwiera się tak szybko jak krótka notatka. Na katalogu {{key:view}} oblicza jego rozmiar. {{key:view-external}} otwiera go w innym programie.</p>
 <table>
 <thead><tr><th>Klawisz</th><th>W podglądzie</th></tr></thead>
 <tbody>
@@ -657,11 +657,16 @@
 <p>{{key:settings}} otwiera ustawienia. <b>{{apply}}</b> zapisuje zmiany i zostawia okno otwarte, aby było widać efekt.</p>
 
 <h3 id="settings-look">{{page-look}}</h3>
-<p><b>{{language|plain}}</b> i <b>{{theme|plain}}</b> mogą być takie jak w systemie. {{cmd-toggle-theme}} to także przycisk na pasku narzędzi. Tutaj wybierzesz też czcionkę list plików, jej rozmiar i paski widoczne w oknie.</p>
+<p><b>{{language|plain}}</b> i <b>{{theme|plain}}</b> mogą być takie jak w systemie. {{cmd-toggle-theme}} to także przycisk na pasku narzędzi. Tutaj wybierzesz też czcionkę list plików, jej rozmiar i paski widoczne w oknie. W części <b>{{list-colors}}</b> można wybrać własne kolory, osobno dla motywu jasnego i ciemnego.</p>
 <p>Program zawiera czternaście języków. Większość tłumaczeń musi jeszcze sprawdzić ktoś, dla kogo dany język jest ojczysty.</p>
 
+<h3 id="toolbar">{{bar-tools}}</h3>
+<p>Kliknij pasek narzędzi prawym przyciskiem i wybierz <b>{{cmd-tool-bar|plain}}</b>. Po lewej są polecenia, które mogą mieć przycisk, po prawej te, które go teraz mają. Można zmieniać ich kolejność, wstawiać między nie linie i wybrać rozmiar obrazków. Prawym przyciskiem na ikonie można ją też od razu usunąć. Gdy nie mieszczą się wszystkie, przesuwa je kółko myszy.</p>
+<p><b>{{tool-program}}</b> dodaje przycisk dla własnego programu lub katalogu. {{tool-help}} Znaki pisz bez cudzysłowów, nazwy ze spacjami są obsługiwane same. Najszybciej jest przeciągnąć program, plik lub katalog z panelu na pasek.</p>
+
 <h3 id="settings-files">{{page-files}}</h3>
-<p>Ikony, sposób zapisu rozmiarów i dat oraz to, czy pokazywać ukryte pliki. W części <b>{{type-colors}}</b> nadasz typom plików kolor, na przykład wszystkim <code>*.zip; *.7z</code>. Decyduje pierwsza pasująca maska, więc szczególne przypadki umieść na początku.</p>
+<p>Ikony, sposób zapisu rozmiarów i dat oraz to, czy pokazywać ukryte pliki. Gdy cyfry nie mieszczą się w kolumnie, rozmiar jest pokazywany z jednostką, na przykład <code>1.2 MB</code>. W części <b>{{type-colors}}</b> nadasz typom plików kolor, na przykład wszystkim <code>*.zip; *.7z</code>. Decyduje pierwsza pasująca maska, więc szczególne przypadki umieść na początku.</p>
+<p>Pliki pasujące do maski w polu <b>{{ignore-files|plain}}</b> nie są widoczne nawet wtedy, gdy pokazywane są pliki ukryte. Katalogi można wyróżnić nawiasami lub ukośnikiem, a nazwy sortować znak po znaku zamiast według wartości liczb.</p>
 
 <h3 id="settings-control">{{page-control}}</h3>
 <p><b>{{key-profile|plain}}</b> mają dwa zestawy. Domyślny to <b>Total Commander</b>. Zestaw <b>{{profile-native}}</b> zmienia następujące skróty na te, których używają inne programy:</p>
@@ -679,6 +684,7 @@
 </tbody>
 </table>
 <p>Aby ustawić <strong>własny skrót</strong>, znajdź polecenie na liście, naciśnij <b>{{change}}</b>, a potem nowe klawisze. Zastąpią one wszystkie skróty tego polecenia. Jeśli należały do innego polecenia, program powie, które je straciło. <b>{{reset}}</b> przywraca stan pierwotny. Te zmiany działają od razu.</p>
+<p><b>{{quick-keys|plain}}</b> może czekać na <kbd data-os="linux windows">Alt</kbd><kbd data-os="mac">⌥</kbd> razem z literą; same litery zaczynają wtedy polecenie w wierszu poleceń. Przy opcji <b>{{single-click}}</b> zaznaczanie myszą się nie zmienia.</p>
 <div data-os="mac">
 <p>Na Macu skróty używają <kbd>⌘</kbd> tam, gdzie inne systemy mają Ctrl; zmienia to opcja <b>{{strict-ctrl}}</b>. {{mac-function-keys}}</p>
 </div>
@@ -687,8 +693,18 @@
 <ul>
 <li><b>{{editor|plain}}</b> i <b>{{terminal-program|plain}}</b>: polecenie, razem z parametrami. Ścieżkę ze spacjami ujmij w cudzysłów.<span data-os="linux"> Edytory działające w terminalu, takie jak <code>vim</code> lub <code>nano</code>, otrzymają go.</span></li>
 <li><b>{{on-conflict|plain}}</b> i <b>{{verify-copy}}</b> określają, co zaproponuje okno kopiowania.</li>
-<li><b>{{confirm-delete}}</b>: pytaj przed usunięciem.</li>
-<li><b>{{advanced}}</b>: klonowanie, rozmiar bufora i kopiowanie z pominięciem pamięci podręcznej systemu. Wartości domyślne są dobre; zmieniaj je tylko wtedy, gdy zmierzysz różnicę.</li>
+<li><b>{{viewer|plain}}</b>: program, który uruchamia {{key:view-external}}.</li>
+<li><b>{{archives-as-dirs}}</b>: gdy opcja jest wyłączona, {{key1:open}} otwiera archiwum w jego programie. {{key:package-contents}} nadal wchodzi do środka.</li>
+<li><b>{{confirm-delete|plain}}</b>: zawsze, tylko dla katalogów albo nigdy. Bez opcji <b>{{f8-to-trash}}</b> także {{key:delete}} usuwa na zawsze.</li>
+</ul>
+
+<h3 id="settings-system">{{page-system}}</h3>
+<ul>
+<li><b>{{use-clone}}</b>: wyłącz tę opcję, jeśli każda kopia ma być naprawdę zapisana drugi raz, na przykład dla ochrony przed uszkodzonym miejscem na dysku.</li>
+<li data-os="linux mac"><b>{{copy-extended}}</b>: <span data-os="linux">Listy dostępu (ACL) są zachowywane także bez niej.</span><span data-os="mac">Oznaczenie plików pobranych z internetu jest zachowywane także bez niej.</span></li>
+<li data-os="linux"><b>{{flush-removable}}</b>: kopiowanie trwa dłużej, ale po jego zakończeniu żadne dane nie czekają już w pamięci. Mimo to wysuń dysk przed odłączeniem.</li>
+<li><b>{{ignore-hour}}</b>: dotyczy zastępowania starszych plików i synchronizacji.</li>
+<li><b>{{large-files}}</b>: wartości domyślne są dobre; zmieniaj je tylko wtedy, gdy zmierzysz różnicę.</li>
 </ul>
 
 <h3 id="settings-history">{{page-history}}</h3>
@@ -764,6 +780,7 @@
 <thead><tr><th>Polecenie</th><th>Skrót</th></tr></thead>
 <tbody>
 <tr><td>{{cmd-view}}</td><td>{{key:view}}</td></tr>
+<tr><td>{{cmd-view-external}}</td><td>{{key:view-external}}</td></tr>
 <tr><td>{{cmd-edit}}</td><td>{{key:edit}}</td></tr>
 <tr><td>{{cmd-new-file}}</td><td>{{key:new-file}}</td></tr>
 <tr><td>{{cmd-copy}}</td><td>{{key:copy}}</td></tr>
@@ -890,6 +907,7 @@
 <thead><tr><th>Polecenie</th><th>Skrót</th></tr></thead>
 <tbody>
 <tr><td>{{cmd-settings|plain}}</td><td>{{key:settings}}</td></tr>
+<tr><td>{{cmd-tool-bar|plain}}</td><td>{{key:tool-bar}}</td></tr>
 <tr><td>{{cmd-toggle-theme}}</td><td>{{key:toggle-theme}}</td></tr>
 <tr><td>{{cmd-manual}}</td><td>{{key:manual}}</td></tr>
 <tr><td>{{cmd-help}}</td><td>{{key:help}}</td></tr>
@@ -903,8 +921,8 @@
 <h2>Dla użytkowników programu Total Commander</h2>
 <p>Dwa panele, klawisze funkcyjne, maski, symbole zastępcze zbiorczej zmiany nazw i sposób zaznaczania są takie, do jakich przywykli użytkownicy Total Commandera. Serwery i ulubione katalogi można <a href="#import">zaimportować</a>. Inne jest to:</p>
 <ul>
-<li><strong>Wtyczki</strong> nie działają. Wiele rzeczy, dla których ludzie je instalują, jest wbudowanych: SFTP, WebDAV, S3, 7z i sumy kontrolne.</li>
-<li>Nie ma <strong>edytowalnego paska przycisków</strong>, menu użytkownika ani własnych kolumn.</li>
+<li>Z <strong>wtyczek</strong> działają tylko te do archiwów (WCX). Wiele rzeczy, dla których ludzie je instalują, jest wbudowanych: SFTP, WebDAV, S3, 7z i sumy kontrolne.</li>
+<li>Jest <strong>tylko jeden pasek przycisków</strong>, a nie ma menu użytkownika ani własnych kolumn.</li>
 <li>Archiwa RAR można tylko czytać. ZIP, 7z i tar można zmieniać.</li>
 <li>{{key:edit-path}} edytuje ścieżkę. Miejsce zajmowane przez pliki pokazuje polecenie <b>{{cmd-occupied-space|plain}}</b> albo {{key:toggle-select-size}} na katalogu.</li>
 <li>Wiersz polecenia nie pokazuje wyników; {{key:terminal}} otwiera terminal.</li>

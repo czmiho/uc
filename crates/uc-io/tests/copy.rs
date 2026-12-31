@@ -20,7 +20,7 @@ fn opts(clone: bool, threshold: u64, verify: bool) -> CopyOptions {
             buffer_size: 64 * 1024,
             verify_after_copy: verify,
             use_clone: clone,
-            copy_security: false,
+            ..Default::default()
         },
         ..Default::default()
     }
@@ -70,7 +70,8 @@ fn every_strategy_copies_exactly() {
                     let want = match (threshold, verify) {
                         (1, _) => Some(Strategy::Direct),
                         (_, true) => Some(Strategy::Buffered),
-                        _ if !clone => Some(Strategy::Kernel),
+                        // Nothing else keeps the two files apart.
+                        _ if !clone => Some(Strategy::Buffered),
                         _ => None,
                     };
                     assert!(want.is_none_or(|w| w == r.strategy), "{size} {r:?}");
@@ -208,6 +209,13 @@ fn attributes_and_special_files() {
         let n = rustix::fs::getxattr(&dst, name, &mut buf[..]).unwrap();
         assert_eq!(&buf[..n], b"tag");
         assert_eq!(fs::metadata(&dst).unwrap().permissions().mode() & 0o777, 0o440);
+        fs::remove_file(&dst).unwrap();
+
+        let mut o = opts(clone, u64::MAX, false);
+        o.io.copy_extended = false;
+        let r = copy_file(&src, &dst, &o, &|_| Ok(())).unwrap();
+        assert!(r.warnings.is_empty(), "{:?}", r.warnings);
+        assert!(rustix::fs::getxattr(&dst, name, &mut buf[..]).is_err());
         fs::remove_file(&dst).unwrap();
     }
     assert_eq!(

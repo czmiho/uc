@@ -3,7 +3,13 @@
 use super::{Kind, Picture, extension};
 use crate::volumes::VolumeKind;
 use std::{
-    cell::RefCell, ffi::OsStr, mem::size_of, os::windows::ffi::OsStrExt, path::Path, ptr::null_mut,
+    cell::RefCell,
+    ffi::OsStr,
+    mem::size_of,
+    os::windows::ffi::OsStrExt,
+    path::{Path, PathBuf},
+    ptr::null_mut,
+    sync::Mutex,
 };
 use uc_core::FileEntry;
 use windows_sys::Win32::{
@@ -31,11 +37,13 @@ use windows_sys::Win32::{
     },
 };
 
-pub struct Source;
+pub struct Source {
+    size: SHGFI_FLAGS,
+}
 
 impl Source {
-    pub fn load(_dark: bool) -> Self {
-        Self
+    pub fn load(_dark: bool, size: u32) -> Self {
+        Self { size: if size > 16 { SHGFI_LARGEICON } else { SHGFI_SMALLICON } }
     }
 
     /// Not on servers, where every one of them would have to be opened.
@@ -58,7 +66,7 @@ impl Source {
     }
 
     pub fn picture(&self, kind: &Kind) -> Option<Picture> {
-        picture(kind, SHGFI_SMALLICON)
+        picture(kind, self.size)
     }
 }
 
@@ -71,8 +79,22 @@ fn picture(kind: &Kind, size: SHGFI_FLAGS) -> Option<Picture> {
         // A server that does not answer would hold up all other icons.
         Kind::Volume(VolumeKind::Network, _) => return stock_icon(SIID_DRIVENET),
         Kind::Own(p) | Kind::Volume(_, p) => (p.as_os_str().to_owned(), 0),
+        Kind::Program(p) => (find_program(p)?.into_os_string(), 0),
     };
     shell_icon(&name, attributes, size)
+}
+
+/// Where `cmd` would find it.
+fn find_program(name: &str) -> Option<PathBuf> {
+    let dirs = std::env::var_os("PATH").unwrap_or_default();
+    // A path from the root replaces the directory.
+    let all = std::env::split_paths(&dirs).map(|d| d.join(name));
+    all.flat_map(|p| {
+        let mut exe = p.clone().into_os_string();
+        exe.push(".exe");
+        [p, exe.into()]
+    })
+    .find(|p| p.is_file())
 }
 
 thread_local! {
@@ -181,6 +203,9 @@ fn stock_icon(id: SHSTOCKICONID) -> Option<Picture> {
 
 /// Without attributes the file itself is asked.
 fn shell_icon(name: &OsStr, attributes: u32, size: SHGFI_FLAGS) -> Option<Picture> {
+    // Asked by two threads at once, the shell now and then has no icon.
+    static ONE_AT_A_TIME: Mutex<()> = Mutex::new(());
+    let _turn = ONE_AT_A_TIME.lock();
     let name: Vec<u16> = name.encode_wide().chain([0]).collect();
     let by_name = if attributes == 0 { 0 } else { SHGFI_USEFILEATTRIBUTES };
     // SAFETY: the buffers outlive the calls and the icon is released once.
@@ -268,6 +293,18 @@ mod tests {
         Input::KeyboardAndMouse::SetCapture,
         WindowsAndMessaging::{CreateWindowExW, DestroyWindow, SendMessageW, WS_POPUP},
     };
+
+    #[test]
+    fn larger_icons_have_more_pixels() {
+        let [small, large] = [16, 24].map(|size| {
+            let k = Kind::Type("txt".into());
+            let Some(Picture::Pixels { width, .. }) = Source::load(false, size).picture(&k) else {
+                panic!("no icon of {size}");
+            };
+            width
+        });
+        assert!(small >= 16 && large >= 2 * small, "{small} {large}");
+    }
 
     /// As the shell does it when files leave the window.
     #[test]

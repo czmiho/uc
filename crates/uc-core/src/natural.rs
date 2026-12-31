@@ -38,6 +38,11 @@ impl NaturalKey {
         }
         Self { order, raw: s.into() }
     }
+
+    /// Digits are signs like any other: `file10` before `file2`.
+    pub fn plain(s: &str) -> Self {
+        Self { order: fold(s).into_bytes(), raw: s.into() }
+    }
 }
 
 pub fn natural_cmp(a: &str, b: &str) -> Ordering {

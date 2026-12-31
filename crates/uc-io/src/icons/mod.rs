@@ -35,6 +35,8 @@ pub enum Kind {
     /// A program or a special directory with a picture of its own.
     Own(PathBuf),
     Volume(VolumeKind, PathBuf),
+    /// The program that a command starts: its path or only a name.
+    Program(Box<str>),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -54,9 +56,9 @@ pub struct Icons(system::Source);
 
 impl Icons {
     /// Reads the settings of the desktop: slow. `dark` picks the variant that
-    /// can be seen on a dark background.
-    pub fn load(dark: bool) -> Self {
-        Self(system::Source::load(dark))
+    /// can be seen on a dark background, `size` is that in the panels.
+    pub fn load(dark: bool, size: u32) -> Self {
+        Self(system::Source::load(dark, size))
     }
 
     /// `local` is the path on this computer, if the file has one.

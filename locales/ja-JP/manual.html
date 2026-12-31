@@ -252,7 +252,7 @@
 <p>{{key:make-dir}} を押すと名前を尋ねられます。<code>2026/spring</code> は入れ子のディレクトリを、<code>draft|final</code> は並んだ 2 つのディレクトリを作ります。</p>
 <p>{{key:new-file}} は空のテキストファイルを作り、エディターで開きます。<b>{{cmd-create-link|plain}}</b>は、もう一方のパネルに<span data-os="linux mac">シンボリックリンク</span><span data-os="windows">ショートカット</span>を作ります。</p>
 <h3 id="trash">{{cmd-delete}}</h3>
-<p>{{key:delete}} はファイルを<span data-os="linux mac">ごみ箱</span><span data-os="windows">ごみ箱</span>に移動し、{{key:delete-permanent}} は完全に削除します。設定で<b>{{confirm-delete}}</b>をオフにしない限り、どちらも先に確認します。リンクを削除しても、リンク先には影響しません。完全に削除するディレクトリの中に別のディスクが接続されている場合は、その中身を削除する前に確認します。</p>
+<p>{{key:delete}} はファイルを<span data-os="linux mac">ごみ箱</span><span data-os="windows">ごみ箱</span>に移動し、{{key:delete-permanent}} は完全に削除します。先に確認するかどうかは、設定の<b>{{confirm-delete|plain}}</b>で決めます。リンクを削除しても、リンク先には影響しません。完全に削除するディレクトリの中に別のディスクが接続されている場合は、その中身を削除する前に確認します。</p>
 <p><b>{{menu-commands}} › {{cmd-trash-can|plain}}</b><span data-os="linux windows">で、削除したものの一覧が表示されます。<b>{{trash-restore}}</b>は選んだファイルを元の場所に戻しますが、今そこにあるものを上書きすることはありません。</span><span data-os="mac">で、Finder のごみ箱が開きます。そこでファイルを元に戻せます。</span></p>
 <aside class="warn"><p>サーバーと書庫にはごみ箱がないため、そこでは {{key:delete}} で完全に削除されます。<span data-os="windows">ネットワーク共有や、USB メモリーなどのリムーバブルディスクにもごみ箱はありません。これらについては、確認をオフにしていても必ず確認します。</span>どちらになるかはダイアログに表示されます。</p></aside>
 </section>
@@ -335,7 +335,7 @@
 <section id="view">
 <h2>ファイルの表示、編集、比較</h2>
 <h3 id="viewer">{{cmd-view}}</h3>
-<p>{{key:view}} は、ほかのプログラムを開かずにファイルを表示します。画面に見えている部分だけを読み込むので、何ギガバイトものログも短いメモと同じ速さで開きます。ディレクトリでは、{{key:view}} はサイズを計算します。</p>
+<p>{{key:view}} は、ほかのプログラムを開かずにファイルを表示します。画面に見えている部分だけを読み込むので、何ギガバイトものログも短いメモと同じ速さで開きます。ディレクトリでは、{{key:view}} はサイズを計算します。{{key:view-external}} は別のプログラムで開きます。</p>
 <table>
 <thead><tr><th>キー</th><th>ビューアーでの働き</th></tr></thead>
 <tbody>
@@ -657,11 +657,16 @@
 <p>{{key:settings}} で設定が開きます。<b>{{apply}}</b>を押すと、ウィンドウを開いたまま変更が保存されるので、結果を確かめられます。</p>
 
 <h3 id="settings-look">{{page-look}}</h3>
-<p><b>{{language|plain}}</b>と<b>{{theme|plain}}</b>は、システムに合わせることができます。「{{cmd-toggle-theme}}」はツールバーのボタンにもあります。ここでは、ファイル一覧のフォントとそのサイズ、ウィンドウに表示するバーも選べます。</p>
+<p><b>{{language|plain}}</b>と<b>{{theme|plain}}</b>は、システムに合わせることができます。「{{cmd-toggle-theme}}」はツールバーのボタンにもあります。ここでは、ファイル一覧のフォントとそのサイズ、ウィンドウに表示するバーも選べます。<b>{{list-colors}}</b>では、明るいテーマと暗いテーマのそれぞれに好みの色を選べます。</p>
 <p>このプログラムには 14 の言語が含まれています。翻訳の多くは、まだ母語話者による確認が必要です。</p>
 
+<h3 id="toolbar">{{bar-tools}}</h3>
+<p>ツールバーを右クリックして<b>{{cmd-tool-bar|plain}}</b>を選びます。左にはボタンにできるコマンド、右には今あるボタンが並びます。順序を変えたり、間に線を入れたり、絵の大きさを選んだりできます。ボタンを右クリックすると、すぐに取り除くこともできます。すべてが収まらないときは、マウスのホイールで動かせます。</p>
+<p><b>{{tool-program}}</b>で、自分のプログラムやディレクトリのボタンを追加します。{{tool-help}}記号は引用符なしで書いてください。空白を含む名前も正しく扱われます。いちばん早いのは、プログラム、ファイル、ディレクトリをパネルからツールバーへドラッグする方法です。</p>
+
 <h3 id="settings-files">{{page-files}}</h3>
-<p>アイコン、サイズと日付の表示方法、隠しファイルを表示するかどうかを選びます。<b>{{type-colors}}</b>では、すべての <code>*.zip; *.7z</code> のように、ファイルの種類ごとに色を付けられます。最初に一致したワイルドカードが使われるので、特別なものを先に置いてください。</p>
+<p>アイコン、サイズと日付の表示方法、隠しファイルを表示するかどうかを選びます。数字が列に入らないときは、<code>1.2 MB</code>のように単位付きで表示されます。<b>{{type-colors}}</b>では、すべての <code>*.zip; *.7z</code> のように、ファイルの種類ごとに色を付けられます。最初に一致したワイルドカードが使われるので、特別なものを先に置いてください。</p>
+<p><b>{{ignore-files|plain}}</b>のマスクに合うファイルは、隠しファイルを表示しているときも見えません。ディレクトリは括弧やスラッシュで見分けられるようにでき、名前は数の大きさではなく一文字ずつ並べることもできます。</p>
 
 <h3 id="settings-control">{{page-control}}</h3>
 <p><b>{{key-profile|plain}}</b>には 2 つの組があります。既定は <b>Total Commander</b> です。<b>{{profile-native}}</b>を選ぶと、次のショートカットがほかのプログラムで一般的なものに変わります。</p>
@@ -679,6 +684,7 @@
 </tbody>
 </table>
 <p><strong>独自のショートカット</strong>を設定するには、一覧でコマンドを見つけて<b>{{change}}</b>を押し、続けて新しいキーを押します。そのコマンドにあったショートカットは、すべて新しいものに置き換わります。そのキーが別のコマンドのものだった場合は、どのコマンドから外れたかが表示されます。<b>{{reset}}</b>で元に戻ります。これらの変更はすぐに有効になります。</p>
+<p><b>{{quick-keys|plain}}</b>は <kbd data-os="linux windows">Alt</kbd><kbd data-os="mac">⌥</kbd> と文字を一緒に押したときだけにできます。その場合、文字だけを押すとコマンドラインでコマンドの入力が始まります。<b>{{single-click}}</b>を選んでも、マウスでのマークの方法は変わりません。</p>
 <div data-os="mac">
 <p>Mac では、ほかのシステムで Ctrl を使うショートカットに <kbd>⌘</kbd> を使います。これは<b>{{strict-ctrl}}</b>で変更できます。{{mac-function-keys}}</p>
 </div>
@@ -687,8 +693,18 @@
 <ul>
 <li><b>{{editor|plain}}</b>と<b>{{terminal-program|plain}}</b>：コマンドを、オプションも含めて入力します。空白を含むパスは引用符で囲んでください。<span data-os="linux"><code>vim</code> や <code>nano</code> のようにターミナルで動くエディターには、ターミナルが開かれます。</span></li>
 <li><b>{{on-conflict|plain}}</b>と<b>{{verify-copy}}</b>：コピーのダイアログで最初に選ばれている値を決めます。</li>
-<li><b>{{confirm-delete}}</b>：削除する前に尋ねます。</li>
-<li><b>{{advanced}}</b>：クローン、バッファーのサイズ、システムのキャッシュを通さないコピーです。既定値のままで問題ありません。違いを測定できる場合だけ変更してください。</li>
+<li><b>{{viewer|plain}}</b>：{{key:view-external}} で起動するプログラムです。</li>
+<li><b>{{archives-as-dirs}}</b>：オフにすると、{{key1:open}} はアーカイブをそのプログラムで開きます。{{key:package-contents}} なら今までどおり中に入れます。</li>
+<li><b>{{confirm-delete|plain}}</b>：常に、ディレクトリだけ、確認しない、から選びます。<b>{{f8-to-trash}}</b>をオフにすると、{{key:delete}} も完全に削除します。</li>
+</ul>
+
+<h3 id="settings-system">{{page-system}}</h3>
+<ul>
+<li><b>{{use-clone}}</b>：ディスクの傷んだ箇所に備えるなど、コピーを実際にもう一つ保存したいときはオフにします。</li>
+<li data-os="linux mac"><b>{{copy-extended}}</b>：<span data-os="linux">アクセスリスト（ACL）はオフでも保たれます。</span><span data-os="mac">インターネットからダウンロードしたファイルの印はオフでも保たれます。</span></li>
+<li data-os="linux"><b>{{flush-removable}}</b>：コピーに時間がかかりますが、終わった後にメモリで待っているデータはありません。それでも、外す前にディスクを取り出す操作をしてください。</li>
+<li><b>{{ignore-hour}}</b>：古いファイルの置き換えと同期に使われます。</li>
+<li><b>{{large-files}}</b>：初期値で十分です。違いを測ったときだけ変えてください。</li>
 </ul>
 
 <h3 id="settings-history">{{page-history}}</h3>
@@ -764,6 +780,7 @@
 <thead><tr><th>コマンド</th><th>ショートカット</th></tr></thead>
 <tbody>
 <tr><td>{{cmd-view}}</td><td>{{key:view}}</td></tr>
+<tr><td>{{cmd-view-external}}</td><td>{{key:view-external}}</td></tr>
 <tr><td>{{cmd-edit}}</td><td>{{key:edit}}</td></tr>
 <tr><td>{{cmd-new-file}}</td><td>{{key:new-file}}</td></tr>
 <tr><td>{{cmd-copy}}</td><td>{{key:copy}}</td></tr>
@@ -890,6 +907,7 @@
 <thead><tr><th>コマンド</th><th>ショートカット</th></tr></thead>
 <tbody>
 <tr><td>{{cmd-settings|plain}}</td><td>{{key:settings}}</td></tr>
+<tr><td>{{cmd-tool-bar|plain}}</td><td>{{key:tool-bar}}</td></tr>
 <tr><td>{{cmd-toggle-theme}}</td><td>{{key:toggle-theme}}</td></tr>
 <tr><td>{{cmd-manual}}</td><td>{{key:manual}}</td></tr>
 <tr><td>{{cmd-help}}</td><td>{{key:help}}</td></tr>
@@ -903,8 +921,8 @@
 <h2>Total Commander から移行する方へ</h2>
 <p>2 つのパネル、ファンクションキー、ワイルドカード、名前の一括変更の置き換え記号、マークの方法は、使い慣れたものと同じです。サーバーとお気に入りディレクトリは<a href="#import">インポート</a>できます。異なる点は次のとおりです。</p>
 <ul>
-<li><strong>プラグイン</strong>は使えません。プラグインがよく使われる機能の多くは、SFTP、WebDAV、S3、7z、チェックサムのように組み込まれています。</li>
-<li><strong>編集できるボタンバーはありません</strong>。ユーザーメニューや独自の列もありません。</li>
+<li><strong>プラグイン</strong>はアーカイブ用（WCX）だけが使えます。プラグインがよく使われる機能の多くは、SFTP、WebDAV、S3、7z、チェックサムのように組み込まれています。</li>
+<li><strong>ボタンバーは一つだけ</strong>です。ユーザーメニューや独自の列はありません。</li>
 <li>RAR の書庫は読み取り専用です。ZIP、7z、tar は変更できます。</li>
 <li>{{key:edit-path}} はパスを編集します。ファイルが使っている容量は、<b>{{cmd-occupied-space|plain}}</b>を選ぶか、ディレクトリの上で {{key:toggle-select-size}} を押すと表示されます。</li>
 <li>コマンドラインには出力が表示されません。{{key:terminal}} でターミナルを開きます。</li>

@@ -39,6 +39,25 @@ fn meta(p: &Path) -> uc_core::FileMetadata {
 }
 
 #[test]
+fn without_tags_the_mark_of_the_internet_stays() {
+    let d = tempfile::tempdir().unwrap();
+    let src = d.path().join("src");
+    fs::write(&src, b"data").unwrap();
+    fs::write(src.join("..namedfork/rsrc"), b"fork").unwrap();
+    run("xattr", &["-w", "com.apple.metadata:_kMDItemUserTags", "Red"], &src);
+    run("xattr", &["-w", "com.apple.quarantine", "0081;00000000;Test;"], &src);
+    for clone in [true, false] {
+        let dst = d.path().join(format!("dst-{clone}"));
+        let mut o = options(clone, false);
+        o.io.copy_extended = false;
+        assert_eq!(copy(&src, &dst, &o) == Strategy::Clone, clone);
+        let left = run("xattr", &[], &dst);
+        assert!(!left.contains("Tags") && left.contains("com.apple.quarantine"), "{left}");
+        assert_eq!(fs::read(dst.join("..namedfork/rsrc")).unwrap(), b"fork");
+    }
+}
+
+#[test]
 fn flags_tags_and_lists_are_copied() {
     let d = tempfile::tempdir().unwrap();
     let src = d.path().join("src");

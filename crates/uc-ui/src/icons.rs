@@ -11,8 +11,9 @@ use uc_io::icons::{Icons, Kind, Picture};
 
 #[derive(Default)]
 pub struct FileIcons {
-    /// The system, and whether it was asked for icons for a dark background.
-    system: Option<(Arc<Icons>, bool)>,
+    /// The system, whether it was asked for icons for a dark background, and
+    /// for which size.
+    system: Option<(Arc<Icons>, (bool, u32))>,
     /// `None`: the system has no picture for it.
     known: RefCell<HashMap<Kind, Option<ImageSource>>>,
     wanted: RefCell<Vec<Kind>>,
@@ -48,22 +49,24 @@ fn source(p: Picture) -> Option<ImageSource> {
 
 impl Commander {
     /// Reads the icon settings of the system when they are needed and the
-    /// brightness has changed.
+    /// brightness or the size has changed.
     pub fn load_icons(&mut self, cx: &mut Context<Self>) {
-        let dark = cx.theme().is_dark();
-        let fits = self.icons.system.as_ref().is_some_and(|(_, d)| *d == dark);
+        let look = |a: &Self, cx: &App| (cx.theme().is_dark(), a.config.view.icon_size);
+        let wanted = look(self, cx);
+        let fits = self.icons.system.as_ref().is_some_and(|(_, l)| *l == wanted);
         if self.config.icons != IconChoice::System || fits {
             return;
         }
-        let work = blocking(move || Ok(Icons::load(dark)));
+        let work = blocking(move || Ok(Icons::load(wanted.0, wanted.1)));
         cx.spawn(async move |this, cx| {
             let Ok(icons) = work.await else { return };
             let _ = this.update(cx, |a, cx| {
                 // The look may have changed meanwhile, also there and back.
-                if cx.theme().is_dark() != dark || a.config.icons != IconChoice::System {
+                if look(a, cx) != wanted || a.config.icons != IconChoice::System {
                     return;
                 }
-                a.icons = FileIcons { system: Some((Arc::new(icons), dark)), ..Default::default() };
+                a.icons =
+                    FileIcons { system: Some((Arc::new(icons), wanted)), ..Default::default() };
                 cx.notify();
             });
         })
@@ -71,13 +74,16 @@ impl Commander {
     }
 
     pub fn file_icon(&self, vfs: &VfsRef, e: &FileEntry, cx: &mut Context<Self>) -> AnyElement {
-        let plain =
-            || Icon::from(simple(e)).size(self.scaled(px(14.))).flex_none().into_any_element();
+        let size = px(self.config.view.icon_size as f32);
+        let plain = || {
+            let icon = Icon::from(simple(e)).size(self.scaled(size - px(2.)));
+            icon.flex_none().into_any_element()
+        };
         match (self.config.icons, &self.icons.system) {
             (IconChoice::None, _) => div().into_any_element(),
             (IconChoice::System, Some((system, _))) => {
                 let kind = system.kind(e, vfs.local_path(&e.path).as_deref());
-                self.system_icon(kind, self.scaled(px(16.)), plain, cx)
+                self.system_icon(kind, self.scaled(size), plain, cx)
             }
             _ => plain(),
         }

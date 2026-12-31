@@ -4,7 +4,7 @@ use crate::{
     commander::{Commander, Goto},
     form,
     menus::{Entry, item},
-    pane::{DIVIDER, LINE, MENU_BAR, TOOL_BAR},
+    pane::{DIVIDER, LINE, MENU_BAR},
     prelude::*,
 };
 use std::{path::PathBuf, sync::Arc};
@@ -291,8 +291,8 @@ impl Commander {
 
     pub fn below_header(&self, side: usize, window: &Window) -> Point<Pixels> {
         let b = &self.config.bars;
-        let lines = 1 + b.volumes as u8 + b.tabs as u8;
-        let tools = if b.tools { TOOL_BAR } else { px(0.) };
+        let lines = 1 + b.volumes as u8 + self.shows_tabs(side) as u8;
+        let tools = if b.tools { self.tool_bar_height() } else { px(0.) };
         point(self.panel_box(side, window).0 + px(6.), MENU_BAR + tools + LINE * lines as f32)
     }
 

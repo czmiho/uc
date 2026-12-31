@@ -203,6 +203,7 @@ fn with_stream(path: &Path, stream: &OsStr) -> OsString {
 pub fn copy_attributes(
     src: &Path,
     dst: &Path,
+    _: bool,
     warnings: &mut Vec<String>,
     check_cancelled: &dyn Fn() -> VfsResult<()>,
 ) -> VfsResult<bool> {
@@ -349,7 +350,7 @@ mod tests {
         std::fs::write(&b, "data").unwrap();
         std::fs::write(with_stream(&a, OsStr::new(":note")), "more").unwrap();
         let mut w = Vec::new();
-        copy_attributes(&a, &b, &mut w, &fine).unwrap();
+        copy_attributes(&a, &b, true, &mut w, &fine).unwrap();
         assert!(w.is_empty(), "{w:?}");
         assert_eq!(std::fs::read(with_stream(&b, OsStr::new(":note"))).unwrap(), b"more");
         assert_eq!(std::fs::read(&b).unwrap(), b"data");

@@ -66,6 +66,7 @@ const MAIN: &[(&str, &[Option<Command>])] = &[
             Some(CopyHere),
             Some(CreateLink),
             None,
+            Some(ViewExternal),
             Some(OpenWith),
             Some(Permissions),
             Some(Properties),
@@ -170,7 +171,7 @@ const MAIN: &[(&str, &[Option<Command>])] = &[
             Some(Refresh),
         ],
     ),
-    ("menu-options", &[Some(Settings), Some(ToggleTheme)]),
+    ("menu-options", &[Some(Settings), Some(ToolBar), Some(ToggleTheme)]),
     ("menu-help", &[Some(Manual), Some(Help), None, Some(CheckUpdates), Some(About)]),
 ];
 
@@ -243,7 +244,7 @@ fn makes_sense(c: Command, items: &[FileEntry], at: &Place) -> bool {
             let package = |e: &FileEntry| e.path.as_local().is_some_and(uc_io::is_package);
             at.local && one.is_some_and(|e| e.meta.kind.is_dir_like() && package(e))
         }
-        View | Edit => one.is_some_and(file),
+        View | ViewExternal | Edit => one.is_some_and(file),
         CompareContent => items.len() == 2 && items.iter().all(file),
         Copy => at.there.write || at.here.write,
         Move => at.here.write && (at.there.write || at.here.rename),
@@ -273,6 +274,24 @@ fn makes_sense(c: Command, items: &[FileEntry], at: &Place) -> bool {
         Terminal => at.local,
         _ => true,
     }
+}
+
+/// Has this system the command?
+pub fn is_here(c: &Command) -> bool {
+    match c {
+        Properties | MapDrive => cfg!(windows),
+        PackageContents => cfg!(target_os = "macos"),
+        CheckUpdates => crate::updates::available(),
+        _ => true,
+    }
+}
+
+/// What the tool bar can have, in the order of the menus: commands with a
+/// picture, without those that only work with something just chosen.
+pub fn for_tools(cx: &App) -> Vec<Command> {
+    let menus = MAIN.iter().flat_map(|(_, list)| list.iter().copied().flatten());
+    let all = [GoUp, GoRoot].into_iter().chain(menus);
+    all.filter(|c| is_here(c) && picture(*c, cx).is_some()).collect()
 }
 
 /// Lines only between groups, none at the ends and no two together.
@@ -316,6 +335,23 @@ pub fn picture(command: Command, cx: &App) -> Option<Picture> {
         ViewThumbs => (IconName::Images, c.blue),
         SwapPanels => (IconName::ArrowLeftRight, c.blue),
         NewTab => (IconName::Plus, c.blue),
+        CloseTab => (IconName::X, c.blue),
+        TabList => (IconName::Layers, c.blue),
+        GoUp => (IconName::FolderUp, c.gold),
+        GoRoot => (IconName::FolderRoot, c.gold),
+        EditPath => (IconName::FolderPen, c.gold),
+        SamePath => (IconName::Equal, c.blue),
+        SyncBrowsing => (IconName::Link2, c.blue),
+        TreePanel => (IconName::PanelLeft, c.gold),
+        ToggleHidden => (IconName::EyeOff, c.blue),
+        SortName => (IconName::ArrowDownAZ, c.blue),
+        SortExt => (IconName::FileType, c.blue),
+        SortDate => (IconName::CalendarArrowDown, c.blue),
+        SortSize => (IconName::ArrowDownWideNarrow, c.blue),
+        DirSizes => (IconName::Sigma, c.blue),
+        TrashCan => (IconName::Recycle, c.exec),
+        ViewExternal => (IconName::ScanEye, c.blue),
+        ToolBar => (IconName::Wrench, c.dim),
         Open | PackageContents => (IconName::FolderOpen, c.gold),
         MakeDir => (IconName::FolderPlus, c.gold),
         Hotlist => (IconName::Star, c.gold),
@@ -491,14 +527,8 @@ impl Commander {
     }
 
     fn command_entries(&self, list: &[Option<Command>], cx: &App) -> Vec<Entry> {
-        let here = |c: &Command| match c {
-            Properties | MapDrive => cfg!(windows),
-            PackageContents => cfg!(target_os = "macos"),
-            CheckUpdates => crate::updates::available(),
-            _ => true,
-        };
         list.iter()
-            .filter(|c| c.as_ref().is_none_or(here))
+            .filter(|c| c.as_ref().is_none_or(is_here))
             .map(|c| c.map_or(Entry::Separator, |c| self.command_entry(c, cx)))
             .collect()
     }

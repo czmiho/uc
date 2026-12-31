@@ -21,10 +21,12 @@ use std::{
 };
 use uc_archive::{ArchiveKind, ArchiveOptions, ArchiveVfs, OemCodepage};
 use uc_core::{
-    config::{self, Config, DateChoice, MarkButton, SideState, State, TabState, ThemeChoice},
+    config::{
+        self, Config, DateChoice, MarkButton, QuickSearch, SideState, State, TabState, ThemeChoice,
+    },
     keymap::{Command, Keymap, Os, Profile},
     mask::Mask,
-    panel::{DirSize, Panel, Sort, SortKey, Tabs},
+    panel::{DirSize, Panel, Rules, Sort, SortKey, Tabs},
     path::{behind_links, resolve},
     *,
 };
@@ -79,6 +81,9 @@ pub struct Side {
     pub scale: f32,
     /// How many of the columns date and attributes are shown.
     pub room: u8,
+    /// From the settings: size of the icons and width of a brief column.
+    pub icon: Pixels,
+    pub brief_width: Pixels,
 }
 
 /// Selecting with the right button.
@@ -212,6 +217,8 @@ pub struct Commander {
     pub net: Connections,
     /// Colours of files by name, from the settings.
     pub type_colors: Vec<(Mask, Hsla)>,
+    /// What panels show and in which order.
+    rules: Arc<Rules>,
     pub settings: Option<(AnyWindowHandle, WeakEntity<crate::settings::SettingsView>)>,
     edited: Vec<EditedCopy>,
     pub clip: Option<crate::clip::Clip>,
@@ -249,13 +256,13 @@ impl Side {
     /// Rows and columns of the brief view that fit in.
     pub fn grid(&self) -> (usize, usize) {
         let n = |a: Pixels, b: Pixels| ((a / b) as usize).max(1);
-        let width = if self.pictures() { px(130.) } else { px(210.) };
+        let width = if self.pictures() { px(130.) } else { self.brief_width };
         (n(self.area.height, self.row()), n(self.area.width, width * self.scale))
     }
 
     /// Height of one file.
     pub fn row(&self) -> Pixels {
-        let row = crate::pane::ROW;
+        let row = crate::pane::ROW.max(self.icon + px(4.));
         let one = if self.pictures() { crate::thumbs::SIDE + row + px(8.) } else { row };
         (one * self.scale).round()
     }
@@ -319,6 +326,7 @@ impl Commander {
             async {}
         }));
         let home = std::env::home_dir().unwrap_or_else(|| PathBuf::from("/"));
+        let rules = Arc::new(Rules::of(&config));
         let side = |s: &SideState, fixed: &str, arg: Option<&PathBuf>| {
             let vfs: VfsRef = Arc::new(LocalVfs);
             let saved: &[TabState] = if config.startup.fixed { &[] } else { &s.tabs };
@@ -353,6 +361,7 @@ impl Commander {
             }
             for p in &mut tabs {
                 p.show_hidden = config.show_hidden;
+                p.set_rules(&rules);
             }
             Side {
                 tabs: Tabs { active: active.min(tabs.len() - 1), items: tabs },
@@ -379,6 +388,8 @@ impl Commander {
                 wheel: px(0.),
                 scale: 1.,
                 room: 2,
+                icon: px(16.),
+                brief_width: px(210.),
             }
         };
         let sides = [
@@ -453,6 +464,7 @@ impl Commander {
             stale_archives: HashSet::new(),
             net,
             type_colors: Vec::new(),
+            rules,
             settings: None,
             edited: Vec::new(),
             clip: None,
@@ -488,7 +500,7 @@ impl Commander {
             DateChoice::Iso => format::DateStyle::Iso,
             DateChoice::System => format::DateStyle::of_locale(&uc_i18n::date_locale()),
         };
-        format::set_styles(dates, c.view.sizes);
+        format::set_styles(dates, c.view.seconds, c.view.sizes, c.view.units);
         self.type_colors = c
             .view
             .colors
@@ -504,10 +516,17 @@ impl Commander {
             .filter(|(k, _)| *k != KEPT_MASKS)
             .for_each(|(_, l)| l.truncate(c.history.fields));
         let (hidden, scale) = (c.show_hidden, c.view.font_size as f32 / 13.);
+        self.rules = Arc::new(Rules::of(c));
         for s in &mut self.sides {
             s.scale = scale;
-            s.tabs.items.iter_mut().for_each(|p| p.set_show_hidden(hidden));
+            s.icon = px(c.view.icon_size as f32);
+            s.brief_width = px(c.view.brief_width as f32);
+            for p in &mut s.tabs.items {
+                p.set_show_hidden(hidden);
+                p.set_rules(&self.rules);
+            }
         }
+        self.watch_dirs(window, cx);
         self.tree_follows(cx);
         self.apply_look(window, cx);
         self.rebuild_keymap(window, cx);
@@ -520,6 +539,12 @@ impl Commander {
         crate::theme::apply(self.config.theme, window.appearance(), cx);
         self.load_icons(cx);
         cx.notify();
+    }
+
+    /// Colours of the file lists.
+    pub fn list_colors(&self, cx: &App) -> crate::theme::Colors {
+        let v = &self.config.view;
+        colors(cx).with(if cx.theme().is_dark() { &v.dark } else { &v.light })
     }
 
     /// A length in the file lists, which grow with their font.
@@ -682,7 +707,7 @@ impl Commander {
         if fixed && !refresh {
             let mut p = s.tabs.current().branch_off();
             p.locked = false;
-            s.tabs.open(p);
+            s.tabs.open(p, self.config.tabs.at_end);
         }
         s.request = next_request();
         (s.loading, s.reading) = (!quiet, true);
@@ -734,6 +759,7 @@ impl Commander {
                             }
                         }
                         p.set_show_hidden(show_hidden);
+                        p.set_rules(&this.rules);
                         if !refresh {
                             this.remember(vfs, path);
                             let s = &mut this.sides[side];
@@ -968,13 +994,13 @@ impl Commander {
         };
         let vfs = self.place(side).0;
         if e.meta.kind.is_dir_like() {
-            if is_package(&vfs, &e) {
+            if !self.config.packages_as_dirs && is_package(&vfs, &e) {
                 return self.open_outside(vfs, e, window, cx);
             }
             return self.go(side, vfs, e.path, Goto::Normal(None), window, cx);
         }
         let archive = ArchiveKind::from_name(&e.name.to_string_lossy()).is_some();
-        if archive || force_archive {
+        if archive && self.config.archives_as_dirs || force_archive {
             return self.open_archive(side, vfs, e, force_archive, None, window, cx);
         }
         self.open_outside(vfs, e, window, cx);
@@ -1308,6 +1334,7 @@ impl Commander {
         }
         let chord = keys::chord(k);
         let command = self.keymap.get(&chord);
+        let mode = self.config.quick_search;
         let brief = self.sides[side].tabs.current().brief && !k.modifiers.modified();
         if brief && command.is_none() && matches!(chord.key.as_str(), "left" | "right") {
             let rows = self.sides[side].grid().0 as isize;
@@ -1316,13 +1343,16 @@ impl Commander {
             return self.cursor_moved(window, cx);
         }
         // Letters search; while searching, so do digits, spaces and signs.
-        if let Some(text) = keys::typed(k)
+        let typed = keys::typed(k).filter(|_| mode == QuickSearch::Letters || quick);
+        let text = typed.or_else(|| keys::letter_with(k, mode));
+        if let Some(text) = text
             && (command.is_none() || quick)
         {
+            let inside = self.config.search_inside;
             let s = &mut self.sides[side];
             let wanted = format!("{}{text}", s.quick);
             // Letters that lead nowhere are refused, as in Total Commander.
-            if s.tabs.current_mut().quick_search(&wanted) {
+            if s.tabs.current_mut().quick_search(&wanted, inside) {
                 s.quick = wanted;
             }
             cx.stop_propagation();
@@ -1331,6 +1361,9 @@ impl Commander {
         if let Some(c) = command {
             cx.stop_propagation();
             self.run(c, window, cx);
+        } else if let Some(text) = keys::typed(k) {
+            cx.stop_propagation();
+            self.type_command(text, window, cx);
         } else if chord.key == "escape" {
             self.sides[side].opening = Work::default();
             self.panel_mut(side).set_filter("");
@@ -1344,9 +1377,8 @@ impl Commander {
         let side = self.active;
         self.sides[side].quick.clear();
         let without = match command {
-            View | Edit | RenameInline | InsertName | InsertPath | OpenWith | CreateLink => {
-                self.here().current().is_none()
-            }
+            View | ViewExternal | Edit | RenameInline | InsertName | InsertPath | OpenWith
+            | CreateLink => self.here().current().is_none(),
             // The others say for themselves what they need.
             Copy | Move | Delete | DeletePermanent | MultiRename | Pack | Unpack | Checksum
             | CopyNames | CopyPaths | ClipCopy | ClipCut | CopyHere | Permissions | Properties => {
@@ -1458,6 +1490,7 @@ impl Commander {
             SelectAll => self.select(cx, |p| p.select_mask(&Mask::parse("*"), true, true)),
             UnselectAll => self.select(cx, |p| p.clear_selection()),
             View => self.view(window, cx),
+            ViewExternal => self.view_external(window, cx),
             Edit => self.edit(window, cx),
             NewFile => dialogs::new_file(self, window, cx),
             Copy => dialogs::transfer(self, side, false, window, cx),
@@ -1473,7 +1506,7 @@ impl Commander {
             Move => dialogs::transfer(self, side, true, window, cx),
             RenameInline => self.start_rename(window, cx),
             MakeDir => dialogs::make_dir(self, window, cx),
-            Delete => dialogs::delete(self, false, window, cx),
+            Delete => dialogs::delete(self, !self.config.delete_to_trash, window, cx),
             DeletePermanent => dialogs::delete(self, true, window, cx),
             Search => crate::search::open(cx.entity(), None, cx),
             MultiRename => crate::rename::open(self, window, cx),
@@ -1487,7 +1520,7 @@ impl Commander {
             QuickFilter => self.start_filter(window, cx),
             NewTab => {
                 let p = self.here().duplicate();
-                self.sides[side].tabs.open(p);
+                self.sides[side].tabs.open(p, self.config.tabs.at_end);
                 self.tab_changed(side, window, cx);
             }
             OpenInNewTab => {
@@ -1686,6 +1719,7 @@ impl Commander {
             }
             Import => crate::connect::import(self, window, cx),
             Settings => crate::settings::open(self, window, cx),
+            ToolBar => crate::toolbar::edit(self, None, window, cx),
             Manual => open_manual("", window, cx),
             CheckUpdates => self.check_updates(true, window, cx),
             Help => crate::settings::shortcuts(cx.entity(), cx),
@@ -1840,6 +1874,17 @@ impl Commander {
             return;
         };
         self.edit_file(vfs, e, window, cx);
+    }
+
+    fn view_external(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let vfs = self.place(self.active).0;
+        let e = self.here().current().filter(|e| !e.meta.kind.is_dir_like()).cloned();
+        let Some(e) = e else { return };
+        self.with_local_copy(vfs, e, false, window, cx, |this, path, window, cx| {
+            if let Err(e) = launch::view(path, &this.config.viewer, &this.config.terminal) {
+                notify_error(VfsError::from(e).at(path.display()), window, cx);
+            }
+        });
     }
 
     pub fn edit_file(
@@ -2346,16 +2391,24 @@ impl Commander {
         let Some(s) = launch::quote(&s).filter(|_| !odd) else {
             return info(t!("not-for-shell"), window, cx);
         };
+        let line = self.command_line.read(cx).value();
+        let space = if line.is_empty() || line.ends_with(' ') { "" } else { " " };
+        self.add_to_line(&format!("{space}{s}"), window, cx);
+    }
+
+    fn add_to_line(&mut self, text: &str, window: &mut Window, cx: &mut Context<Self>) {
         self.command_line.update(cx, |i, cx| {
-            let mut v = i.value().to_string();
-            if !v.is_empty() && !v.ends_with(' ') {
-                v.push(' ');
-            }
-            v += &s;
+            let v = format!("{}{text}", i.value());
             let end = v.len();
             i.set_value(v, window, cx);
             i.set_selected_range(end..end, cx);
         });
+    }
+
+    /// Letters that do not search begin a command.
+    fn type_command(&mut self, text: &str, window: &mut Window, cx: &mut Context<Self>) {
+        self.run(Command::CommandLine, window, cx);
+        self.add_to_line(text, window, cx);
     }
 
     pub fn command_line_key(

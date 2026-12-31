@@ -252,7 +252,7 @@
 <p>{{key:make-dir}} meminta nama. <code>2026/spring</code> membuat satu direktori di dalam yang lain, <code>draft|final</code> membuat dua direktori berdampingan.</p>
 <p>{{key:new-file}} membuat berkas teks kosong dan membukanya di editor. <b>{{cmd-create-link|plain}}</b> membuat <span data-os="linux mac">tautan simbolis</span><span data-os="windows">pintasan</span> di panel lain.</p>
 <h3 id="trash">{{cmd-delete}}</h3>
-<p>{{key:delete}} memindahkan berkas ke <span data-os="linux mac">tempat sampah</span><span data-os="windows">Keranjang Sampah</span>. {{key:delete-permanent}} menghapusnya untuk selamanya. Keduanya bertanya dahulu, kecuali jika Anda mematikan <b>{{confirm-delete}}</b> di pengaturan. Menghapus tautan tidak pernah menyentuh apa yang ditujunya. Jika ada disk lain yang terpasang di dalam direktori yang Anda hapus permanen, program bertanya sebelum menghapus isinya.</p>
+<p>{{key:delete}} memindahkan berkas ke <span data-os="linux mac">tempat sampah</span><span data-os="windows">Keranjang Sampah</span>. {{key:delete-permanent}} menghapusnya untuk selamanya. Apakah program bertanya dahulu diatur oleh <b>{{confirm-delete|plain}}</b> di pengaturan. Menghapus tautan tidak pernah menyentuh apa yang ditujunya. Jika ada disk lain yang terpasang di dalam direktori yang Anda hapus permanen, program bertanya sebelum menghapus isinya.</p>
 <p><b>{{menu-commands}} › {{cmd-trash-can|plain}}</b> <span data-os="linux windows">menampilkan apa yang telah dihapus. <b>{{trash-restore}}</b> mengembalikan berkas yang dipilih ke tempat asalnya, tetapi tidak pernah menimpa sesuatu yang kini ada di sana.</span><span data-os="mac">membuka tempat sampah di Finder; dari situ berkas dapat dikembalikan.</span></p>
 <aside class="warn"><p>Server dan arsip tidak memiliki tempat sampah, jadi di sana {{key:delete}} menghapus secara permanen. <span data-os="windows">Folder berbagi jaringan dan disk lepasan seperti diska USB juga tidak memilikinya. Untuk yang ini program selalu bertanya, meskipun konfirmasi dimatikan.</span> Dialog menyebutkan mana dari keduanya yang akan terjadi.</p></aside>
 </section>
@@ -335,7 +335,7 @@
 <section id="view">
 <h2>Melihat, mengedit, dan membandingkan berkas</h2>
 <h3 id="viewer">{{cmd-view}}</h3>
-<p>{{key:view}} menampilkan berkas tanpa membuka program lain. Yang dibaca hanya apa yang ada di layar, jadi log berukuran banyak gigabita terbuka secepat catatan pendek. Pada direktori, {{key:view}} menghitung ukurannya.</p>
+<p>{{key:view}} menampilkan berkas tanpa membuka program lain. Yang dibaca hanya apa yang ada di layar, jadi log berukuran banyak gigabita terbuka secepat catatan pendek. Pada direktori, {{key:view}} menghitung ukurannya. {{key:view-external}} membukanya di program lain.</p>
 <table>
 <thead><tr><th>Tombol</th><th>Di penampil</th></tr></thead>
 <tbody>
@@ -657,11 +657,16 @@
 <p>{{key:settings}} membuka pengaturan. <b>{{apply}}</b> menyimpan perubahan dan membiarkan jendela terbuka agar Anda melihat hasilnya.</p>
 
 <h3 id="settings-look">{{page-look}}</h3>
-<p><b>{{language|plain}}</b> dan <b>{{theme|plain}}</b> dapat mengikuti sistem. {{cmd-toggle-theme}} juga ada sebagai tombol di bilah alat. Di sini Anda juga memilih fon daftar berkas beserta ukurannya, dan bilah mana yang ditampilkan di jendela.</p>
+<p><b>{{language|plain}}</b> dan <b>{{theme|plain}}</b> dapat mengikuti sistem. {{cmd-toggle-theme}} juga ada sebagai tombol di bilah alat. Di sini Anda juga memilih fon daftar berkas beserta ukurannya, dan bilah mana yang ditampilkan di jendela. Di <b>{{list-colors}}</b> Anda dapat memilih warna sendiri, terpisah untuk tema terang dan gelap.</p>
 <p>Program ini tersedia dalam empat belas bahasa. Sebagian besar terjemahannya masih perlu diperiksa oleh penutur asli.</p>
 
+<h3 id="toolbar">{{bar-tools}}</h3>
+<p>Klik bilah alat dengan tombol kanan lalu pilih <b>{{cmd-tool-bar|plain}}</b>. Di kiri ada perintah yang dapat memiliki tombol, di kanan yang kini memilikinya. Anda dapat mengubah urutannya, menaruh garis di antaranya, dan memilih ukuran gambar. Tombol kanan pada sebuah tombol juga dapat langsung menghapusnya. Jika tidak semuanya muat, roda tetikus menggesernya.</p>
+<p><b>{{tool-program}}</b> menambahkan tombol untuk program atau direktori Anda sendiri. {{tool-help}} Tulis tanda-tanda itu tanpa tanda kutip, nama dengan spasi sudah ditangani. Cara tercepat adalah menyeret program, berkas, atau direktori dari panel ke bilah alat.</p>
+
 <h3 id="settings-files">{{page-files}}</h3>
-<p>Ikon, cara menulis ukuran dan tanggal, dan apakah berkas tersembunyi ditampilkan. Di <b>{{type-colors}}</b> Anda dapat memberi warna pada jenis berkas, misalnya semua <code>*.zip; *.7z</code>. Pola pertama yang cocok menentukan, jadi taruh yang khusus di atas.</p>
+<p>Ikon, cara menulis ukuran dan tanggal, dan apakah berkas tersembunyi ditampilkan. Jika angkanya tidak muat di kolom, ukuran ditampilkan dengan satuan, misalnya <code>1.2 MB</code>. Di <b>{{type-colors}}</b> Anda dapat memberi warna pada jenis berkas, misalnya semua <code>*.zip; *.7z</code>. Pola pertama yang cocok menentukan, jadi taruh yang khusus di atas.</p>
+<p>Berkas yang cocok dengan pola di <b>{{ignore-files|plain}}</b> tidak terlihat meskipun berkas tersembunyi ditampilkan. Direktori dapat dibedakan dengan tanda kurung atau garis miring, dan nama dapat diurutkan tanda demi tanda, bukan menurut nilai angka.</p>
 
 <h3 id="settings-control">{{page-control}}</h3>
 <p><b>{{key-profile|plain}}</b> tersedia dalam dua kumpulan. <b>Total Commander</b> adalah pilihan awal. <b>{{profile-native}}</b> mengubah yang berikut menjadi seperti di program lain:</p>
@@ -679,6 +684,7 @@
 </tbody>
 </table>
 <p>Untuk <strong>pintasan Anda sendiri</strong>, cari perintahnya di daftar, tekan <b>{{change}}</b>, lalu tombol-tombol yang baru. Pintasan itu menggantikan semua pintasan yang dimiliki perintah tersebut. Jika sebelumnya milik perintah lain, program memberi tahu perintah mana yang kehilangan pintasannya. <b>{{reset}}</b> mengembalikan ke semula. Perubahan ini langsung berlaku.</p>
+<p><b>{{quick-keys|plain}}</b> dapat menunggu <kbd data-os="linux windows">Alt</kbd><kbd data-os="mac">⌥</kbd> bersama sebuah huruf; huruf saja kemudian memulai perintah di baris perintah. Dengan <b>{{single-click}}</b>, cara menandai dengan tetikus tidak berubah.</p>
 <div data-os="mac">
 <p>Di Mac, pintasan memakai <kbd>⌘</kbd> di tempat sistem lain memakai Ctrl; <b>{{strict-ctrl}}</b> mengubahnya. {{mac-function-keys}}</p>
 </div>
@@ -687,8 +693,18 @@
 <ul>
 <li><b>{{editor|plain}}</b> dan <b>{{terminal-program|plain}}</b>: sebuah perintah, termasuk parameternya. Jalur yang mengandung spasi ditulis dalam tanda petik.<span data-os="linux"> Editor yang berjalan di terminal, seperti <code>vim</code> atau <code>nano</code>, akan dibukakan terminal.</span></li>
 <li><b>{{on-conflict|plain}}</b> dan <b>{{verify-copy}}</b> menentukan apa yang disarankan dialog penyalinan.</li>
-<li><b>{{confirm-delete}}</b>: bertanya sebelum menghapus.</li>
-<li><b>{{advanced}}</b>: pengklonaan, ukuran penyangga, dan penyalinan tanpa cache sistem. Nilai bawaannya sudah baik; ubahlah hanya jika Anda mengukur perbedaannya.</li>
+<li><b>{{viewer|plain}}</b>: program yang dijalankan oleh {{key:view-external}}.</li>
+<li><b>{{archives-as-dirs}}</b>: jika dimatikan, {{key1:open}} membuka arsip di programnya sendiri. {{key:package-contents}} tetap masuk ke dalamnya.</li>
+<li><b>{{confirm-delete|plain}}</b>: selalu, hanya untuk direktori, atau tidak pernah. Tanpa <b>{{f8-to-trash}}</b>, {{key:delete}} juga menghapus untuk selamanya.</li>
+</ul>
+
+<h3 id="settings-system">{{page-system}}</h3>
+<ul>
+<li><b>{{use-clone}}</b>: matikan jika setiap salinan harus benar-benar disimpan untuk kedua kalinya, misalnya sebagai perlindungan dari bagian disk yang rusak.</li>
+<li data-os="linux mac"><b>{{copy-extended}}</b>: <span data-os="linux">Daftar akses (ACL) tetap dipertahankan tanpa pilihan ini.</span><span data-os="mac">Tanda berkas yang diunduh dari internet tetap dipertahankan tanpa pilihan ini.</span></li>
+<li data-os="linux"><b>{{flush-removable}}</b>: penyalinan lebih lama, tetapi setelah selesai tidak ada data yang masih menunggu di memori. Tetap keluarkan disk sebelum mencabutnya.</li>
+<li><b>{{ignore-hour}}</b>: berlaku untuk mengganti berkas yang lebih lama dan untuk sinkronisasi.</li>
+<li><b>{{large-files}}</b>: nilai bawaan sudah baik; ubah hanya jika Anda mengukur perbedaannya.</li>
 </ul>
 
 <h3 id="settings-history">{{page-history}}</h3>
@@ -764,6 +780,7 @@
 <thead><tr><th>Perintah</th><th>Pintasan</th></tr></thead>
 <tbody>
 <tr><td>{{cmd-view}}</td><td>{{key:view}}</td></tr>
+<tr><td>{{cmd-view-external}}</td><td>{{key:view-external}}</td></tr>
 <tr><td>{{cmd-edit}}</td><td>{{key:edit}}</td></tr>
 <tr><td>{{cmd-new-file}}</td><td>{{key:new-file}}</td></tr>
 <tr><td>{{cmd-copy}}</td><td>{{key:copy}}</td></tr>
@@ -890,6 +907,7 @@
 <thead><tr><th>Perintah</th><th>Pintasan</th></tr></thead>
 <tbody>
 <tr><td>{{cmd-settings|plain}}</td><td>{{key:settings}}</td></tr>
+<tr><td>{{cmd-tool-bar|plain}}</td><td>{{key:tool-bar}}</td></tr>
 <tr><td>{{cmd-toggle-theme}}</td><td>{{key:toggle-theme}}</td></tr>
 <tr><td>{{cmd-manual}}</td><td>{{key:manual}}</td></tr>
 <tr><td>{{cmd-help}}</td><td>{{key:help}}</td></tr>
@@ -903,8 +921,8 @@
 <h2>Beralih dari Total Commander</h2>
 <p>Dua panel, tombol fungsi, pola, kode untuk mengganti banyak nama, dan cara menandai sama seperti yang Anda kenal. Server dan direktori favorit Anda dapat <a href="#import">diimpor</a>. Inilah yang berbeda:</p>
 <ul>
-<li><strong>Plugin</strong> tidak dapat dipakai. Banyak hal yang menjadi alasan memasangnya sudah tersedia: SFTP, WebDAV, S3, 7z, dan checksum.</li>
-<li>Tidak ada <strong>bilah tombol yang dapat diubah</strong>, menu pengguna, atau kolom buatan sendiri.</li>
+<li>Dari <strong>plugin</strong>, hanya yang untuk arsip (WCX) dapat dipakai. Banyak hal yang menjadi alasan memasangnya sudah tersedia: SFTP, WebDAV, S3, 7z, dan checksum.</li>
+<li>Hanya ada <strong>satu bilah tombol</strong>, tanpa menu pengguna dan tanpa kolom buatan sendiri.</li>
 <li>Arsip RAR hanya dapat dibaca. ZIP, 7z, dan tar dapat diubah.</li>
 <li>{{key:edit-path}} mengedit jalur. Berapa ruang yang dipakai berkas ditunjukkan oleh <b>{{cmd-occupied-space|plain}}</b>, atau {{key:toggle-select-size}} pada direktori.</li>
 <li>Baris perintah tidak menampilkan keluaran; {{key:terminal}} membuka terminal.</li>

@@ -11,8 +11,52 @@ use std::{
     ffi::OsString,
     sync::Arc,
     sync::atomic::{AtomicU64, Ordering},
-    time::Duration,
+    time::{Duration, SystemTime},
 };
+
+/// What a panel shows and in which order, from the settings.
+#[derive(Debug, Clone)]
+pub struct Rules {
+    pub natural_order: bool,
+    pub directories_by_name: bool,
+    pub ignore: Option<Mask>,
+    pub hide_system: bool,
+    /// Times that differ by one hour are the same.
+    pub ignore_hour: bool,
+}
+
+impl Default for Rules {
+    fn default() -> Self {
+        Self {
+            natural_order: true,
+            directories_by_name: false,
+            ignore: None,
+            hide_system: false,
+            ignore_hour: false,
+        }
+    }
+}
+
+impl Rules {
+    pub fn of(c: &crate::config::Config) -> Self {
+        let v = &c.view;
+        Self {
+            natural_order: v.natural_order,
+            directories_by_name: v.directories_by_name,
+            ignore: Some(v.ignore.trim()).filter(|m| !m.is_empty()).map(Mask::parse),
+            hide_system: v.hide_system,
+            ignore_hour: c.io.ignore_hour,
+        }
+    }
+
+    /// Windows marks its own files as hidden and system at once.
+    fn shows(&self, e: &FileEntry) -> bool {
+        const OF_THE_SYSTEM: u32 = 2 | 4;
+        let system = e.meta.attributes.is_some_and(|a| a & OF_THE_SYSTEM == OF_THE_SYSTEM);
+        !(self.hide_system && system)
+            && self.ignore.as_ref().is_none_or(|m| !m.matches(&e.name.to_string_lossy()))
+    }
+}
 
 /// Measured size of a directory.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -66,6 +110,7 @@ pub struct Panel {
     pub path: VfsPath,
     pub sort: Sort,
     pub show_hidden: bool,
+    rules: Arc<Rules>,
     /// Flat listing of all files below `path`.
     pub branch: bool,
     /// Only from these files and directories.
@@ -113,6 +158,7 @@ impl Panel {
             path,
             sort: Sort::default(),
             show_hidden: false,
+            rules: Arc::default(),
             branch: false,
             branch_of: None,
             locked: false,
@@ -141,6 +187,7 @@ impl Panel {
         let mut p = Self::new(self.vfs.clone(), self.path.clone());
         p.sort = self.sort;
         p.show_hidden = self.show_hidden;
+        p.rules = self.rules.clone();
         (p.brief, p.thumbs) = (self.brief, self.thumbs);
         p.set_entries(self.entries.clone(), None);
         p.cursor = self.cursor.min(p.len().saturating_sub(1));
@@ -270,7 +317,11 @@ impl Panel {
         let size = |e: &FileEntry| sizes.get(&e.path).map_or(e.meta.size, |s| s.bytes);
         let name = |i: &usize| {
             let e = &entries[*i];
-            (!e.meta.kind.is_dir_like(), NaturalKey::new(&e.display_name()))
+            let key = match self.rules.natural_order {
+                true => NaturalKey::new(&e.display_name()),
+                false => NaturalKey::plain(&e.display_name()),
+            };
+            (!e.meta.kind.is_dir_like(), key)
         };
         // Name order first; the stable sorts below keep it for equal keys.
         if self.sort.key != SortKey::None {
@@ -299,6 +350,11 @@ impl Panel {
             (SortKey::Attr, true) => view.sort_by_key(|i| Reverse(attributes(i))),
         }
         view.sort_by_key(|i| dir_last(&entries[*i]));
+        if self.rules.directories_by_name && !matches!(self.sort.key, SortKey::Name | SortKey::None)
+        {
+            let dirs = view.partition_point(|i| entries[*i].meta.kind.is_dir_like());
+            view[..dirs].sort_by_cached_key(name);
+        }
         self.sorted = view;
         self.apply_filter();
     }
@@ -308,6 +364,7 @@ impl Panel {
         let shown = |i: &usize| {
             let e = &self.entries[*i];
             (self.show_hidden || !e.meta.hidden)
+                && self.rules.shows(e)
                 && self.only.as_ref().is_none_or(|l| l.contains(&e.path))
                 && (self.filter.is_empty() || mask.matches(&e.name.to_string_lossy()))
         };
@@ -343,6 +400,14 @@ impl Panel {
         self.show_hidden = on;
         self.keeping_cursor(Self::apply_filter);
         self.drop_invisible_selection();
+    }
+
+    pub fn set_rules(&mut self, rules: &Arc<Rules>) {
+        if !Arc::ptr_eq(&self.rules, rules) {
+            self.rules = rules.clone();
+            self.keeping_cursor(Self::rebuild);
+            self.drop_invisible_selection();
+        }
     }
 
     pub fn filter(&self) -> &str {
@@ -431,14 +496,17 @@ impl Panel {
     }
 
     /// Typing jumps to the next name with this prefix, starting at the cursor.
-    pub fn quick_search(&mut self, prefix: &str) -> bool {
-        let p = fold(prefix);
+    /// With `inside` the text may be anywhere in the name.
+    pub fn quick_search(&mut self, text: &str, inside: bool) -> bool {
+        let p = fold(text);
         let off = self.has_parent_row() as usize;
         let n = self.view.len();
         let start = self.cursor.saturating_sub(off);
         for k in 0..n {
             let i = (start + k) % n;
-            if fold(&self.entries[self.view[i]].name.to_string_lossy()).starts_with(&p) {
+            let name = fold(&self.entries[self.view[i]].name.to_string_lossy());
+            let found = if inside { name.contains(&p) } else { name.starts_with(&p) };
+            if found {
                 self.cursor = i + off;
                 return true;
             }
@@ -616,11 +684,13 @@ impl Panel {
             };
             files.map(|e| (name(e), e)).collect()
         }
+        let hour = self.rules.ignore_hour;
         let newer = |a: &FileEntry, b: Option<&&FileEntry>| {
             let Some(b) = b else { return true };
             // Some file systems keep only every other second.
             let near = Duration::from_secs(2);
             match (a.meta.modified, b.meta.modified) {
+                (Some(x), Some(y)) if hour && an_hour_apart(x, y) => a.meta.size != b.meta.size,
                 (Some(x), Some(y)) if x > y + near => true,
                 (Some(x), Some(y)) if y > x + near => false,
                 _ => a.meta.size != b.meta.size,
@@ -712,6 +782,13 @@ impl Panel {
     }
 }
 
+/// As daylight saving moves times on some disks.
+pub fn an_hour_apart(a: SystemTime, b: SystemTime) -> bool {
+    let gap = a.duration_since(b).unwrap_or_else(|e| e.duration());
+    // Some file systems keep only every other second.
+    gap.abs_diff(Duration::from_secs(3600)) <= Duration::from_secs(2)
+}
+
 /// When `inner` lies below `outer`, the name inside `outer` that leads to it.
 fn path_child(outer: &VfsPath, inner: &VfsPath) -> Option<OsString> {
     inner.relative_to(outer)?.into_iter().next()
@@ -733,8 +810,9 @@ impl Tabs {
     pub fn current_mut(&mut self) -> &mut Panel {
         &mut self.items[self.active]
     }
-    pub fn open(&mut self, p: Panel) {
-        self.active += 1;
+    /// Behind all others or next to the current one.
+    pub fn open(&mut self, p: Panel, at_end: bool) {
+        self.active = if at_end { self.items.len() } else { self.active + 1 };
         self.items.insert(self.active, p);
     }
     /// All that are not locked, but one always stays.
@@ -838,6 +916,63 @@ mod tests {
         assert_eq!(names(&p), ["zdir", "b9.txt", "a.rs", "b10.txt"]);
         p.set_sort(Sort { key: SortKey::Ext, descending: true });
         assert_eq!(names(&p), ["zdir", "b9.txt", "b10.txt", "a.rs"]);
+    }
+
+    #[test]
+    fn rules_of_the_settings() {
+        let dir = |n: &str, s| entry("/d", n, FileKind::Dir, s);
+        let file = |n: &str, s| entry("/d", n, FileKind::File, s);
+        let mut p = panel();
+        let mut own = file("pagefile.sys", 9);
+        own.meta.attributes = Some(2 | 4);
+        let mut hidden = file("only-hidden", 8);
+        hidden.meta.attributes = Some(2);
+        p.set_entries(
+            vec![
+                dir("a10", 0),
+                dir("a9", 0),
+                file("b10", 1),
+                file("b9", 2),
+                file("x.bak", 3),
+                own,
+                hidden,
+            ],
+            None,
+        );
+        assert_eq!(names(&p)[..4], ["a9", "a10", "b9", "b10"]);
+        p.select_mask(&Mask::parse("*"), true, true);
+        let mut c = crate::config::Config::default();
+        c.view.natural_order = false;
+        c.view.hide_system = true;
+        c.view.ignore = "*.bak; a9".into();
+        p.set_rules(&Arc::new(Rules::of(&c)));
+        assert_eq!(names(&p), ["a10", "b10", "b9", "only-hidden"]);
+        // Nothing may happen to what is out of sight.
+        assert_eq!((p.selected_count(), p.targets().len()), (4, 4));
+
+        // The sizes of directories count, unless they are to stay by name.
+        let mut p = panel();
+        p.set_entries(vec![dir("a", 0), dir("b", 0), dir("c", 0)], None);
+        let size = |n: &str, bytes| {
+            let path = VfsPath::posix(format!("/d/{n}"));
+            (path, DirSize { bytes, partial: false })
+        };
+        p.set_dir_sizes([size("a", 1), size("b", 3), size("c", 2)]);
+        p.set_sort(Sort { key: SortKey::Size, descending: true });
+        assert_eq!(names(&p), ["b", "c", "a"]);
+        c.view.directories_by_name = true;
+        p.set_rules(&Arc::new(Rules::of(&c)));
+        assert_eq!(names(&p), ["a", "b", "c"]);
+        // Also in a new tab.
+        assert_eq!(names(&p.duplicate()), ["a", "b", "c"]);
+    }
+
+    #[test]
+    fn one_hour_is_no_difference() {
+        let t = SystemTime::UNIX_EPOCH + Duration::from_secs(1_000_000);
+        let at = |s: u64| t + Duration::from_secs(s);
+        assert!(an_hour_apart(t, at(3601)) && an_hour_apart(at(3598), t));
+        assert!(!an_hour_apart(t, t) && !an_hour_apart(t, at(3700)) && !an_hour_apart(t, at(7200)));
     }
 
     #[test]
@@ -979,9 +1114,13 @@ mod tests {
     #[test]
     fn quick_search_and_same_ext() {
         let mut p = panel();
-        assert!(p.quick_search("B"));
+        assert!(p.quick_search("B", false));
         assert_eq!(p.current().unwrap().name, "b9.txt");
-        assert!(!p.quick_search("nope"));
+        assert!(!p.quick_search("nope", false));
+        let at = p.cursor();
+        assert!(!p.quick_search(".tx", false) && p.quick_search(".TX", true));
+        assert_eq!(p.current().unwrap().split_name().1, "txt");
+        p.set_cursor(at);
         p.select_same_extension(true);
         assert_eq!(p.totals(true), Totals { files: 2, dirs: 0, bytes: 6, partial: false });
     }
@@ -1038,7 +1177,7 @@ mod tests {
     fn tabs_close() {
         let mut t = Tabs::new(panel());
         assert!(!t.close(0));
-        t.open(panel());
+        t.open(panel(), false);
         assert_eq!(t.active, 1);
         t.cycle(false);
         assert_eq!(t.active, 0);

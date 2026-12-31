@@ -6,10 +6,29 @@ use std::rc::Rc;
 
 /// Room for a date and time.
 pub fn date_width() -> Pixels {
-    match uc_core::format::date_style() {
+    let usual = match uc_core::format::date_style() {
         uc_core::format::DateStyle::American => px(148.),
         _ => px(126.),
+    };
+    if uc_core::format::has_seconds() { usual + px(20.) } else { usual }
+}
+
+/// Size of a file in a cell of this width, with units if the digits would not
+/// fit. For the font of the element that is being drawn.
+pub fn size_text(n: u64, before: &str, width: Pixels, bold: bool, window: &Window) -> String {
+    let mut style = window.text_style();
+    if bold {
+        style.font_weight = FontWeight::SEMIBOLD;
     }
+    let size = style.font_size.to_pixels(window.rem_size());
+    let forms = uc_core::format::size_forms(n).map(|f| format!("{before}{f}"));
+    let fits = |s: &String| {
+        let runs = [style.to_run(s.len())];
+        let line = window.text_system().shape_line(s.clone().into(), size, &runs, None);
+        line.width <= width
+    };
+    let found = forms.iter().find(|f| fits(f)).unwrap_or(&forms[2]);
+    found.clone()
 }
 
 /// Button that shows the chosen option and offers the others below it.

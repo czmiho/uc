@@ -84,6 +84,7 @@ pub fn open(a: &mut Commander, cx: &mut Context<Commander>) {
         let marked = if p.selected_count() > 0 { p.targets() } else { Vec::new() };
         marked.into_iter().filter_map(|e| e.path.relative_to(&base)).collect()
     });
+    let ignore_hour = a.config.io.ignore_hour;
     crate::tool_window(&t!("cmd-sync-dirs"), 1040., 680., cx, move |window, cx| {
         cx.new(|cx| {
             let mask = cx.new(|cx| InputState::new(window, cx));
@@ -138,7 +139,7 @@ pub fn open(a: &mut Commander, cx: &mut Context<Commander>) {
                 start: [left.path.clone(), right.path.clone()],
                 left,
                 right,
-                o: SyncOptions::default(),
+                o: SyncOptions { ignore_hour, ..Default::default() },
                 paths,
                 mask,
                 marked,
@@ -589,13 +590,18 @@ impl SyncView {
         }
     }
 
-    fn rows(&mut self, r: Range<usize>, cx: &mut Context<Self>) -> Vec<AnyElement> {
+    fn rows(
+        &mut self,
+        r: Range<usize>,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> Vec<AnyElement> {
         let c = colors(cx);
         let cells = |e: &Option<FileEntry>, name: String, mirror: bool| {
             let (size, date) = match e {
                 Some(e) if e.meta.is_dir() => (t!("dir-mark"), String::new()),
                 Some(e) => (
-                    format::file_size(e.meta.size),
+                    size_text(e.meta.size, "", px(90.), false, window),
                     e.meta.modified.map(format::date_time).unwrap_or_default(),
                 ),
                 None => Default::default(),
@@ -919,7 +925,7 @@ impl Render for SyncView {
                         uniform_list(
                             "rows",
                             self.shown.len(),
-                            cx.processor(|v, r, _, cx| v.rows(r, cx)),
+                            cx.processor(|v, r, w, cx| v.rows(r, w, cx)),
                         )
                         .track_scroll(&self.scroll)
                         .size_full(),

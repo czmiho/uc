@@ -3,19 +3,22 @@
 use crate::{
     commander::{Commander, Goto, RightDrag, command_name},
     dialogs,
-    menus::{Entry, TOOLS, command_icon, item},
+    menus::{Entry, command_icon, item},
     prelude::*,
+    toolbar::{self, Tool},
 };
+use component::tooltip::Tooltip;
 use std::{cell::OnceCell, ops::Range, path::PathBuf, rc::Rc, time::Duration};
 use uc_core::{
-    FileEntry, FileKind, VfsPath, VfsRef, format,
+    FileEntry, FileKind, VfsPath, VfsRef,
+    config::{DirStyle, IconChoice},
+    format,
     keymap::{Chord, Command},
     panel::{Panel, Row, SortKey},
 };
 
 pub const ROW: Pixels = px(20.);
 pub const MENU_BAR: Pixels = px(24.);
-pub const TOOL_BAR: Pixels = px(32.);
 /// Between the panels; it can be moved.
 pub const DIVIDER: Pixels = px(4.);
 /// The lines with the volumes, tabs and the path.
@@ -90,7 +93,7 @@ impl DraggedFiles {
         let e = t.items.iter().find(|e| current.is_some_and(|c| c.path == e.path));
         if let Some(e) = e.or(t.items.first()) {
             let local = t.src.local_path(&e.path);
-            show_while_dragging(&Icons::load(false).kind(e, local.as_deref()));
+            show_while_dragging(&Icons::load(false, 16).kind(e, local.as_deref()));
         }
     }
 
@@ -308,21 +311,30 @@ impl Commander {
             }
         }
         self.focus_side(side, window, cx);
-        if e.click_count == 2 {
+        if e.click_count == 2 && !self.config.single_click {
             self.open_current(false, window, cx);
         }
     }
 
     /// The button is up again and nothing was dragged.
-    fn row_click(&mut self, side: usize, e: &ClickEvent, cx: &mut Context<Self>) {
+    fn row_click(
+        &mut self,
+        side: usize,
+        e: &ClickEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let m = e.modifiers();
-        if self.marks_with_left()
-            && !m.shift
-            && !m.secondary(cx)
-            && self.sides[side].rename.is_none()
-        {
+        if m.shift || m.secondary(cx) || self.sides[side].rename.is_some() {
+            return;
+        }
+        if self.marks_with_left() {
             self.panel_mut(side).clear_selection();
             cx.notify();
+        }
+        // The second half of a double click would open what is there now.
+        if self.config.single_click && e.click_count() == 1 {
+            self.open_current(false, window, cx);
         }
     }
 
@@ -433,38 +445,63 @@ impl Commander {
         &mut self,
         side: usize,
         range: Range<usize>,
+        window: &Window,
         cx: &mut Context<Self>,
     ) -> Vec<AnyElement> {
-        range.filter_map(|i| Some(self.row(side, i, cx)?.into_any_element())).collect()
+        range.filter_map(|i| Some(self.row(side, i, window, cx)?.into_any_element())).collect()
     }
 
-    fn row(&self, side: usize, i: usize, cx: &mut Context<Self>) -> Option<Stateful<Div>> {
-        let c = colors(cx);
+    fn row(
+        &self,
+        side: usize,
+        i: usize,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> Option<Stateful<Div>> {
+        let c = self.list_colors(cx);
+        let v = &self.config.view;
         let s = &self.sides[side];
         let p = s.tabs.current();
         let active = self.active == side;
         let pictures = s.pictures();
         let picture = self.scaled(crate::thumbs::SIDE);
-        let parent = Icon::from(IconName::CornerLeftUp).size(self.scaled(px(14.))).flex_none();
+        let parent = Icon::from(IconName::CornerLeftUp).size(self.scaled(s.icon - px(2.)));
+        let parent = parent.flex_none();
+        let whole = p.brief || v.joined_extension;
         let (name, ext, size, date, attr, color, icon, selected, edited);
         match p.row(i)? {
             Row::Parent => {
-                (name, ext, size) = ("..".to_string(), String::new(), String::new());
+                let up = if v.directories == DirStyle::Brackets { "[..]" } else { ".." };
+                (name, ext, size) = (up.to_string(), String::new(), String::new());
                 (date, attr, color) = (String::new(), String::new(), c.text);
                 (icon, selected, edited) = (parent.into_any_element(), false, None);
             }
             Row::Entry(e) => {
-                (name, ext) =
-                    if p.brief { (e.display_name(), String::new()) } else { e.split_name() };
+                (name, ext) = match v.directories {
+                    _ if !e.meta.kind.is_dir_like() && !whole => e.split_name(),
+                    DirStyle::Brackets if e.meta.kind.is_dir_like() => {
+                        (format!("[{}]", e.display_name()), String::new())
+                    }
+                    DirStyle::Slash if e.meta.kind.is_dir_like() => {
+                        (e.display_name() + std::path::MAIN_SEPARATOR_STR, String::new())
+                    }
+                    _ => (e.display_name(), String::new()),
+                };
+                selected = p.is_selected(e);
                 size = match p.size_of(e) {
-                    Some(n) if p.is_partial(e) => format!("≥ {}", format::file_size(n)),
-                    Some(n) => format::file_size(n),
+                    // It is not shown.
+                    Some(_) if p.brief => String::new(),
+                    Some(n) => {
+                        // With the space at both sides.
+                        let room = self.scaled(self.columns()[1]) - window.rem_size() * 0.5;
+                        let before = if p.is_partial(e) { "≥ " } else { "" };
+                        size_text(n, before, room, selected, window)
+                    }
                     None if e.meta.kind.is_dir_like() => t!("dir-mark"),
                     None => String::new(),
                 };
                 date = e.meta.modified.map(format::date_time).unwrap_or_default();
                 attr = attributes(e);
-                selected = p.is_selected(e);
                 color = if selected { c.selected } else { self.color_of(e, &c) };
                 icon = match pictures.then(|| self.thumb(&p.vfs, e, picture, cx)).flatten() {
                     Some(i) => i,
@@ -475,12 +512,13 @@ impl Commander {
             }
         }
         let cursor = i == p.cursor();
-        let single = p.row(i).and_then(|r| match r {
-            Row::Entry(e) if !p.is_selected(e) => Some(e.path.clone()),
+        let one = p.row(i).and_then(|r| match r {
+            Row::Entry(e) if !p.is_selected(e) => Some(e),
             _ => None,
         });
-        let drag_label = match single {
-            Some(_) => name.clone(),
+        let single = one.map(|e| e.path.clone());
+        let drag_label = match one {
+            Some(e) => e.display_name(),
             None => t!("files", count = p.selected_count() as i64),
         };
         let into = drop_target(p, i).filter(|_| i != 0 || !p.vfs.capabilities().virtual_list);
@@ -493,9 +531,16 @@ impl Commander {
                 .when(right, |d| d.text_right())
                 .child(text)
         };
-        let dim = if selected { c.selected } else { c.dim };
+        let dim = match (selected, cursor && active) {
+            (true, _) => c.selected,
+            (_, true) => c.cursor_text.opacity(0.75),
+            _ => c.dim,
+        };
         let this = cx.weak_entity();
         let far = this.clone();
+        // Not while a name is being changed.
+        let tip = (v.name_tips && i >= p.has_parent_row() as usize && edited.is_none())
+            .then(|| (this.clone(), name.clone()));
         let row = h_flex()
             .id(("row", i))
             .h(s.row())
@@ -522,10 +567,20 @@ impl Commander {
             })
             .when(!p.brief, |d| {
                 let [w_ext, w_size, w_date, w_attr] = self.columns();
-                d.child(cell(w_ext, false, ext))
+                d.when(!whole, |d| d.child(cell(w_ext, false, ext)))
                     .child(cell(w_size, true, size))
                     .when(s.room >= 1, |d| d.child(cell(w_date, true, date).text_color(dim)))
                     .when(s.room >= 2, |d| d.child(cell(w_attr, true, attr).text_color(dim)))
+            })
+            .when_some(tip, |d, (this, name)| {
+                d.tooltip(move |w, cx| {
+                    let fits =
+                        this.read_with(cx, |a, cx| a.name_fits(side, &name, selected, w, cx));
+                    match fits {
+                        Ok(false) => Tooltip::new(name.clone()).build(w, cx),
+                        _ => cx.new(|_| gpui_kit::Empty).into(),
+                    }
+                })
             })
             .on_mouse_down(
                 MouseButton::Left,
@@ -559,15 +614,51 @@ impl Commander {
                 let _ = this.read_with(cx, |a, _| d.show_picture(a));
                 Some(ExternalDragPayload::Files(FileDragPaths::new(files)))
             })
-            .on_click(cx.listener(move |a, e, _, cx| a.row_click(side, e, cx)));
+            .on_click(cx.listener(move |a, e, w, cx| a.row_click(side, e, w, cx)));
         Some(match into {
             Some(to) => self.accept(row, move |a| Some((a.place(side).0, to.clone())), cx),
             None => row,
         })
     }
 
+    /// Is the whole name of a file to be seen?
+    fn name_fits(&self, side: usize, name: &str, marked: bool, window: &Window, cx: &App) -> bool {
+        let s = &self.sides[side];
+        // The lines around the panel and the row, and the space next to the name.
+        let mut room = match s.tabs.current().brief {
+            true => s.area.width / s.grid().1 as f32 - px(18.),
+            false => {
+                let [w_ext, w_size, w_date, w_attr] = self.columns().map(|w| self.scaled(w));
+                let date = if s.room >= 1 { w_date } else { px(0.) };
+                let attr = if s.room >= 2 { w_attr } else { px(0.) };
+                self.panel_box(side, window).1 - px(20.) - w_ext - w_size - date - attr
+            }
+        };
+        if !s.pictures() && self.config.icons != IconChoice::None {
+            room -= self.scaled(s.icon);
+        }
+        let v = &self.config.view;
+        let mut font = window.text_style();
+        font.font_family = match v.font.is_empty() {
+            true => cx.theme().font_family.clone(),
+            false => v.font.clone().into(),
+        };
+        if marked {
+            font.font_weight = FontWeight::SEMIBOLD;
+        }
+        let text = SharedString::from(name.replace(['\n', '\r'], " "));
+        let runs = [font.to_run(text.len())];
+        let size = px(v.font_size as f32);
+        window.text_system().shape_line(text, size, &runs, None).width <= room
+    }
+
     /// Only names, from top to bottom and then to the right.
-    fn brief(&self, side: usize, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+    fn brief(
+        &self,
+        side: usize,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement + use<> {
         let s = &self.sides[side];
         let ((rows, columns), n) = (s.grid(), s.tabs.current().len());
         let first = s.first_column.min(n.div_ceil(rows).saturating_sub(columns));
@@ -579,12 +670,9 @@ impl Commander {
             .items_start()
             .children((first..first + columns).map(|k| {
                 let range = k * rows..((k + 1) * rows).min(n);
-                v_flex()
-                    .w(width)
-                    .h_full()
-                    .min_w_0()
-                    .overflow_hidden()
-                    .children(range.filter_map(|i| self.row(side, i, cx)).collect::<Vec<_>>())
+                v_flex().w(width).h_full().min_w_0().overflow_hidden().children(
+                    range.filter_map(|i| self.row(side, i, window, cx)).collect::<Vec<_>>(),
+                )
             }))
             .on_scroll(cx.listener(move |a, e: &ScrollEvent, _, cx| {
                 let s = &mut a.sides[side];
@@ -673,12 +761,10 @@ impl Commander {
             .border_color(c.border)
             .bg(c.bar)
             .child(col(SortKey::Name, "by-name", t!("column-name"), cx).flex_1())
-            .child(
-                col(SortKey::Ext, "by-ext", t!("column-ext"), cx)
-                    .relative()
-                    .w(w_ext)
-                    .child(line(0, "size-ext", cx)),
-            )
+            .when(!self.config.view.joined_extension, |d| {
+                let ext = col(SortKey::Ext, "by-ext", t!("column-ext"), cx);
+                d.child(ext.relative().w(w_ext).child(line(0, "size-ext", cx)))
+            })
             .child(
                 col(SortKey::Size, "by-size", t!("column-size"), cx)
                     .relative()
@@ -723,6 +809,11 @@ impl Commander {
                         }))
                 },
             ))
+    }
+
+    pub fn shows_tabs(&self, side: usize) -> bool {
+        let several = self.config.tabs.show_single || self.sides[side].tabs.items.len() > 1;
+        self.config.bars.tabs && several
     }
 
     fn tab_bar(&self, side: usize, cx: &mut Context<Self>) -> impl IntoElement + use<> {
@@ -918,7 +1009,7 @@ impl Commander {
         div().h(px(20.)).px_2().truncate().text_sm().bg(colors(cx).bar).child(text)
     }
 
-    fn side(&self, side: usize, cx: &mut Context<Self>) -> AnyElement {
+    fn side(&self, side: usize, window: &Window, cx: &mut Context<Self>) -> AnyElement {
         let c = colors(cx);
         let s = &self.sides[side];
         let names = ["left", "right"];
@@ -930,7 +1021,7 @@ impl Commander {
         }
         frame
             .when(bars.volumes, |d| d.child(self.volume_bar(side, cx)))
-            .when(bars.tabs, |d| d.child(self.tab_bar(side, cx)))
+            .when(self.shows_tabs(side), |d| d.child(self.tab_bar(side, cx)))
             .child(self.path_bar(side, cx))
             .when(!s.tabs.current().brief, |d| d.child(self.list_font(self.header(side, cx))))
             .child(
@@ -940,7 +1031,7 @@ impl Commander {
                     .flex_1()
                     .min_h_0()
                     .relative()
-                    .bg(c.panel)
+                    .bg(self.list_colors(cx).panel)
                     .key_context("UcPanel")
                     .track_focus(&s.focus)
                     .on_key_down(cx.listener(|a, e: &KeyDownEvent, w, cx| a.key(e, w, cx)))
@@ -973,13 +1064,13 @@ impl Commander {
                     }))
                     .map(|d| {
                         if s.tabs.current().brief {
-                            return d.child(self.brief(side, cx));
+                            return d.child(self.brief(side, window, cx));
                         }
                         d.child(
                             uniform_list(
                                 names[side],
                                 s.tabs.current().len(),
-                                cx.processor(move |a, r, _, cx| a.rows(side, r, cx)),
+                                cx.processor(move |a, r, w, cx| a.rows(side, r, w, cx)),
                             )
                             .track_scroll(&s.scroll)
                             .size_full(),
@@ -1066,6 +1157,8 @@ impl Commander {
     pub fn columns(&self) -> [Pixels; 4] {
         let usual = [EXT, SIZE, date_width(), ATTR];
         std::array::from_fn(|i| match self.columns[i] {
+            // It stands with the name.
+            _ if i == 0 && self.config.view.joined_extension => px(0.),
             0. => usual[i],
             w => px(w),
         })
@@ -1082,11 +1175,11 @@ impl Commander {
         let now = self.columns().map(f32::from);
         let mut by = f32::from((e.position.x - from) / self.sides[0].scale);
         by = by.min(now[i] - LEAST);
-        if i > 0 {
+        if i > self.config.view.joined_extension as usize {
             by = by.max(LEAST - now[i - 1]);
             self.columns[i - 1] = now[i - 1] + by;
         } else {
-            by = by.max(now[0] - 600.);
+            by = by.max(now[i] - 600.);
         }
         self.columns[i] = now[i] - by;
         self.sizing = Some((i, from + px(by * self.sides[0].scale)));
@@ -1106,26 +1199,64 @@ impl Commander {
     fn tool_bar(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let c = colors(cx);
         let active = self.jobs.active();
-        let mut bar = h_flex().h(TOOL_BAR).px_1().bg(c.bar).border_b_1().border_color(c.border);
-        for (i, group) in TOOLS.iter().enumerate() {
-            if i > 0 {
-                bar = bar.child(div().mx_1().w(px(1.)).h(px(20.)).bg(c.border));
-            }
-            for command in group.iter().copied() {
-                let tip = self.tip(command);
-                bar = bar.child(
-                    Button::new(command.id())
-                        .ghost()
-                        .small()
-                        .children(command_icon(command, cx).map(|i| i.size(px(19.))))
-                        .accessibility_label(tip.clone())
-                        .tooltip(tip)
-                        .selected(self.is_on(command))
-                        .on_click(cx.listener(move |a, _, w, cx| a.run(command, w, cx))),
-                );
-            }
+        let size = px(self.config.bars.tool_size as f32);
+        let mut row = h_flex()
+            .id("tools")
+            .test_support()
+            .flex_1()
+            .min_w_0()
+            .h_full()
+            // More of them than there is room for are moved by the wheel.
+            .overflow_x_scroll()
+            .on_mouse_down(
+                MouseButton::Right,
+                cx.listener(|a, e: &MouseDownEvent, w, cx| a.tool_menu(None, e.position, w, cx)),
+            )
+            .drag_over::<DraggedFiles>(move |s, _, _, _| s.bg(c.active))
+            .drag_over::<ExternalPaths>(move |s, _, _, _| s.bg(c.active))
+            .on_drop(cx.listener(|a, d: &DraggedFiles, w, cx| {
+                let t = d.taken(a);
+                let paths = t.items.iter().filter_map(|e| t.src.local_path(&e.path)).collect();
+                a.add_tools(paths, w, cx);
+            }))
+            .on_drop(cx.listener(|a, d: &ExternalPaths, w, cx| {
+                a.add_tools(d.paths().to_vec(), w, cx);
+            }));
+        for (i, b) in self.tools().into_iter().enumerate() {
+            let menu = cx.listener(move |a, e: &MouseDownEvent, w, cx| {
+                cx.stop_propagation();
+                a.tool_menu(Some(i), e.position, w, cx);
+            });
+            let (id, tip, on): (ElementId, _, _) = match &b {
+                Tool::Line => {
+                    let line = div().w(px(1.)).h(size).bg(c.border);
+                    let around = div().id(("line", i)).flex_none().px_1().child(line);
+                    row = row.child(around.on_mouse_down(MouseButton::Right, menu));
+                    continue;
+                }
+                Tool::Command(c) => (c.id().into(), self.tip(*c), self.is_on(*c)),
+                Tool::Program(p) => (("program", i).into(), toolbar::title(p), false),
+            };
+            let icon = self.tool_icon(&b, size, cx);
+            let button = Button::new(id)
+                .ghost()
+                .small()
+                .h(size + px(8.))
+                .child(icon)
+                .accessibility_label(tip.clone())
+                .tooltip(tip)
+                .selected(on)
+                .on_click(cx.listener(move |a, _, w, cx| match &b {
+                    Tool::Command(c) => a.run(*c, w, cx),
+                    Tool::Program(p) => a.run_tool(p, w, cx),
+                    Tool::Line => {}
+                }));
+            row =
+                row.child(div().flex_none().on_mouse_down(MouseButton::Right, menu).child(button));
         }
-        bar.child(div().flex_1()).when(active > 0, |d| {
+        let bar =
+            h_flex().h(self.tool_bar_height()).px_1().bg(c.bar).border_b_1().border_color(c.border);
+        bar.child(row).when(active > 0, |d| {
             d.child(
                 Button::new("active-jobs")
                     .xsmall()
@@ -1176,7 +1307,8 @@ impl Commander {
                             cx.listener(move |a, d: &DraggedFiles, w, cx| {
                                 a.copies.not_needed();
                                 let t = d.taken(a).clone();
-                                let forever = cmd == Command::DeletePermanent;
+                                let forever =
+                                    cmd == Command::DeletePermanent || !a.config.delete_to_trash;
                                 dialogs::delete_from(a, d.side, t.src, t.items, forever, w, cx);
                             }),
                         )
@@ -1260,9 +1392,9 @@ impl Render for Commander {
                             div().flex_none().h_full().w(self.tree_width(window)).child(t)
                         }),
                     )
-                    .child(div().flex_none().h_full().w(widths[0]).child(self.side(0, cx)))
+                    .child(div().flex_none().h_full().w(widths[0]).child(self.side(0, window, cx)))
                     .child(self.divider(cx))
-                    .child(div().flex_none().h_full().w(widths[1]).child(self.side(1, cx))),
+                    .child(div().flex_none().h_full().w(widths[1]).child(self.side(1, window, cx))),
             )
             .when(command_line, |d| {
                 d.child(

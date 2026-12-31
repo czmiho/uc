@@ -252,7 +252,7 @@
 <p>{{key:make-dir}} se zeptá na název. <code>2026/spring</code> vytvoří jeden adresář uvnitř druhého, <code>draft|final</code> vytvoří dva vedle sebe.</p>
 <p>{{key:new-file}} vytvoří prázdný textový soubor a otevře ho v editoru. <b>{{cmd-create-link|plain}}</b> vytvoří ve druhém panelu <span data-os="linux mac">symbolický odkaz</span><span data-os="windows">zástupce</span>.</p>
 <h3 id="trash">{{cmd-delete}}</h3>
-<p>{{key:delete}} přesune soubory do <span data-os="linux mac">koše</span><span data-os="windows">koše</span>. {{key:delete-permanent}} je smaže natrvalo. Obojí se nejdřív zeptá, pokud v nastavení nevypnete volbu <b>{{confirm-delete}}</b>. Smazání odkazu se nikdy nedotkne toho, kam odkaz vede. Pokud je uvnitř adresáře, který mažete natrvalo, připojený jiný disk, program se před smazáním jeho obsahu zeptá.</p>
+<p>{{key:delete}} přesune soubory do <span data-os="linux mac">koše</span><span data-os="windows">koše</span>. {{key:delete-permanent}} je smaže natrvalo. Zda se předem zeptat, určuje v nastavení volba <b>{{confirm-delete|plain}}</b>. Smazání odkazu se nikdy nedotkne toho, kam odkaz vede. Pokud je uvnitř adresáře, který mažete natrvalo, připojený jiný disk, program se před smazáním jeho obsahu zeptá.</p>
 <p><b>{{menu-commands}} › {{cmd-trash-can|plain}}</b> <span data-os="linux windows">ukáže, co bylo smazáno. <b>{{trash-restore}}</b> vrátí vybrané soubory tam, kde byly, ale nikdy nepřepíše to, co tam je teď.</span><span data-os="mac">otevře koš ve Finderu, kde lze soubory vrátit zpět.</span></p>
 <aside class="warn"><p>Servery a archivy koš nemají, takže tam {{key:delete}} maže natrvalo. <span data-os="windows">Nemají ho ani síťové disky a vyměnitelná zařízení, jako jsou flash disky. Tam se program zeptá vždy, i když je potvrzování vypnuté.</span> Dialog řekne, která z obou možností nastane.</p></aside>
 </section>
@@ -335,7 +335,7 @@
 <section id="view">
 <h2>Prohlížení, úpravy a porovnání souborů</h2>
 <h3 id="viewer">{{cmd-view}}</h3>
-<p>{{key:view}} ukáže soubor, aniž by otevíral jiný program. Čte jen to, co je na obrazovce, takže záznam o velikosti mnoha gigabajtů se otevře stejně rychle jako krátká poznámka. Na adresáři spočítá {{key:view}} jeho velikost.</p>
+<p>{{key:view}} ukáže soubor, aniž by otevíral jiný program. Čte jen to, co je na obrazovce, takže záznam o velikosti mnoha gigabajtů se otevře stejně rychle jako krátká poznámka. Na adresáři spočítá {{key:view}} jeho velikost. {{key:view-external}} ho otevře v jiném programu.</p>
 <table>
 <thead><tr><th>Klávesa</th><th>V prohlížeči</th></tr></thead>
 <tbody>
@@ -657,11 +657,16 @@
 <p>{{key:settings}} otevře nastavení. <b>{{apply}}</b> změny uloží a okno nechá otevřené, abyste viděli výsledek.</p>
 
 <h3 id="settings-look">{{page-look}}</h3>
-<p><b>{{language|plain}}</b> a <b>{{theme|plain}}</b> se mohou řídit systémem. {{cmd-toggle-theme}} je také tlačítko na liště ikon. Zde si vyberete i písmo seznamů souborů a jeho velikost a které lišty okno ukazuje.</p>
+<p><b>{{language|plain}}</b> a <b>{{theme|plain}}</b> se mohou řídit systémem. {{cmd-toggle-theme}} je také tlačítko na liště ikon. Zde si vyberete i písmo seznamů souborů a jeho velikost a které lišty okno ukazuje. V části <b>{{list-colors}}</b> si můžete zvolit vlastní barvy, zvlášť pro světlý a tmavý motiv.</p>
 <p>S programem je dodáváno čtrnáct jazyků. Většinu překladů ještě musí zkontrolovat rodilí mluvčí.</p>
 
+<h3 id="toolbar">{{bar-tools}}</h3>
+<p>Klepněte na lištu ikon pravým tlačítkem a zvolte <b>{{cmd-tool-bar|plain}}</b>. Vlevo jsou příkazy, které mohou mít tlačítko, vpravo ty, které ho teď mají. Můžete měnit jejich pořadí, vkládat mezi ně čáry a zvolit velikost obrázků. Pravým tlačítkem na ikoně ji také rovnou odeberete. Když se všechny nevejdou, posouvá je kolečko myši.</p>
+<p><b>{{tool-program}}</b> přidá tlačítko pro vlastní program nebo adresář. {{tool-help}} Značky pište bez uvozovek, o názvy s mezerami je postaráno. Nejrychlejší je přetáhnout program, soubor nebo adresář z panelu na lištu.</p>
+
 <h3 id="settings-files">{{page-files}}</h3>
-<p>Ikony, způsob zápisu velikostí a dat a zda ukazovat skryté soubory. V části <b>{{type-colors}}</b> přidělíte typům souborů barvu, například všem <code>*.zip; *.7z</code>. Rozhoduje první maska, která vyhoví, proto dejte zvláštní případy na začátek.</p>
+<p>Ikony, způsob zápisu velikostí a dat a zda ukazovat skryté soubory. Když se číslice do sloupce nevejdou, ukáže se velikost v jednotkách, například <code>1.2 MB</code>. V části <b>{{type-colors}}</b> přidělíte typům souborů barvu, například všem <code>*.zip; *.7z</code>. Rozhoduje první maska, která vyhoví, proto dejte zvláštní případy na začátek.</p>
+<p>Soubory, které vyhoví masce v poli <b>{{ignore-files|plain}}</b>, nejsou vidět ani při zobrazení skrytých souborů. Adresáře lze odlišit závorkami nebo lomítkem a názvy řadit znak po znaku místo podle hodnoty čísel.</p>
 
 <h3 id="settings-control">{{page-control}}</h3>
 <p><b>{{key-profile|plain}}</b> mají dvě sady. Výchozí je <b>Total Commander</b>. Sada <b>{{profile-native}}</b> mění tyto na to, co používají jiné programy:</p>
@@ -679,6 +684,7 @@
 </tbody>
 </table>
 <p><strong>Vlastní zkratku</strong> nastavíte tak, že v seznamu najdete příkaz, stisknete <b>{{change}}</b> a pak nové klávesy. Nahradí všechny zkratky, které příkaz měl. Pokud patřily jinému příkazu, program vám řekne, který o ně přišel. <b>{{reset}}</b> vrátí původní stav. Tyto změny platí hned.</p>
+<p><b>{{quick-keys|plain}}</b> může čekat na <kbd data-os="linux windows">Alt</kbd><kbd data-os="mac">⌥</kbd> spolu s písmenem; samotná písmena pak začínají příkaz v příkazovém řádku. Při volbě <b>{{single-click}}</b> se označování souborů myší nemění.</p>
 <div data-os="mac">
 <p>Na Macu používají zkratky <kbd>⌘</kbd> tam, kde mají jiné systémy Ctrl; změní to volba <b>{{strict-ctrl}}</b>. {{mac-function-keys}}</p>
 </div>
@@ -687,8 +693,18 @@
 <ul>
 <li><b>{{editor|plain}}</b> a <b>{{terminal-program|plain}}</b>: příkaz, i s parametry. Cesta s mezerami patří do uvozovek.<span data-os="linux"> Editory, které běží v terminálu, například <code>vim</code> nebo <code>nano</code>, ho dostanou.</span></li>
 <li><b>{{on-conflict|plain}}</b> a <b>{{verify-copy}}</b> určují, co nabídne dialog pro kopírování.</li>
-<li><b>{{confirm-delete}}</b>: před smazáním se zeptat.</li>
-<li><b>{{advanced}}</b>: klonování, velikost vyrovnávací paměti a kopírování mimo mezipaměť systému. Výchozí hodnoty jsou dobré; měňte je, jen když rozdíl změříte.</li>
+<li><b>{{viewer|plain}}</b>: program, který spustí {{key:view-external}}.</li>
+<li><b>{{archives-as-dirs}}</b>: když je volba vypnutá, {{key1:open}} otevře archiv v jeho programu. {{key:package-contents}} vstoupí dovnitř i tak.</li>
+<li><b>{{confirm-delete|plain}}</b>: vždy, jen u adresářů, nebo nikdy. Bez volby <b>{{f8-to-trash}}</b> maže natrvalo i {{key:delete}}.</li>
+</ul>
+
+<h3 id="settings-system">{{page-system}}</h3>
+<ul>
+<li><b>{{use-clone}}</b>: vypněte ji, pokud se má každá kopie skutečně uložit podruhé, třeba jako ochrana před poškozeným místem na disku.</li>
+<li data-os="linux mac"><b>{{copy-extended}}</b>: <span data-os="linux">Přístupová práva ACL se zachovají i bez ní.</span><span data-os="mac">Značka souborů stažených z internetu se zachová i bez ní.</span></li>
+<li data-os="linux"><b>{{flush-removable}}</b>: kopírování trvá déle, ale po jeho skončení už žádná data nečekají v paměti. Před odpojením disk přesto vysuňte.</li>
+<li><b>{{ignore-hour}}</b>: platí pro přepisování starších souborů a pro synchronizaci.</li>
+<li><b>{{large-files}}</b>: výchozí hodnoty jsou dobré; měňte je, jen když rozdíl změříte.</li>
 </ul>
 
 <h3 id="settings-history">{{page-history}}</h3>
@@ -764,6 +780,7 @@
 <thead><tr><th>Příkaz</th><th>Zkratka</th></tr></thead>
 <tbody>
 <tr><td>{{cmd-view}}</td><td>{{key:view}}</td></tr>
+<tr><td>{{cmd-view-external}}</td><td>{{key:view-external}}</td></tr>
 <tr><td>{{cmd-edit}}</td><td>{{key:edit}}</td></tr>
 <tr><td>{{cmd-new-file}}</td><td>{{key:new-file}}</td></tr>
 <tr><td>{{cmd-copy}}</td><td>{{key:copy}}</td></tr>
@@ -890,6 +907,7 @@
 <thead><tr><th>Příkaz</th><th>Zkratka</th></tr></thead>
 <tbody>
 <tr><td>{{cmd-settings|plain}}</td><td>{{key:settings}}</td></tr>
+<tr><td>{{cmd-tool-bar|plain}}</td><td>{{key:tool-bar}}</td></tr>
 <tr><td>{{cmd-toggle-theme}}</td><td>{{key:toggle-theme}}</td></tr>
 <tr><td>{{cmd-manual}}</td><td>{{key:manual}}</td></tr>
 <tr><td>{{cmd-help}}</td><td>{{key:help}}</td></tr>
@@ -903,8 +921,8 @@
 <h2>Přecházíte z Total Commanderu</h2>
 <p>Dva panely, funkční klávesy, masky, zástupné symboly hromadného přejmenování i způsob označování jsou takové, na jaké jste zvyklí. Servery a oblíbené adresáře si můžete <a href="#import">naimportovat</a>. Jiné je tohle:</p>
 <ul>
-<li><strong>Pluginy</strong> nefungují. Mnohé, kvůli čemu si je lidé instalují, je už uvnitř: SFTP, WebDAV, S3, 7z a kontrolní součty.</li>
-<li>Není tu <strong>upravitelná lišta tlačítek</strong>, uživatelské menu ani vlastní sloupce.</li>
+<li>Z <strong>pluginů</strong> fungují jen ty pro archivy (WCX). Mnohé, kvůli čemu si je lidé instalují, je už uvnitř: SFTP, WebDAV, S3, 7z a kontrolní součty.</li>
+<li>Je tu <strong>jen jedna lišta tlačítek</strong> a není tu uživatelské menu ani vlastní sloupce.</li>
 <li>Archivy RAR lze jen číst. ZIP, 7z a tar lze i měnit.</li>
 <li>{{key:edit-path}} upravuje cestu. Kolik místa soubory zabírají, ukáže <b>{{cmd-occupied-space|plain}}</b>, nebo {{key:toggle-select-size}} na adresáři.</li>
 <li>Příkazový řádek neukazuje výstup; {{key:terminal}} otevře terminál.</li>

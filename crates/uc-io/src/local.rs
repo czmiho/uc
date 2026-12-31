@@ -7,7 +7,7 @@ use std::{
     path::{Path, PathBuf},
     time::SystemTime,
 };
-use uc_core::{path::is_server, text::fold, *};
+use uc_core::{config::IoConfig, path::is_server, text::fold, *};
 
 /// The file system of this machine.
 #[derive(Debug, Default, Clone, Copy)]
@@ -280,12 +280,13 @@ fn only_case_differs(a: &Path, b: &Path) -> bool {
 pub fn copy_dir_attributes(
     src: &Path,
     dst: &Path,
-    security: bool,
+    io: &IoConfig,
     w: &mut Vec<String>,
     check_cancelled: &dyn Fn() -> VfsResult<()>,
 ) -> VfsResult<bool> {
     let (src, dst) = (&*platform::native(src), &*platform::native(dst));
-    let whole = platform::copy_attributes(src, dst, w, check_cancelled)?;
+    let security = io.copy_security;
+    let whole = platform::copy_attributes(src, dst, io.copy_extended, w, check_cancelled)?;
     let meta = fs::metadata(src);
     match &meta {
         Ok(m) => {

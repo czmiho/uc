@@ -252,7 +252,7 @@
 <p>{{key:make-dir}} 会询问名称。<code>2026/spring</code> 在一个目录中创建另一个目录，<code>draft|final</code> 创建两个并列的目录。</p>
 <p>{{key:new-file}} 创建一个空文本文件并在编辑器中打开。<b>{{cmd-create-link|plain}}</b>在另一个面板中创建<span data-os="linux mac">符号链接</span><span data-os="windows">快捷方式</span>。</p>
 <h3 id="trash">{{cmd-delete}}</h3>
-<p>{{key:delete}} 把文件移到<span data-os="linux mac">回收站</span><span data-os="windows">回收站</span>。{{key:delete-permanent}} 则彻底删除文件。两者都会先询问，除非您在设置中关闭<b>{{confirm-delete}}</b>。删除链接绝不会影响它所指向的内容。如果要永久删除的目录中挂载了另一个磁盘，程序会在删除该磁盘上的内容之前询问。</p>
+<p>{{key:delete}} 把文件移到<span data-os="linux mac">回收站</span><span data-os="windows">回收站</span>。{{key:delete-permanent}} 则彻底删除文件。是否先询问由设置中的<b>{{confirm-delete|plain}}</b>决定。删除链接绝不会影响它所指向的内容。如果要永久删除的目录中挂载了另一个磁盘，程序会在删除该磁盘上的内容之前询问。</p>
 <p><b>{{menu-commands}} › {{cmd-trash-can|plain}}</b><span data-os="linux windows">列出已删除的内容。<b>{{trash-restore}}</b>把所选文件放回原处，但绝不会覆盖那里现有的文件。</span><span data-os="mac">在访达中打开废纸篓，您可以在那里把文件放回原处。</span></p>
 <aside class="warn"><p>服务器和压缩包没有回收站，因此在那里 {{key:delete}} 会永久删除。<span data-os="windows">网络共享和 U 盘等可移动磁盘也没有回收站。对于它们，即使关闭了确认，程序也总是会询问。</span>对话框会说明将执行的是哪一种。</p></aside>
 </section>
@@ -335,7 +335,7 @@
 <section id="view">
 <h2>查看、编辑和比较文件</h2>
 <h3 id="viewer">{{cmd-view}}</h3>
-<p>{{key:view}} 无需打开其他程序即可显示文件。程序只读取屏幕上显示的部分，因此好几 GB 的日志打开起来也和短小的便笺一样快。在目录上按 {{key:view}} 会计算其大小。</p>
+<p>{{key:view}} 无需打开其他程序即可显示文件。程序只读取屏幕上显示的部分，因此好几 GB 的日志打开起来也和短小的便笺一样快。在目录上按 {{key:view}} 会计算其大小。{{key:view-external}} 用其他程序打开文件。</p>
 <table>
 <thead><tr><th>按键</th><th>在查看器中</th></tr></thead>
 <tbody>
@@ -657,11 +657,16 @@
 <p>{{key:settings}} 打开设置。<b>{{apply}}</b>会保存更改并让窗口保持打开，方便您查看效果。</p>
 
 <h3 id="settings-look">{{page-look}}</h3>
-<p><b>{{language|plain}}</b>和<b>{{theme|plain}}</b>可以跟随系统。工具栏上也有切换“{{cmd-toggle-theme}}”的按钮。在这里还可以选择文件列表的字体和字号，以及窗口显示哪些栏。</p>
+<p><b>{{language|plain}}</b>和<b>{{theme|plain}}</b>可以跟随系统。工具栏上也有切换“{{cmd-toggle-theme}}”的按钮。在这里还可以选择文件列表的字体和字号，以及窗口显示哪些栏。在<b>{{list-colors}}</b>中可以为浅色和深色主题分别选择自己的颜色。</p>
 <p>程序内置十四种语言。大多数译文还有待母语人士检查。</p>
 
+<h3 id="toolbar">{{bar-tools}}</h3>
+<p>用右键点击工具栏，选择<b>{{cmd-tool-bar|plain}}</b>。左边是可以做成按钮的命令，右边是工具栏上现有的按钮。可以更改它们的顺序，在中间加分隔线，并选择图片的大小。用右键点击某个按钮，也可以立即将其移除。按钮放不下时，可用鼠标滚轮移动。</p>
+<p><b>{{tool-program}}</b>用来添加您自己的程序或目录的按钮。{{tool-help}}这些符号不要加引号，带空格的名称会自动处理。最快的办法是把程序、文件或目录从面板拖到工具栏上。</p>
+
 <h3 id="settings-files">{{page-files}}</h3>
-<p>图标、大小和日期的写法，以及是否显示隐藏文件。在<b>{{type-colors}}</b>中，您可以为不同类型的文件指定颜色，例如所有 <code>*.zip; *.7z</code>。以第一个匹配的通配符为准，因此请把特殊的放在前面。</p>
+<p>图标、大小和日期的写法，以及是否显示隐藏文件。当数字在列中放不下时，大小会带单位显示，例如<code>1.2 MB</code>。在<b>{{type-colors}}</b>中，您可以为不同类型的文件指定颜色，例如所有 <code>*.zip; *.7z</code>。以第一个匹配的通配符为准，因此请把特殊的放在前面。</p>
+<p>符合<b>{{ignore-files|plain}}</b>中掩码的文件，即使显示隐藏文件时也看不到。目录可以用括号或斜杠区分，名称也可以逐个字符排序，而不按数字的大小。</p>
 
 <h3 id="settings-control">{{page-control}}</h3>
 <p><b>{{key-profile|plain}}</b>有两套方案。默认是 <b>Total Commander</b>。<b>{{profile-native}}</b>会把以下快捷键改成其他程序中常用的那些：</p>
@@ -679,6 +684,7 @@
 </tbody>
 </table>
 <p>要设置<strong>自己的快捷键</strong>，请在列表中找到命令，点击<b>{{change}}</b>，然后按下新的按键。它们会替换该命令原有的所有快捷键。如果这些按键原本属于另一条命令，程序会告诉您是哪条命令失去了它们。<b>{{reset}}</b>会恢复原来的快捷键。这些更改立即生效。</p>
+<p><b>{{quick-keys|plain}}</b>可以设为需要同时按 <kbd data-os="linux windows">Alt</kbd><kbd data-os="mac">⌥</kbd> 和字母；此时单独的字母会在命令行中开始输入命令。选择<b>{{single-click}}</b>后，用鼠标标记文件的方式不变。</p>
 <div data-os="mac">
 <p>在 Mac 上，其他系统使用 Ctrl 的快捷键改用 <kbd>⌘</kbd>；可以用<b>{{strict-ctrl}}</b>改变这一点。{{mac-function-keys}}</p>
 </div>
@@ -687,8 +693,18 @@
 <ul>
 <li><b>{{editor|plain}}</b>和<b>{{terminal-program|plain}}</b>：填写命令，可以带参数。含有空格的路径要加引号。<span data-os="linux">对于在终端中运行的编辑器，例如 <code>vim</code> 或 <code>nano</code>，程序会为其打开终端。</span></li>
 <li><b>{{on-conflict|plain}}</b>和<b>{{verify-copy}}</b>决定复制对话框中的默认选择。</li>
-<li><b>{{confirm-delete}}</b>：删除之前先询问。</li>
-<li><b>{{advanced}}</b>：克隆、缓冲区大小和绕过系统缓存的复制。默认值已经很合适；只有在您会测量差别时才需要更改。</li>
+<li><b>{{viewer|plain}}</b>：{{key:view-external}} 启动的程序。</li>
+<li><b>{{archives-as-dirs}}</b>：关闭后，{{key1:open}} 会用压缩包自己的程序打开它。{{key:package-contents}} 仍可进入其中。</li>
+<li><b>{{confirm-delete|plain}}</b>：始终、仅对目录或从不。关闭<b>{{f8-to-trash}}</b>后，{{key:delete}} 也会彻底删除。</li>
+</ul>
+
+<h3 id="settings-system">{{page-system}}</h3>
+<ul>
+<li><b>{{use-clone}}</b>：如果每份副本都应真正再存储一次，例如为了防备磁盘上的损坏位置，请将其关闭。</li>
+<li data-os="linux mac"><b>{{copy-extended}}</b>：<span data-os="linux">即使关闭，访问控制列表（ACL）也会保留。</span><span data-os="mac">即使关闭，从互联网下载的文件的标记也会保留。</span></li>
+<li data-os="linux"><b>{{flush-removable}}</b>：复制时间更长，但结束后内存中不再有等待写入的数据。拔出之前仍请先弹出磁盘。</li>
+<li><b>{{ignore-hour}}</b>：用于替换较旧的文件和同步。</li>
+<li><b>{{large-files}}</b>：默认值已经合适；只有测量过差别时才更改。</li>
 </ul>
 
 <h3 id="settings-history">{{page-history}}</h3>
@@ -764,6 +780,7 @@
 <thead><tr><th>命令</th><th>快捷键</th></tr></thead>
 <tbody>
 <tr><td>{{cmd-view}}</td><td>{{key:view}}</td></tr>
+<tr><td>{{cmd-view-external}}</td><td>{{key:view-external}}</td></tr>
 <tr><td>{{cmd-edit}}</td><td>{{key:edit}}</td></tr>
 <tr><td>{{cmd-new-file}}</td><td>{{key:new-file}}</td></tr>
 <tr><td>{{cmd-copy}}</td><td>{{key:copy}}</td></tr>
@@ -890,6 +907,7 @@
 <thead><tr><th>命令</th><th>快捷键</th></tr></thead>
 <tbody>
 <tr><td>{{cmd-settings|plain}}</td><td>{{key:settings}}</td></tr>
+<tr><td>{{cmd-tool-bar|plain}}</td><td>{{key:tool-bar}}</td></tr>
 <tr><td>{{cmd-toggle-theme}}</td><td>{{key:toggle-theme}}</td></tr>
 <tr><td>{{cmd-manual}}</td><td>{{key:manual}}</td></tr>
 <tr><td>{{cmd-help}}</td><td>{{key:help}}</td></tr>
@@ -903,8 +921,8 @@
 <h2>从 Total Commander 转来</h2>
 <p>两个面板、功能键、通配符、批量重命名的占位符，以及标记文件的方式，都和您熟悉的一样。您的服务器和常用目录可以<a href="#import">导入</a>。不同之处如下：</p>
 <ul>
-<li><strong>插件</strong>无法使用。不过，人们安装插件所要的许多功能已经内置：SFTP、WebDAV、S3、7z 和校验和。</li>
-<li><strong>没有可编辑的按钮栏</strong>，也没有用户菜单和自定义列。</li>
+<li><strong>插件</strong>中只有压缩包插件（WCX）可用。不过，人们安装插件所要的许多功能已经内置：SFTP、WebDAV、S3、7z 和校验和。</li>
+<li><strong>按钮栏只有一个</strong>，也没有用户菜单和自定义列。</li>
 <li>RAR 压缩文件只能读取。ZIP、7z 和 tar 可以更改。</li>
 <li>{{key:edit-path}} 用来编辑路径。要查看文件占用多少空间，请使用<b>{{cmd-occupied-space|plain}}</b>，或在目录上按 {{key:toggle-select-size}}。</li>
 <li>命令行不显示输出；{{key:terminal}} 打开终端。</li>

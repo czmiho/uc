@@ -489,7 +489,12 @@ impl Renamer {
         }
     }
 
-    fn rows(&mut self, r: Range<usize>, cx: &mut Context<Self>) -> Vec<AnyElement> {
+    fn rows(
+        &mut self,
+        r: Range<usize>,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> Vec<AnyElement> {
         let c = colors(cx);
         r.filter_map(|i| {
             let p = self.list.get(i)?;
@@ -504,7 +509,7 @@ impl Renamer {
             let (size, date) = self.entries.get(i).map_or_else(Default::default, |e| {
                 let size = match e.meta.is_dir() {
                     true => t!("dir-mark"),
-                    false => format::file_size(e.meta.size),
+                    false => size_text(e.meta.size, "", px(90.), false, window),
                 };
                 (size, e.meta.modified.map(format::date_time).unwrap_or_default())
             });
@@ -521,7 +526,7 @@ impl Renamer {
                     .child(
                         div().flex_1().min_w_0().truncate().text_color(color).child(p.new.clone()),
                     )
-                    .child(div().w(px(90.)).text_right().child(size))
+                    .child(div().w(px(90.)).flex_none().text_right().child(size))
                     .child(div().w(date_width()).text_right().text_color(c.dim).child(date))
                     .child(div().w(px(170.)).truncate().text_color(color).child(status))
                     .on_mouse_down(
@@ -883,7 +888,7 @@ impl Render for Renamer {
                         uniform_list(
                             "files",
                             self.list.len(),
-                            cx.processor(|r, range, _, cx| r.rows(range, cx)),
+                            cx.processor(|r, range, w, cx| r.rows(range, w, cx)),
                         )
                         .track_scroll(&self.scroll)
                         .size_full(),

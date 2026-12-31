@@ -16,7 +16,10 @@ use uc_archive::{
 };
 use uc_core::{
     FileEntry, FileKind, Vfs, VfsError, VfsErrorKind, VfsPath, VfsRef, VfsResult,
-    config::OnConflict, mask::Mask, text::fold, vfs::split_extension,
+    config::{Confirm, OnConflict},
+    mask::Mask,
+    text::fold,
+    vfs::split_extension,
 };
 use uc_io::{LocalVfs, hash::Algorithm};
 use uc_ops::{
@@ -432,7 +435,12 @@ pub fn delete_from(
             );
         }
     };
-    if !a.config.confirm_delete && !sudden {
+    let ask = match a.config.confirm_delete {
+        Confirm::Always => true,
+        Confirm::Directories => items.iter().any(|e| e.meta.is_dir()),
+        Confirm::Never => false,
+    };
+    if !ask && !sudden {
         return go(a, window, cx);
     }
     let head = if permanent {
@@ -616,6 +624,9 @@ pub fn transfer_taken(
     cx: &mut Context<Commander>,
 ) {
     let Taken { src, base, items, far } = t;
+    if !a.config.confirm_drop {
+        return transfer_now(a, src, items, to, moving, window, cx);
+    }
     transfer_items(a, src, base, items, far, to, None, moving, Some(side), window, cx);
 }
 
@@ -638,6 +649,9 @@ pub fn drop_files(
     look_at(paths, window, cx, move |a, items, window, cx| {
         let Some(base) = items.first().and_then(|e| e.path.parent()) else { return };
         let from = Arc::new(LocalVfs);
+        if !a.config.confirm_drop {
+            return transfer_now(a, from, items, to, moving, window, cx);
+        }
         transfer_items(a, from, base, items, false, to, None, moving, None, window, cx);
     });
 }

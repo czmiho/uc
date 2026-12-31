@@ -204,7 +204,9 @@ pub fn copy_file(
     tmp.check()?;
     let mut whole = true;
     if opts.preserve {
-        whole = platform::copy_attributes(src, &tmp.path, &mut warnings, &|| progress(0))?;
+        let extended = opts.io.copy_extended;
+        whole =
+            platform::copy_attributes(src, &tmp.path, extended, &mut warnings, &|| progress(0))?;
         // Times before mode: a read-only file could no longer be touched.
         let r = set_times(&tmp.path, &before);
         if let Err(e) = r {
@@ -294,7 +296,10 @@ impl Ctx<'_> {
             std::fs::remove_file(self.tmp).map_err(|e| self.dst_err(e))?;
         }
         let direct = io.direct_io_threshold > 0 && self.size >= io.direct_io_threshold;
-        if !verify && !direct && self.size > 0 {
+        // The kernel shares the data of both files where it can, so without
+        // clones it may copy only what would otherwise go through a network.
+        let kernel = io.use_clone || platform::is_network(self.tmp);
+        if kernel && !verify && !direct && self.size > 0 {
             let (dst, _) = self.create(false)?;
             if let Some(n) = self.kernel(probe, &dst)? {
                 self.settle(&dst)?;
