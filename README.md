@@ -166,6 +166,11 @@ sudo zypper install --allow-unsigned-rpm ./ultimatecommander-*.x86_64.rpm
 **Windows** (64-bit): unpack the archive anywhere and start `uc.exe`. If SmartScreen stops
 it, choose *More info* and *Run anyway*: the program has no paid signature.
 
+Some antivirus programs report `uc-plugin-host32.exe`, the small helper that loads
+32-bit packer plugins of Total Commander. It is a false positive; the reasons are in
+[issue #1](https://github.com/czmiho/uc/issues/1). If you do not use such plugins,
+you can delete the file.
+
 **macOS** (Apple silicon): unpack the archive and move *Ultimate Commander* to
 *Applications*.
 
