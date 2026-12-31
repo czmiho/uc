@@ -296,16 +296,14 @@ fn copies_cuts_and_pastes(cx: &mut TestAppContext) {
     f.run(Command::UnselectAll, cx);
     f.keys(f.main, "secondary-c secondary-v", cx);
     f.until(cx, "a second copy", |f, cx| f.names(0, cx).len() == 4);
-    // What was cut goes away, and only once.
+    // What was cut goes away, but only once it has another place.
     f.focus(0, "b.txt", cx);
     f.keys(f.main, "secondary-x secondary-v", cx);
-    f.until(cx, "the end of it", |f, cx| cx.update(|cx| f.app.read(cx).clip.is_none()));
-    assert_eq!(f.read("left/b.txt"), "bbb");
-    f.keys(f.main, "secondary-x tab secondary-v", cx);
+    f.keys(f.main, "tab secondary-v", cx);
     f.until(cx, "the moved file", |f, _| {
         f.read("right/b.txt") == "bbb" && !f.path("left/b.txt").exists()
     });
-    cx.update(|cx| assert!(f.app.read(cx).clip.is_none()));
+    f.until(cx, "the end of it", |f, cx| cx.update(|cx| f.app.read(cx).clip.is_none()));
     // Out of an archive and into one.
     packed(&f, "left/sub/deep", "right/p.zip", uc_archive::ArchiveKind::Zip);
     f.run(Command::Refresh, cx);
@@ -2249,6 +2247,50 @@ fn progress_waits_for_an_open_dialog(cx: &mut TestAppContext) {
     f.until(cx, "the end", |f, cx| !f.has(main, "background", cx));
 }
 
+/// A question goes away when somebody else has answered it.
+#[gpui_kit::test]
+fn answered_questions_go_away(cx: &mut TestAppContext) {
+    let mut f = Fixture::new(cx);
+    let app = f.app.clone();
+    let job = std::rc::Rc::new(std::cell::RefCell::new(None));
+    let j = job.clone();
+    cx.update(|cx| {
+        crate::commander::in_main(&app, cx, move |a, w, cx| {
+            let work = |ctx: &uc_ops::JobCtx| {
+                let error = uc_core::VfsError::io("odd");
+                ctx.ask(uc_ops::Question::Error { error });
+                Ok(())
+            };
+            let queue = uc_ops::queue_name(&[]);
+            let (start, show) = (uc_ops::Start::Now, crate::jobs::Show::Dialog);
+            let job = a.start_job("asks".into(), queue, start, show, w, cx, work, |_, _, _, _| {});
+            *j.borrow_mut() = Some(job);
+        })
+    });
+    let main = f.main;
+    f.until(cx, "the question", |f, cx| f.has(main, "retry", cx));
+    let job = job.take().unwrap();
+    job.answer(job.question().unwrap().0, uc_ops::Answer::Skip);
+    f.until(cx, "its end", |f, cx| !f.has(main, "retry", cx));
+}
+
+/// Letters of a search and the start of a range belong to one tab.
+#[gpui_kit::test]
+fn tabs_do_not_share_a_search(cx: &mut TestAppContext) {
+    let f = Fixture::new(cx);
+    f.focus(0, "b.txt", cx);
+    cx.update(|cx| {
+        f.app.update(cx, |a, _| (a.sides[0].quick, a.sides[0].anchor) = ("b".into(), Some((1, 2))));
+    });
+    f.run(Command::NewTab, cx);
+    f.focus(0, "sub", cx);
+    f.run(Command::NextTab, cx);
+    cx.update(|cx| {
+        let s = &f.app.read(cx).sides[0];
+        assert_eq!((s.quick.as_str(), s.anchor), ("", None));
+    });
+}
+
 /// What a job in the background has left out can be read afterwards.
 #[gpui_kit::test]
 fn warnings_of_quiet_jobs_can_be_read(cx: &mut TestAppContext) {
@@ -2273,6 +2315,139 @@ fn warnings_of_quiet_jobs_can_be_read(cx: &mut TestAppContext) {
     let said = f.said(window, Role::Paragraph, cx);
     assert!(said.contains("left out 0\n") && said.contains("left out 29"), "{said}");
     assert!(!said.contains("left out 30") && said.contains('2'), "{said}");
+}
+
+/// The target may be a directory only.
+#[gpui_kit::test]
+fn packs_into_a_directory(cx: &mut TestAppContext) {
+    let mut f = Fixture::new(cx);
+    let main = f.main;
+    f.focus(0, "a.txt", cx);
+    f.run(Command::Pack, cx);
+    f.click(main, "to", cx);
+    f.keys(main, "secondary-a", cx);
+    let dir = format!("{}{}", f.path("left").display(), std::path::MAIN_SEPARATOR);
+    f.typed(main, &dir, cx);
+    f.keys(main, "enter", cx);
+    f.until(cx, "the archive", |f, _| f.path("left/a.zip").exists());
+    assert!(!f.path("left/.zip").exists());
+}
+
+/// A range begins at the cursor, however it got there, and may be changed.
+#[gpui_kit::test]
+fn a_click_with_shift_marks_from_the_cursor(cx: &mut TestAppContext) {
+    let f = Fixture::with(cx, |p| {
+        (0..9).for_each(|i| std::fs::write(p.join(format!("right/{i}")), "").unwrap());
+    });
+    let click = |name: &str, cx: &mut TestAppContext| {
+        let at = f.row(1, name, cx);
+        cx.update_window(f.main, |_, w, cx| {
+            w.render_frame(cx);
+            let e = MouseDownEvent {
+                button: MouseButton::Left,
+                position: at,
+                modifiers: Modifiers { shift: true, ..Default::default() },
+                click_count: 1,
+                first_mouse: false,
+            };
+            w.dispatch_event(PlatformInput::MouseDown(e), cx);
+            w.pointer_up(at, MouseButton::Left, cx);
+        })
+        .unwrap();
+        cx.run_until_parked();
+        cx.update(|cx| f.app.read(cx).panel(1).selected_count())
+    };
+    f.focus(1, "5", cx);
+    assert_eq!(click("7", cx), 3);
+    assert_eq!(click("4", cx), 4);
+}
+
+/// The other list stays where the user has scrolled it.
+#[gpui_kit::test]
+fn lists_do_not_run_away(cx: &mut TestAppContext) {
+    let mut f = Fixture::with(cx, |p| {
+        (0..200).for_each(|i| std::fs::write(p.join(format!("right/{i:03}")), "").unwrap());
+    });
+    let main = f.main;
+    f.until(cx, "the files", |f, cx| f.names(1, cx).len() == 200);
+    let top = |f: &Fixture, cx: &mut TestAppContext| {
+        cx.update_window(main, |_, w, cx| {
+            w.render_frame(cx);
+            w.render_frame(cx);
+            f32::from(f.app.read(cx).sides[1].scroll.0.borrow().base_handle.offset().y)
+        })
+        .unwrap()
+    };
+    cx.update(|cx| {
+        let s = &f.app.read(cx).sides[1];
+        s.scroll.scroll_to_item(150, gpui::ScrollStrategy::Top);
+    });
+    let before = top(&f, cx);
+    assert!(before < -1000., "{before}");
+    f.focus(0, "b.txt", cx);
+    cx.update_window(main, |_, w, cx| {
+        f.app.update(cx, |a, cx| a.refresh_all(w, cx));
+    })
+    .unwrap();
+    f.until(cx, "the end", |f, cx| cx.update(|cx| f.app.read(cx).sides.iter().all(|s| !s.loading)));
+    assert_eq!(top(&f, cx), before);
+}
+
+/// But the cursor of another tab is in sight, wherever the list was before.
+#[gpui_kit::test]
+fn another_tab_shows_its_cursor(cx: &mut TestAppContext) {
+    let mut f = Fixture::with(cx, |p| {
+        (0..400).for_each(|i| std::fs::write(p.join(format!("right/{i:03}")), "").unwrap());
+    });
+    let main = f.main;
+    f.until(cx, "the files", |f, cx| f.names(1, cx).len() == 400);
+    f.focus(1, "000", cx);
+    for view in [Command::ViewBrief, Command::ViewFull] {
+        f.run(view, cx);
+        f.run(Command::NewTab, cx);
+        f.until(cx, "the tab", |f, cx| f.names(1, cx).len() == 400);
+        f.focus(1, "390", cx);
+        for want in ["000", "390"] {
+            f.run(Command::NextTab, cx);
+            let seen = |f: &Fixture, cx: &mut TestAppContext| {
+                cx.update_window(main, |_, w, cx| {
+                    w.render_frame(cx);
+                    w.render_frame(cx);
+                    let s = &f.app.read(cx).sides[1];
+                    let at = s.tabs.current().current().map(|e| e.display_name());
+                    !s.loading && at.as_deref() == Some(want) && s.sees_cursor()
+                })
+                .unwrap()
+            };
+            f.until(cx, "the cursor", |f, cx| seen(f, cx));
+        }
+        f.run(Command::CloseTab, cx);
+        f.focus(1, "000", cx);
+    }
+}
+
+/// Some directories let people only pass through.
+#[cfg(unix)]
+#[gpui_kit::test]
+fn the_tree_passes_through_closed_directories(cx: &mut TestAppContext) {
+    use std::os::unix::fs::PermissionsExt;
+    let mut f = Fixture::with(cx, |p| std::fs::create_dir_all(p.join("home/joe/web")).unwrap());
+    let mode = |f: &Fixture, m| {
+        std::fs::set_permissions(f.path("home"), std::fs::Permissions::from_mode(m)).unwrap()
+    };
+    f.go(0, "home/joe", cx);
+    mode(&f, 0o311);
+    f.run(Command::DirTree, cx);
+    let main = f.main;
+    for key in ["right", "right", "enter"] {
+        f.until(cx, "the directories", |f, cx| f.has(main, "tree-status", cx));
+        f.keys(main, key, cx);
+    }
+    let web = f.path("home/joe/web");
+    f.until(cx, "the directory", |f, cx| {
+        cx.update(|cx| f.app.read(cx).panel(0).path.as_local() == Some(web.as_path()))
+    });
+    mode(&f, 0o755);
 }
 
 /// Files with the same name from two directories, moved into archives.
@@ -3163,7 +3338,7 @@ fn tabs_and_filters_stay_in_order(cx: &mut TestAppContext) {
 
 #[test]
 fn commands_that_only_go_somewhere() {
-    use crate::toolbar::goes_to;
+    use crate::toolbar::{directory_of, goes_to};
     for (command, to) in [
         ("cd ~/x y", Some("~/x y")),
         ("cd", Some("~")),
@@ -3174,6 +3349,18 @@ fn commands_that_only_go_somewhere() {
     ] {
         assert_eq!(goes_to(command), to, "{command}");
     }
+    for (command, to) in [
+        ("cd..", Some("..")),
+        ("CD\\", Some("\\")),
+        ("CD Projects", Some("Projects")),
+        ("cd /d D:\\data", Some("D:\\data")),
+        ("cd /data", Some("/data")),
+        ("cdrecord x", None),
+        ("CDEX.exe", None),
+    ] {
+        assert_eq!(directory_of(command, true), to, "{command}");
+    }
+    assert_eq!(directory_of("cd..", false), None);
 }
 
 #[gpui_kit::test]
@@ -3190,6 +3377,38 @@ fn a_preset_of_searching_is_saved_by_enter(cx: &mut TestAppContext) {
     let saved = std::fs::read_to_string(dir.join("search-presets.toml")).unwrap();
     assert!(saved.contains("Texts") && saved.contains("*.txt"), "{saved}");
     assert_eq!(cx.update(|cx| f.app.read(cx).jobs.active()), 0);
+}
+
+/// A file may be one line of any length.
+#[gpui_kit::test]
+fn differences_and_words_in_very_long_lines(cx: &mut TestAppContext) {
+    let mut f = Fixture::with(cx, |p| {
+        let line = |s: &str| format!("{}{s} needle{}", "x ".repeat(100_000), " y".repeat(50_000));
+        std::fs::write(p.join("left/a.txt"), line("one")).unwrap();
+        std::fs::write(p.join("right/a.txt"), line("two")).unwrap();
+    });
+    f.focus(0, "a.txt", cx);
+    f.run(Command::CompareContent, cx);
+    let w = f.tool(cx);
+    f.until(cx, "the comparison", |_, cx| {
+        cx.update(|cx| crate::compare::shown(w, cx)).shift > 199_000.
+    });
+    let before = cx.update(|cx| crate::compare::shown(w, cx)).shift;
+    f.keys(w, "left", cx);
+    assert_eq!(cx.update(|cx| crate::compare::shown(w, cx)).shift, before - 8.);
+    f.keys(w, "escape", cx);
+
+    f.run(Command::View, cx);
+    let w = f.tool(cx);
+    f.until(cx, "the text", |_, cx| !cx.update(|cx| crate::lister::seen(w, cx)).0.is_empty());
+    f.keys(w, "f7", cx);
+    f.typed(w, "needle", cx);
+    f.keys(w, "enter", cx);
+    f.until(cx, "the word", |_, cx| {
+        cx.update_window(w, |_, w, cx| w.render_frame(cx)).unwrap();
+        let (lines, found, _) = cx.update(|cx| crate::lister::seen(w, cx));
+        found == Some(200_004..200_010) && lines.iter().any(|l| l.contains("needle"))
+    });
 }
 
 /// Whatever ends the typing, the line stays; only Esc drops it.
@@ -3232,6 +3451,17 @@ fn a_typed_line_is_not_lost(cx: &mut TestAppContext) {
     let stored = "one\nsame\na longer line\nsame\nTHREE\n";
     f.until(cx, "the file", |f, cx| f.read("right/a.txt") == stored && !shown(cx).busy);
     assert_eq!(shown(cx).sizes[1], stored.len() as u64);
+
+    // Buttons do not take the focus from the line. Undo takes back the typing.
+    typed(&f, 2, "kept", cx);
+    f.click(w, "to-right", cx);
+    f.until(cx, "the kept line", |_, cx| !shown(cx).busy);
+    f.keys(w, "secondary-s", cx);
+    f.until(cx, "the file", |f, cx| f.read("right/a.txt").contains("kept") && !shown(cx).busy);
+    typed(&f, 2, "dropped", cx);
+    f.click(w, "undo", cx);
+    f.keys(w, "secondary-s", cx);
+    f.until(cx, "nothing", |f, cx| f.read("right/a.txt").contains("kept") && !shown(cx).busy);
 
     typed(&f, 4, "three", cx);
     f.click(w, "case", cx);

@@ -38,12 +38,12 @@ pub struct ViewLine {
 }
 
 impl ViewLine {
-    /// Where these bytes of the line are in `text`.
+    /// Where these bytes of the line are in `text`, as far as they are in it.
     pub fn text_range(&self, encoding: TextEncoding, r: Range<usize>) -> Range<usize> {
         let at = |i: usize| shown(encoding, &self.bytes[..i.min(self.bytes.len())]).len();
         // The usual case, asked for many times.
         if encoding.unit() == 1 && self.bytes.is_ascii() && self.text.len() == self.bytes.len() {
-            return r;
+            return r.start.min(self.text.len())..r.end.min(self.text.len());
         }
         at(r.start)..at(r.end)
     }
@@ -295,6 +295,53 @@ impl Viewer {
         Ok(())
     }
 
+    /// To the line with this place, so that what is there can be seen whole also
+    /// in a line that had to be broken.
+    pub fn seek_range(&mut self, r: Range<u64>) -> VfsResult<()> {
+        self.seek_line_containing(r.start)?;
+        if self.mode == ViewMode::Hex || self.width.is_some() {
+            return Ok(());
+        }
+        let unit = self.encoding.unit() as u64;
+        let end = self.lines(1)?.first().map_or(r.end, |l| l.offset + l.bytes.len() as u64);
+        if end < r.end && end - self.offset > MAX_LINE as u64 - 4 {
+            let start = r.start.saturating_sub(MAX_LINE as u64 / 2).max(self.offset) / unit * unit;
+            let b = self.read_at(start, 3)?;
+            let inside = |c: &&u8| self.encoding == TextEncoding::Utf8 && **c & 0xc0 == 0x80;
+            self.offset = start + b.iter().take_while(inside).count() as u64;
+        }
+        Ok(())
+    }
+
+    /// Show this place under so many other lines. Returns the column where it ends.
+    pub fn show_range(&mut self, r: Range<u64>, above: usize) -> VfsResult<usize> {
+        self.seek_range(r.clone())?;
+        let there = self.offset;
+        self.scroll(-(above as i64))?;
+        if self.mode == ViewMode::Hex {
+            return Ok(0);
+        }
+        // Coming from above, a long line may be broken at other places.
+        let mut line = self.line_of(r.start, above + 3)?;
+        let cut = |l: &ViewLine| {
+            l.bytes.len() > MAX_LINE - 4 && l.offset + (l.bytes.len() as u64) < r.end
+        };
+        if self.width.is_none() && line.as_ref().is_none_or(cut) {
+            self.offset = there;
+            line = self.line_of(r.start, 1)?;
+        }
+        let Some(l) = line else { return Ok(0) };
+        let part = |n: u64| n.saturating_sub(l.offset) as usize;
+        let end = l.text_range(self.encoding, part(r.start)..part(r.end)).end;
+        // Half a character may have been looked for.
+        Ok(l.text.get(..end).unwrap_or(&l.text).chars().map(columns).sum())
+    }
+
+    /// The one with this place among the next lines.
+    fn line_of(&mut self, at: u64, count: usize) -> VfsResult<Option<ViewLine>> {
+        Ok(self.lines(count)?.into_iter().rfind(|l| l.offset <= at))
+    }
+
     /// All from this place on, for searching.
     pub fn read_from(&mut self, offset: u64) -> VfsResult<&mut dyn Read> {
         self.src.seek(SeekFrom::Start(offset))?;
@@ -303,7 +350,7 @@ impl Viewer {
 }
 
 /// Columns that a character takes in a font of a fixed width.
-fn columns(c: char) -> usize {
+pub fn columns(c: char) -> usize {
     match c as u32 {
         9 => 8,
         0x1100..=0x115f | 0x2e80..=0xa4cf | 0xac00..=0xd7a3 | 0xf900..=0xfaff => 2,
@@ -396,6 +443,35 @@ mod tests {
         let mut old = v(b"\x9elu\x9d word");
         old.encoding = TextEncoding::Windows1250;
         assert_eq!(place(&mut old, "word"), "word");
+    }
+
+    /// A place may begin in one line and end in another one, or be the end itself.
+    #[test]
+    fn places_beyond_the_line() {
+        let mut long = v(&[b"a ".repeat(100_000), b"needle b".to_vec()].concat());
+        long.mode = ViewMode::Text;
+        long.seek_range(200_000..200_006).unwrap();
+        let l = &long.lines(1).unwrap()[0];
+        let at = (200_000 - l.offset) as usize;
+        assert_eq!(&l.text[l.text_range(long.encoding, at..at + 6)], "needle");
+        // Wherever the line is broken, the column belongs to what is shown.
+        for at in [100, 4094, 60_000, 77_822, 80_000, 105_000, 150_000] {
+            let mut all = vec![b'x'; 200_000];
+            all[at..at + 6].copy_from_slice(b"needle");
+            let mut v = v(&all);
+            v.mode = ViewMode::Text;
+            let column = v.show_range(at as u64..at as u64 + 6, 11).unwrap();
+            let lines = v.lines(16).unwrap();
+            assert!(lines.iter().any(|l| l.text[..column.min(l.text.len())].ends_with("needle")));
+        }
+        for text in ["one\ntwo", "žlu\ntwo"] {
+            let mut v = v(text.as_bytes());
+            v.mode = ViewMode::Text;
+            let l = &v.lines(1).unwrap()[0];
+            let n = l.bytes.len();
+            assert_eq!(l.text_range(v.encoding, n..n + 1), l.text.len()..l.text.len());
+            assert_eq!(l.text_range(v.encoding, 0..n + 4), 0..l.text.len());
+        }
     }
 
     #[test]

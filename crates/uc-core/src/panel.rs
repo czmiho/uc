@@ -151,6 +151,12 @@ pub struct Panel {
 
 const HISTORY: usize = 100;
 
+/// Local disks of these systems do not tell `a` from `A`.
+pub fn ignores_case(a: &VfsPath, b: &VfsPath) -> bool {
+    crate::keymap::Os::CURRENT != crate::keymap::Os::Linux
+        && [a, b].iter().any(|p| p.as_local().is_some())
+}
+
 impl Panel {
     pub fn new(vfs: VfsRef, path: VfsPath) -> Self {
         Self {
@@ -676,11 +682,15 @@ impl Panel {
         // With subdirectories on both sides the paths below them count.
         let flat = |p: &Panel| p.entries.iter().any(|e| e.label.is_some());
         let paths = flat(self) && flat(other);
-        fn files(p: &Panel, paths: bool) -> Files<'_> {
+        let any_case = ignores_case(&self.path, &other.path);
+        fn files(p: &Panel, paths: bool, any_case: bool) -> Files<'_> {
             let files = p.visible().filter(|e| !e.meta.kind.is_dir_like());
-            let name = |e: &FileEntry| match paths {
-                true => nfc(&e.display_name()).into_owned(),
-                false => nfc(&e.name.to_string_lossy()).into_owned(),
+            let name = |e: &FileEntry| {
+                let name = match paths {
+                    true => e.display_name(),
+                    false => e.name.to_string_lossy().into_owned(),
+                };
+                if any_case { crate::text::fold(&name) } else { nfc(&name).into_owned() }
             };
             files.map(|e| (name(e), e)).collect()
         }
@@ -696,7 +706,7 @@ impl Panel {
                 _ => a.meta.size != b.meta.size,
             }
         };
-        let (a, b) = (files(self, paths), files(other, paths));
+        let (a, b) = (files(self, paths, any_case), files(other, paths, any_case));
         let pick = |a: &Files, b: &Files| {
             let b: HashMap<_, _> = b.iter().map(|(n, e)| (n, *e)).collect();
             let hit = a.iter().filter(|(n, e)| newer(e, b.get(n)));

@@ -54,10 +54,25 @@ const PICTURES: [(&str, IconName); 24] = [
 
 /// The directory of a `cd`. More than that is for the shell.
 pub fn goes_to(command: &str) -> Option<&str> {
-    let to = command.trim().strip_prefix("cd")?;
+    directory_of(command, cfg!(windows))
+}
+
+/// In Windows also `CD`, `cd..`, `cd\` and `cd /d D:\`.
+pub fn directory_of(command: &str, windows: bool) -> Option<&str> {
+    let (cd, mut to) = command.trim().split_at_checked(2)?;
+    if cd != "cd" && !(windows && cd == "CD") {
+        return None;
+    }
+    let near = windows && to.starts_with(['.', '\\']);
+    if windows
+        && let Some((" /d" | " /D", rest)) = to.split_at_checked(3)
+        && rest.starts_with([' ', '\t'])
+    {
+        to = rest;
+    }
     match to.trim() {
         "" => Some("~"),
-        _ if !to.starts_with([' ', '\t']) => None,
+        _ if !near && !to.starts_with([' ', '\t']) => None,
         t => {
             let whole = |q| t.starts_with(q) && t.ends_with(q) && !t.contains(&format!("{q} &&"));
             (!t.contains("&&") || whole('\'') || whole('"')).then_some(t)
@@ -141,7 +156,13 @@ impl Commander {
         let side = self.active;
         self.focus_side(side, window, cx);
         if let Some(to) = goes_to(&p.command) {
-            return self.go_text(side, &launch::unquote(to), window, cx);
+            let to = launch::unquote(to);
+            // Such buttons are made from directories of this computer, whatever
+            // the panel shows now.
+            if crate::commander::expand_home(&to).is_absolute() {
+                return self.go_local(side, &to, window, cx);
+            }
+            return self.go_text(side, &to, window, cx);
         }
         let local = |e: &uc_core::FileEntry| self.place(side).0.local_path(&e.path);
         let marked: Option<Vec<PathBuf>> = self.here().targets().iter().map(local).collect();

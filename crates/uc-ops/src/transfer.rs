@@ -9,7 +9,7 @@ use crate::{
 use parking_lot::Mutex;
 use std::{
     collections::{BTreeSet, HashMap, HashSet},
-    io::{Read, Write},
+    io::Read,
     path::PathBuf,
     sync::{
         Arc,
@@ -185,31 +185,40 @@ pub fn flush(ctx: &JobCtx, dst: &VfsRef, at: &VfsPath, options: &TransferOptions
     }
 }
 
+/// What the parts of one job know from those before them.
+#[derive(Default)]
+pub struct Answers {
+    pub skip_all: bool,
+    pub(crate) conflict: Option<ConflictPolicy>,
+    /// Files made by this job are not replaced without asking.
+    pub(crate) made: HashSet<u64>,
+}
+
 impl Transfer {
     pub fn queue_name(&self) -> String {
         queue_name(&[&self.src, &self.dst])
     }
 
     pub fn run(&self, ctx: &JobCtx) -> VfsResult<()> {
-        self.run_part(ctx, &mut false)?;
+        self.run_part(ctx, &mut Answers::default())?;
         flush(ctx, &self.dst, &self.dst_dir, &self.options)
     }
 
-    /// One of several that belong to one job: the answer "skip all" holds for
+    /// One of several that belong to one job: answers for all files hold for
     /// all of them. [`flush`] comes after the last one.
-    pub fn run_part(&self, ctx: &JobCtx, skip_all: &mut bool) -> VfsResult<()> {
+    pub fn run_part(&self, ctx: &JobCtx, answers: &mut Answers) -> VfsResult<()> {
         let mut r = Run {
             t: self,
             ctx,
-            conflict: self.options.conflict,
-            skip_errors: *skip_all,
+            conflict: answers.conflict.unwrap_or(self.options.conflict),
+            skip_errors: answers.skip_all,
             same_fs: self.src.id() == self.dst.id(),
             windows_names: self.dst.windows_names(&self.dst_dir),
             links: HashMap::new(),
             visited: Visited::default(),
             agreed: None,
             numbers: HashMap::new(),
-            made: HashSet::new(),
+            made: std::mem::take(&mut answers.made),
         };
         if !self.dst.capabilities().write {
             return Err(VfsError::unsupported("writing").at(&self.dst_dir));
@@ -231,7 +240,11 @@ impl Transfer {
         for n in roots {
             r.root(n)?;
         }
-        *skip_all = r.skip_errors;
+        answers.skip_all = r.skip_errors;
+        if r.conflict != self.options.conflict {
+            answers.conflict = Some(r.conflict);
+        }
+        answers.made = r.made;
         Ok(())
     }
 
@@ -1245,6 +1258,17 @@ impl Run<'_> {
                 Ok(size) => break size,
                 Err(e) => e,
             };
+            // The answer of the last attempt was lost, but not the file.
+            if attempt > 0
+                && !overwrite
+                && !own_name
+                && !converts
+                && err.kind == VfsErrorKind::AlreadyExists
+                && self.has_arrived(e, to)?
+            {
+                self.ctx.credit(e.meta.size);
+                break e.meta.size;
+            }
             let keep = can_resume && err.kind == VfsErrorKind::Connection;
             let Err(err) = self.again(err, &mut attempt) else { continue };
             // Under the real name there may be the file that was to be replaced.
@@ -1277,6 +1301,25 @@ impl Run<'_> {
             return Err(x);
         }
         Ok(())
+    }
+
+    /// Nothing was there before, so a file like the source is the one that has
+    /// just been sent.
+    fn has_arrived(&self, e: &FileEntry, to: &VfsPath) -> VfsResult<bool> {
+        let dst = &self.t.dst;
+        if !dst.metadata(to).is_ok_and(|m| m.kind == FileKind::File && m.size == e.meta.size) {
+            return Ok(false);
+        }
+        self.source_as_seen(e)?;
+        if !self.t.options.io.verify_after_copy {
+            return Ok(true);
+        }
+        let done = || self.ctx.job.progress().bytes_done;
+        let before = done();
+        let same = crate::compare::same_content(self.ctx, (&*self.t.src, &e.path), (&**dst, to));
+        // Reading is not sending.
+        self.ctx.retract(done().saturating_sub(before));
+        same
     }
 
     /// Whether the partial file ends with what the source has there, so that it
@@ -1376,7 +1419,7 @@ impl Run<'_> {
                 if n == 0 {
                     break;
                 }
-                w.write_all(&buf[..n])?;
+                w.write_while(&buf[..n], &|_| self.ctx.check())?;
                 if let Some(h) = &mut hash {
                     h.update(&buf[..n]);
                 }

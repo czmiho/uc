@@ -167,7 +167,7 @@ sudo zypper install --allow-unsigned-rpm ./ultimatecommander-*.x86_64.rpm
 **Windows** (64-bit): unpack the archive anywhere and start `uc.exe`. If SmartScreen stops
 it, choose *More info* and *Run anyway*: the program has no paid signature.
 
-The archive with `-plugins` in its name is only for those who use
+The small archive `ultimatecommander-plugins-…` is only an addition for those who use
 [plugins of Total Commander](#plugins-of-total-commander).
 
 **macOS** (Apple silicon): unpack the archive and move *Ultimate Commander* to
@@ -200,16 +200,16 @@ Most people do not need them: ZIP, 7z, tar and RAR open without any plugin. Pack
 plugins (WCX) are loaded by two small helpers, `uc-plugin-host.exe` and
 `uc-plugin-host32.exe`.
 
-- **Windows:** take `ultimatecommander-…-windows-x86_64-plugins.zip` *instead of* the
-  other archive. It is the same program with the helpers.
+- **Windows:** download also `ultimatecommander-plugins-…-windows.zip` of the same
+  version and unpack it into the directory with `uc.exe`.
 - **Linux:** the packages contain them. You also need Wine.
-- **macOS:** copy the helpers from that archive for Windows into
+- **macOS:** unpack the same archive for Windows into
   `~/Library/Application Support/win.miho.ultimatecommander/plugins`. You also need
   Wine.
 
 Some antivirus programs report the helpers. It is a false positive; the reasons are in
-[issue #1](https://github.com/czmiho/uc/issues/1). The archive for Windows without
-`-plugins` does not contain them.
+[issue #1](https://github.com/czmiho/uc/issues/1). The program for Windows itself does
+not contain them.
 
 ## Building
 

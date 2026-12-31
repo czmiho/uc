@@ -114,6 +114,8 @@ pub struct Lister {
     embedded: bool,
     wrap: bool,
     shift: f32,
+    /// Part of a line that the wheel has gone.
+    wheel: f32,
     /// Width of a character, as drawn the last time.
     column: f32,
     /// Of a picture; `None` when it fits the window.
@@ -317,6 +319,7 @@ impl Lister {
             embedded: true,
             wrap: false,
             shift: 0.,
+            wheel: 0.,
             column: 8.,
             zoom: None,
             pan: ScrollHandle::new(),
@@ -775,16 +778,8 @@ impl Lister {
                         l.found = Some(at.clone());
                         let mut column = 0;
                         l.viewer(cx, |v, page| {
-                            v.seek_line_containing(at.start)?;
-                            if v.mode == ViewMode::Text
-                                && let Some(line) = v.lines(1)?.first()
-                            {
-                                let part = |n: u64| n.saturating_sub(line.offset) as usize;
-                                let r = part(at.start)..part(at.end);
-                                let r = line.text_range(v.encoding, r);
-                                column = line.text[..r.end].chars().count();
-                            }
-                            v.scroll(-(page as i64 / 3))
+                            column = v.show_range(at, page / 3)?;
+                            Ok(())
                         });
                         // To the side only when it cannot be seen otherwise.
                         let width = f32::from(l.area.get().size.width);
@@ -1097,9 +1092,18 @@ impl Render for Lister {
                                     }
                                     return;
                                 }
-                                let d = e.delta.pixel_delta(LINE).y / LINE;
-                                let n = if d.abs() < 1. { d.signum() } else { d } as i64;
-                                l.viewer(cx, |v, _| v.scroll(-n));
+                                let d = e.delta.pixel_delta(LINE);
+                                if !l.wrap && d.x != px(0.) {
+                                    l.shift = (l.shift - f32::from(d.x)).max(0.);
+                                    cx.notify();
+                                }
+                                // Touchpads send small parts of a line.
+                                l.wheel += d.y / LINE;
+                                let n = l.wheel.trunc();
+                                if n != 0. {
+                                    l.wheel -= n;
+                                    l.viewer(cx, |v, _| v.scroll(-n as i64));
+                                }
                             }))
                             .on_mouse_down(
                                 MouseButton::Left,

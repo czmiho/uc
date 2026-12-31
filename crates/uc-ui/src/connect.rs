@@ -503,12 +503,20 @@ pub fn open(a: &mut Commander, window: &mut Window, cx: &mut Context<Commander>)
     });
 }
 
+/// Folders that a connection is in, from the top.
+fn levels(c: &Connection) -> Vec<String> {
+    c.folder.split('/').filter(|s| !s.is_empty()).map(Into::into).collect()
+}
+
 struct Manager {
     app: Entity<Commander>,
     filter: Entity<InputState>,
     /// Key of the selected connection.
     selected: Option<(String, String)>,
     closed: std::collections::HashSet<String>,
+    scroll: ScrollHandle,
+    /// The selected one is to be scrolled to.
+    reveal: bool,
     _subs: Vec<Subscription>,
 }
 
@@ -520,6 +528,7 @@ impl Manager {
             cx.listen(&filter, window, |this, _, e: &InputEvent, window, cx| match e {
                 InputEvent::Change => {
                     this.selected = this.list(cx).first().map(|c| c.key());
+                    this.reveal = true;
                     cx.notify();
                 }
                 InputEvent::PressEnter { .. } => this.connect(window, cx),
@@ -527,8 +536,15 @@ impl Manager {
             }),
             cx.observe(&app, |_, _, cx| cx.notify()),
         ];
-        let mut this =
-            Self { app, filter, selected: None, closed: Default::default(), _subs: subs };
+        let mut this = Self {
+            app,
+            filter,
+            selected: None,
+            closed: Default::default(),
+            scroll: ScrollHandle::new(),
+            reveal: false,
+            _subs: subs,
+        };
         this.selected = this.list(cx).first().map(|c| c.key());
         this
     }
@@ -572,11 +588,18 @@ impl Manager {
         }
     }
 
+    /// In a folder that is closed, unless the list is filtered.
+    fn is_hidden(&self, folder: &[String], cx: &App) -> bool {
+        self.filter.read(cx).value().is_empty()
+            && (1..=folder.len()).any(|k| self.closed.contains(&folder[..k].join("/")))
+    }
+
     fn step(&mut self, delta: isize, cx: &mut Context<Self>) {
-        let l = self.list(cx);
+        let mut l = self.list(cx);
+        l.retain(|c| Some(c.key()) == self.selected || !self.is_hidden(&levels(c), cx));
         let i = l.iter().position(|c| Some(c.key()) == self.selected).unwrap_or(0);
         if let Some(c) = l.get(i.saturating_add_signed(delta).min(l.len().saturating_sub(1))) {
-            self.selected = Some(c.key());
+            (self.selected, self.reveal) = (Some(c.key()), true);
             cx.notify();
         }
     }
@@ -1005,17 +1028,14 @@ impl Render for Manager {
             window.defer(cx, |w, _| w.remove_window());
         }
         let list = self.list(cx);
-        let filtered = !self.filter.read(cx).value().is_empty();
         let button = |id: &'static str, label: String| Button::new(id).small().label(label);
         let has = self.selected.is_some();
         let mut rows: Vec<AnyElement> = Vec::new();
         let mut open: Vec<String> = Vec::new();
         for x in &list {
-            let path: Vec<String> =
-                x.folder.split('/').filter(|s| !s.is_empty()).map(Into::into).collect();
+            let path = levels(x);
             let same = open.iter().zip(&path).take_while(|(a, b)| a == b).count();
-            let hidden =
-                |n: usize| !filtered && (1..=n).any(|k| self.closed.contains(&path[..k].join("/")));
+            let hidden = |n: usize| self.is_hidden(&path[..n], cx);
             for depth in same..path.len() {
                 if hidden(depth) {
                     break;
@@ -1054,6 +1074,9 @@ impl Render for Manager {
             }
             let key = x.key();
             let on = self.selected.as_ref() == Some(&key);
+            if on && std::mem::take(&mut self.reveal) {
+                self.scroll.scroll_to_item(rows.len());
+            }
             rows.push(
                 h_flex()
                     .id(SharedString::from(format!("connection-{}/{}", key.0, key.1)))
@@ -1103,6 +1126,7 @@ impl Render for Manager {
                             .flex_1()
                             .h_full()
                             .overflow_y_scroll()
+                            .track_scroll(&self.scroll)
                             .bg(c.panel)
                             .border_1()
                             .border_color(c.border)

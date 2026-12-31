@@ -40,15 +40,30 @@ pub fn current(
     vfs: &dyn Vfs,
     e: &FileEntry,
 ) -> VfsResult<Option<FileMetadata>> {
+    look(ctx, skip_all, vfs, e, false)
+}
+
+/// The same, but one that is gone may be fine.
+fn look(
+    ctx: &JobCtx,
+    skip_all: &mut bool,
+    vfs: &dyn Vfs,
+    e: &FileEntry,
+    gone: bool,
+) -> VfsResult<Option<FileMetadata>> {
     let mut asked = false;
-    guarded(ctx, skip_all, || {
-        let now = vfs.symlink_metadata(&e.path)?;
+    let found = guarded(ctx, skip_all, || {
+        let now = match vfs.symlink_metadata(&e.path) {
+            Err(e) if gone && e.kind == VfsErrorKind::NotFound => return Ok(None),
+            r => r?,
+        };
         if !asked && !now.is_same_file(&e.meta) {
             asked = true;
             return Err(VfsError::io(t!("error-replaced")).at(&e.path));
         }
-        Ok(now)
-    })
+        Ok(Some(now))
+    })?;
+    Ok(found.flatten())
 }
 
 /// For [`walk`]: an unreadable directory may be tried again or left out.
@@ -87,8 +102,7 @@ pub fn delete(
             ctx.check()?;
             ctx.set_current(e.path.to_string());
             // One that is gone is not an error, as below.
-            let there = vfs.exists(&e.path).unwrap_or(true);
-            if there && current(ctx, &mut skip, vfs, &e)?.is_some() {
+            if look(ctx, &mut skip, vfs, &e, true)?.is_some() {
                 guarded(ctx, &mut skip, || gone_is_fine(vfs.trash(&e.path)))?;
             }
             ctx.file_done();
@@ -100,11 +114,11 @@ pub fn delete(
     let mut visited = Visited::default();
     let mut roots = Vec::new();
     for mut e in items {
+        // On a server this alone may take minutes.
+        ctx.check()?;
+        ctx.set_current(e.path.to_string());
         visited.note_parent(vfs, &e.path);
-        if !vfs.exists(&e.path).unwrap_or(true) {
-            continue;
-        }
-        if let Some(m) = current(ctx, &mut skip, vfs, &e)? {
+        if let Some(m) = look(ctx, &mut skip, vfs, &e, true)? {
             e.meta = m;
             roots.push(e);
         }

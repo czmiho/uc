@@ -734,6 +734,69 @@ fn background_cancel_is_clean() {
     assert!(tree(&e.b).is_empty());
 }
 
+/// The server has stored the file, but its answer got lost. That is no reason
+/// for a question.
+#[test]
+fn a_file_that_has_arrived_is_not_a_stranger() {
+    let content = "x".repeat(300_000);
+    for (verify, foreign) in [(false, false), (true, false), (true, true)] {
+        let e = env();
+        put(&e.a, &[("f", &content)]);
+        let dst = Faulty::atomic(&e.b);
+        *dst.write_fault.lock().unwrap() = Some((VfsErrorKind::Connection, 200_000, 1));
+        let (to, c) = (e.b.join("f"), if foreign { "y".repeat(300_000) } else { content.clone() });
+        *dst.before_fault.lock().unwrap() = Some(Arc::new(move || fs::write(&to, &c).unwrap()));
+        let mut t = transfer(&e.a, &e.b, true);
+        (t.dst, t.dst_dir) = (dst, VfsPath::posix("/"));
+        t.options.io.verify_after_copy = verify;
+        let asked = Arc::new(AtomicU32::new(0));
+        let count = asked.clone();
+        let c = JobCtx::detached(move |_| {
+            count.fetch_add(1, Relaxed);
+            Answer::Skip
+        });
+        t.run(&c).unwrap();
+        assert_eq!(asked.load(Relaxed), foreign as u32, "{verify} {foreign}");
+        assert_eq!(e.a.join("f").exists(), foreign);
+        let p = c.job.progress();
+        assert_eq!((p.files_done, p.bytes_done), (p.files_total, p.bytes_total));
+    }
+}
+
+/// An answer for all files holds for all parts of a job. What an earlier part
+/// has made is not replaced: both files are there in the end.
+#[test]
+fn parts_of_a_job_share_answers() {
+    let e = env();
+    put(&e.a, &[("1/f", "1"), ("1/x", "1"), ("2/g", "2"), ("2/x", "2")]);
+    put(&e.b, &[("f", "old"), ("g", "old")]);
+    let asked = Arc::new(Mutex::new(0));
+    let count = asked.clone();
+    let c = JobCtx::detached(move |_| {
+        *count.lock().unwrap() += 1;
+        Answer::OverwriteAll
+    });
+    let mut answers = uc_ops::transfer::Answers::default();
+    for d in ["1", "2"] {
+        transfer(&e.a.join(d), &e.b, false).run_part(&c, &mut answers).unwrap();
+    }
+    assert_eq!(tree(&e.b), ["f=1", "g=2", "x (2)=2", "x=1"]);
+    assert_eq!(*asked.lock().unwrap(), 1);
+}
+
+/// Looking at the files before the first one is deleted can be stopped.
+#[test]
+fn deleting_can_be_cancelled_early() {
+    let e = env();
+    put(&e.a, &[("a", "1"), ("b", "2")]);
+    let c = JobCtx::detached(never);
+    c.job.cancel();
+    let items = list(&LocalVfs, &VfsPath::local(&e.a));
+    let visible = delete(&c, &LocalVfs, items, true).unwrap_err();
+    assert_eq!(visible.kind, VfsErrorKind::Cancelled);
+    assert_eq!(tree(&e.a), ["a=1", "b=2"]);
+}
+
 #[test]
 fn make_directories() {
     let e = env();

@@ -633,7 +633,8 @@ pub fn transfer_taken(
 ) {
     let Taken { src, base, items, far } = t;
     if !a.config.confirm_drop {
-        return transfer_now(a, src, items, to, moving, window, cx);
+        transfer_now(a, src, items, to, moving, window, cx);
+        return;
     }
     transfer_items(a, src, base, items, far, to, None, moving, Some(side), window, cx);
 }
@@ -658,7 +659,8 @@ pub fn drop_files(
         let Some(base) = items.first().and_then(|e| e.path.parent()) else { return };
         let from = Arc::new(LocalVfs);
         if !a.config.confirm_drop {
-            return transfer_now(a, from, items, to, moving, window, cx);
+            transfer_now(a, from, items, to, moving, window, cx);
+            return;
         }
         transfer_items(a, from, base, items, false, to, None, moving, None, window, cx);
     });
@@ -735,7 +737,7 @@ fn transfer_items(
     let earlier = a.earlier("copy-to");
     // The history holds only directories of this computer.
     let earlier = if dst.local_path(&dst_dir).is_some() { earlier } else { Vec::new() };
-    let to = form::directory("to", label, text, earlier, dst.clone());
+    let to = form::directory("to", label, text, earlier, dst.clone(), a.config.show_hidden);
     let mut form = Form::new(title).width(600.).field(to);
     // A single file needs no counting.
     if items.len() > 1 || items.iter().any(|e| e.meta.is_dir()) {
@@ -853,6 +855,7 @@ struct Order {
 }
 
 /// Without any questions, except those about files that are already there.
+/// `false`: there is nothing to do, or it cannot be done.
 pub fn transfer_now(
     a: &mut Commander,
     src: VfsRef,
@@ -861,14 +864,15 @@ pub fn transfer_now(
     moving: bool,
     window: &mut Window,
     cx: &mut Context<Commander>,
-) {
+) -> bool {
     let mut options = a.transfer_options();
     options.conflict = POLICIES[first_policy(a)];
     let here = |e: &FileEntry| src.id() == dst.id() && e.path.parent().as_ref() == Some(&dir);
     let items: Vec<_> = items.into_iter().filter(|e| !moving || !here(e)).collect();
     if items.is_empty() {
-        return;
+        return false;
     }
+    let possible = a.archive(&dst).is_none_or(|a| a.can_change());
     // Next to the original there is a second copy with another name.
     if items.iter().any(here) {
         options.conflict = ConflictPolicy::AutoRename;
@@ -888,6 +892,7 @@ pub fn transfer_now(
         start: Start::Now,
     };
     send(a, order, window, cx);
+    possible
 }
 
 fn send(a: &mut Commander, o: Order, window: &mut Window, cx: &mut Context<Commander>) {
@@ -1018,6 +1023,8 @@ pub fn pack(a: &mut Commander, window: &mut Window, cx: &mut Context<Commander>)
         }
     };
     let this = cx.entity();
+    let verify = a.config.io.verify_after_copy;
+    let proposed = name.clone();
     Form::new(t!("cmd-pack"))
         .width(600.)
         .field(form::text(
@@ -1055,6 +1062,13 @@ pub fn pack(a: &mut Commander, window: &mut Window, cx: &mut Context<Commander>)
                 s => Some(parse_size(s).filter(|n| *n > 0).ok_or_else(|| t!("invalid-value"))?),
             };
             let mut text = v.text("to");
+            if text.trim().is_empty() {
+                return Err(t!("invalid-value"));
+            }
+            // Only the directory was given.
+            if text.ends_with(std::path::is_separator) {
+                text += &proposed;
+            }
             if !text.to_lowercase().ends_with(&format!(".{ext}")) {
                 text = format!("{text}.{ext}");
             }
@@ -1065,6 +1079,7 @@ pub fn pack(a: &mut Commander, window: &mut Window, cx: &mut Context<Commander>)
                 password,
                 overwrite: v.flag("overwrite"),
                 move_files: v.flag("move"),
+                verify,
                 volume,
                 temp_dir: temp_dir(),
                 ..Default::default()
@@ -1140,6 +1155,7 @@ pub fn unpack(a: &mut Commander, window: &mut Window, cx: &mut Context<Commander
             dir_text(&dst_dir),
             if dst.local_path(&dst_dir).is_some() { a.earlier("copy-to") } else { Vec::new() },
             dst.clone(),
+            a.config.show_hidden,
         ))
         .field(form::combo("only", t!("only-files"), "*", a.earlier("copy-only")))
         .field(form::list("conflict", t!("on-conflict"), policies(), first_policy(a)))
@@ -1168,11 +1184,11 @@ pub fn unpack(a: &mut Commander, window: &mut Window, cx: &mut Context<Commander
                     window,
                     cx,
                     move |ctx| {
-                        let mut skip_all = false;
+                        let mut answers = uc_ops::transfer::Answers::default();
                         for e in items {
                             ctx.set_current(e.display_name());
                             // A bad one does not keep the others from the user.
-                            let opened = guarded(ctx, &mut skip_all, || {
+                            let opened = guarded(ctx, &mut answers.skip_all, || {
                                 let check = || ctx.check();
                                 let ar = ArchiveVfs::open(&src, &e.path, options.clone(), &check)?;
                                 ar.check_password(&check)?;
@@ -1182,7 +1198,7 @@ pub fn unpack(a: &mut Commander, window: &mut Window, cx: &mut Context<Commander
                             let Some((ar, items)) = opened else { continue };
                             ar.warnings().iter().for_each(|w| ctx.warn(w.clone()));
                             let ar: VfsRef = Arc::new(ar);
-                            let dst_dir = guarded(ctx, &mut skip_all, || {
+                            let dst_dir = guarded(ctx, &mut answers.skip_all, || {
                                 ensure_dir(&dst, &to)?;
                                 Ok(if own_dir {
                                     ensure_own_dir(&dst, &to, &e)?
@@ -1205,7 +1221,7 @@ pub fn unpack(a: &mut Commander, window: &mut Window, cx: &mut Context<Commander
                                     ..transfer.clone()
                                 },
                             };
-                            t.run_part(ctx, &mut skip_all)?;
+                            t.run_part(ctx, &mut answers)?;
                         }
                         uc_ops::flush(ctx, &dst, &to, &transfer)
                     },
@@ -1512,9 +1528,10 @@ pub fn split_file(a: &mut Commander, window: &mut Window, cx: &mut Context<Comma
     let first = sizes.first().cloned().unwrap_or_default();
     let this = cx.entity();
     let label = t!("split-to", what = e.display_name());
+    let hidden = a.config.show_hidden;
     Form::new(t!("cmd-split-file"))
         .width(560.)
-        .field(form::directory("to", label, dir_text(&dir), Vec::new(), dst.clone()))
+        .field(form::directory("to", label, dir_text(&dir), Vec::new(), dst.clone(), hidden))
         .field(form::combo("size", t!("split-size"), first, sizes))
         .button("ok", t!("ok"))
         .open(window, cx, move |_, v, window, cx| {

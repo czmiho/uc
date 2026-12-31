@@ -37,6 +37,9 @@ pub struct Watch {
     done: Option<Done>,
 }
 
+/// Notifications about questions, one for each job.
+struct Waiting;
+
 const TICK: Duration = Duration::from_millis(100);
 /// Quick operations end before a dialog would only flash.
 const PATIENCE: Duration = Duration::from_millis(250);
@@ -110,6 +113,7 @@ impl Commander {
                 if let Some(d) = w.dialog.take() {
                     window.close_dialog_by_id(d, cx);
                 }
+                window.remove_notification1::<Waiting>(w.job.id, cx);
                 crate::clip::changed();
                 self.finished(&w, &state, window, cx);
                 if let Some(f) = w.done.take() {
@@ -127,7 +131,12 @@ impl Commander {
             }
             // The next question may come before we notice the job went on.
             let asked = w.job.question().map(|q| q.0);
-            if asked != std::mem::replace(&mut w.asked, asked) && asked.is_some() {
+            let before = std::mem::replace(&mut w.asked, asked);
+            if asked != before && before.is_some() {
+                // Answered in the window with transfers, perhaps.
+                window.remove_notification1::<Waiting>(w.job.id, cx);
+            }
+            if asked != before && asked.is_some() {
                 question = true;
                 if w.show == Show::Dialog {
                     ask(w.job.clone(), window, cx);
@@ -135,6 +144,7 @@ impl Commander {
                     let job = w.job.clone();
                     window.push_notification(
                         Notification::warning(t!("job-waiting", title = job.title.clone()))
+                            .id1::<Waiting>(w.job.id)
                             .autohide(false)
                             .on_click(move |_, window, cx| ask(job.clone(), window, cx)),
                         cx,
@@ -301,7 +311,8 @@ pub fn ask(job: Arc<Job>, window: &mut Window, cx: &mut App) {
             .button("skip", t!("skip"))
             .button("skip-all", t!("skip-all")),
     };
-    form.open(window, cx, move |id, v, window, cx| {
+    let asking = job.clone();
+    let view = form.open(window, cx, move |id, v, window, cx| {
         let a = match id {
             "compare" => {
                 compare(both.clone(), window, cx);
@@ -326,6 +337,19 @@ pub fn ask(job: Arc<Job>, window: &mut Window, cx: &mut App) {
         job.answer(n, a);
         Ok(())
     });
+    // The answer may also come from another window, or the job is cancelled.
+    let view = view.downgrade();
+    window
+        .spawn(cx, async move |cx| {
+            while asking.question().is_some_and(|q| q.0 == n) {
+                cx.background_executor().timer(TICK).await;
+                if view.upgrade().is_none() {
+                    return;
+                }
+            }
+            let _ = cx.update(|window, cx| view.update(cx, |f, cx| f.dismiss(window, cx)));
+        })
+        .detach();
 }
 
 fn progress_dialog(

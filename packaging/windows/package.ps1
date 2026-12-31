@@ -1,5 +1,5 @@
 # Builds the program and packs it into target\dist\ultimatecommander-<version>-windows-x86_64.zip,
-# and once more with -plugins at the end of the name: with the helpers for plugins of
+# and into ultimatecommander-plugins-<version>-windows.zip only the helpers for plugins of
 # Total Commander, which few people need and some antivirus programs suspect.
 # Needs python for the licences of the libraries.
 $ErrorActionPreference = 'Stop'
@@ -24,8 +24,16 @@ cmd /c "python packaging\third-party.py x86_64-pc-windows-msvc > `"$dir\THIRD-PA
 if ($LASTEXITCODE) { exit 1 }
 
 $version = (Select-String -Path Cargo.toml -Pattern '^version = "(.*)"').Matches[0].Groups[1].Value
-$zip = "$dist\ultimatecommander-$version-windows-x86_64"
-Compress-Archive -Force -Path $dir -DestinationPath "$zip.zip"
-Copy-Item target\plugin-host\*.exe $dir
-Compress-Archive -Force -Path $dir -DestinationPath "$zip-plugins.zip"
-Get-Item "$zip.zip", "$zip-plugins.zip"
+$zip = "$dist\ultimatecommander-$version-windows-x86_64.zip"
+Compress-Archive -Force -Path $dir -DestinationPath $zip
+
+# To be unpacked next to uc.exe, so the licences must not meet those of the program.
+$helpers = "$dist\plugins"
+if (Test-Path $helpers) { Remove-Item -Recurse $helpers }
+$licences = "$helpers\uc-plugin-host licences"
+New-Item -ItemType Directory -Force $licences | Out-Null
+Copy-Item target\plugin-host\uc-plugin-host.exe, target\plugin-host\uc-plugin-host32.exe $helpers
+Copy-Item "$dir\LICENSE", "$dir\LICENSE-GPL-3.0", "$dir\THIRD-PARTY.txt" $licences
+$plugins = "$dist\ultimatecommander-plugins-$version-windows.zip"
+Compress-Archive -Force -Path "$helpers\*" -DestinationPath $plugins
+Get-Item $zip, $plugins

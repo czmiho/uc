@@ -296,14 +296,17 @@ impl Commander {
         let s = &mut self.sides[side];
         s.quick.clear();
         let p = s.tabs.current_mut();
+        let before = p.cursor();
         p.set_cursor(i);
+        let anchor = s.anchor.take();
         if e.modifiers.shift {
-            p.select_range(s.anchor, i, true);
+            // From the cursor, or again from where the last range began.
+            let from = anchor.filter(|a| a.1 == before).map_or(before, |a| a.0);
+            p.select_range(from, i, true);
+            s.anchor = Some((from, i));
         } else if e.modifiers.secondary(cx) {
             p.toggle_row(i);
-            s.anchor = i;
         } else {
-            s.anchor = i;
             // All marked files may be about to be dragged.
             let marked = matches!(p.row(i), Some(Row::Entry(e)) if p.is_selected(e));
             if left && e.click_count == 1 && !marked {

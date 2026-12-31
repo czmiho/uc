@@ -303,6 +303,17 @@ impl Write for Writer {
 }
 
 impl VfsWrite for Writer {
+    fn write_while(&mut self, b: &[u8], check: &dyn Fn(u64) -> VfsResult<()>) -> VfsResult<()> {
+        if self.aside.is_some() {
+            return Ok(self.write_all(b)?);
+        }
+        let mut rest = b;
+        while !rest.is_empty() {
+            let n = self.push(rest, check)?;
+            rest = &rest[n..];
+        }
+        Ok(())
+    }
     fn finish(self: Box<Self>) -> VfsResult<()> {
         self.finish_while(&|_| Ok(()))
     }
@@ -317,11 +328,7 @@ impl VfsWrite for Writer {
                 if n == 0 {
                     break;
                 }
-                let mut rest = &b[..n];
-                while !rest.is_empty() {
-                    let n = self.push(rest, check)?;
-                    rest = &rest[n..];
-                }
+                self.write_while(&b[..n], check)?;
             }
         }
         self.to.check()?;

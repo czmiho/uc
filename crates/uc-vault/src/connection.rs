@@ -341,7 +341,9 @@ impl Connection {
         let gate = self.jump.as_ref().map(|j| (j.host.clone(), j.port));
         let proxy = self.proxy.as_ref().map(|p| (p.host.clone(), p.port()));
         let app = self.client_id.clone();
-        (protocol, self.host.clone(), self.port, self.user.clone(), gate, proxy, app)
+        // Of SSH the configuration may tell another port than the usual one.
+        let port = if self.protocol.is_ssh() { self.port } else { self.port() };
+        (protocol, self.host.clone(), port, self.user.clone(), gate, proxy, app)
     }
 
     /// Takes the secrets that are missing from the version it replaces.
@@ -351,10 +353,15 @@ impl Connection {
                 *new = old.clone();
             }
         };
-        if self.server() == old.server() {
-            keep(&mut self.password, &old.password);
+        let app = |c: &Self| (c.protocol, c.client_id.clone());
+        if self.protocol.is_cloud() && app(self) == app(old) {
             keep(&mut self.client_secret, &old.client_secret);
-            keep(&mut self.token, &old.token);
+            // The user is who has signed in, not somebody from another list.
+            if self.token.is_empty() && !old.token.is_empty() && self.location == old.location {
+                (self.token, self.user) = (old.token.clone(), old.user.clone());
+            }
+        } else if self.server() == old.server() {
+            keep(&mut self.password, &old.password);
         }
         if (&self.key_file, &self.certificate) == (&old.key_file, &old.certificate) {
             keep(&mut self.passphrase, &old.passphrase);
@@ -407,6 +414,31 @@ mod address_tests {
         let mut new = Connection { host: "b".into(), ..old.without_secrets() };
         new.keep_secrets(&old);
         assert!(new.password.is_empty());
+        // The usual port may be written out.
+        let old = Connection { protocol: Protocol::Ftp, ..old };
+        let mut new = Connection { port: 21, ..old.without_secrets() };
+        new.keep_secrets(&old);
+        assert_eq!(new.password.expose(), "p");
+    }
+
+    /// In the list of a colleague there is the account of the colleague.
+    #[test]
+    fn a_cloud_stays_signed_in() {
+        let old = Connection {
+            protocol: Protocol::GoogleDrive,
+            client_id: "app".into(),
+            user: "me".into(),
+            client_secret: Secret::new("s"),
+            token: Secret::new("t"),
+            ..Default::default()
+        };
+        let mut new = Connection { user: "colleague".into(), ..old.without_secrets() };
+        new.keep_secrets(&old);
+        assert_eq!((new.client_secret.expose(), new.token.expose()), ("s", "t"));
+        assert_eq!(new.user, "me");
+        let mut new = Connection { client_id: "other".into(), ..old.without_secrets() };
+        new.keep_secrets(&old);
+        assert!(new.client_secret.is_empty() && new.token.is_empty());
     }
 
     #[test]

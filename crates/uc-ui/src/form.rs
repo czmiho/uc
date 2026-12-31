@@ -10,7 +10,7 @@ use uc_core::{VfsPath, VfsRef};
 pub enum Find {
     Nothing,
     /// The tree of directories.
-    Directory(VfsRef),
+    Directory(VfsRef, bool),
     /// The dialog of the system for a file.
     File,
     /// The same for a directory.
@@ -84,6 +84,7 @@ pub fn directory(
     value: impl Into<String>,
     earlier: Vec<String>,
     vfs: VfsRef,
+    hidden: bool,
 ) -> Field {
     Field::Text {
         key,
@@ -91,7 +92,7 @@ pub fn directory(
         value: value.into(),
         secret: false,
         earlier,
-        find: Find::Directory(vfs),
+        find: Find::Directory(vfs, hidden),
     }
 }
 pub fn secret(key: &'static str, label: String) -> Field {
@@ -552,11 +553,9 @@ impl Render for FormView {
                                         .child(div().text_sm().child(label.clone()))
                                         .child(match find.clone() {
                                             Find::Nothing => field,
-                                            Find::Directory(vfs) => field.child(tree_button(
-                                                vfs,
-                                                input,
-                                                cx.weak_entity(),
-                                            )),
+                                            Find::Directory(vfs, hidden) => field.child(
+                                                tree_button((vfs, hidden), input, cx.weak_entity()),
+                                            ),
                                             Find::File => field.child(file_button(find_id, input)),
                                             Find::Folder | Find::Folders => {
                                                 let many = matches!(find, Find::Folders);
@@ -665,7 +664,11 @@ impl Render for FormView {
     }
 }
 
-fn tree_button(vfs: VfsRef, input: &Entity<InputState>, form: WeakEntity<FormView>) -> Button {
+fn tree_button(
+    (vfs, hidden): (VfsRef, bool),
+    input: &Entity<InputState>,
+    form: WeakEntity<FormView>,
+) -> Button {
     let input = input.clone();
     icon_button("tree", IconName::FolderTree, t!("cmd-dir-tree")).on_click(move |_, window, cx| {
         let text = input.read(cx).value();
@@ -692,7 +695,7 @@ fn tree_button(vfs: VfsRef, input: &Entity<InputState>, form: WeakEntity<FormVie
                 if !form.update(cx, wanted).unwrap_or(false) {
                     return;
                 }
-                crate::tree::open(vfs, at, false, window, cx, move |p, window, cx| {
+                crate::tree::open(vfs, at, hidden, window, cx, move |p, window, cx| {
                     input.update(cx, |i, cx| {
                         i.set_value(crate::dialogs::dir_text(&p), window, cx);
                         i.focus(window, cx);

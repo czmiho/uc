@@ -207,6 +207,11 @@ fn gone<'a>(vfs: &dyn Vfs, failed: &'a [(Step, VfsError)]) -> Vec<&'a Step> {
     out
 }
 
+/// Nothing but missing files, perhaps with their directory or the whole disk.
+fn away(failed: &[(Step, VfsError)]) -> bool {
+    failed.iter().all(|(_, e)| e.kind == VfsErrorKind::NotFound)
+}
+
 /// Where files went that these steps, in this order, brought back.
 fn moved_back<'a>(done: impl IntoIterator<Item = &'a Step>) -> HashMap<VfsPath, VfsPath> {
     // By the present name: the name before the undo.
@@ -242,6 +247,15 @@ pub struct Undone {
     pub moved: HashMap<VfsPath, VfsPath>,
 }
 
+/// The time, but never the same twice in this program.
+fn unique() -> u64 {
+    static LAST: Mutex<u64> = Mutex::new(0);
+    let now = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_nanos() as u64);
+    let mut last = LAST.lock();
+    *last = now.max(*last + 1);
+    *last
+}
+
 /// One executed batch.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Record {
@@ -257,6 +271,9 @@ pub struct Record {
     /// False while running; true afterwards. A record left at false tells that
     /// the application died in the middle.
     pub complete: bool,
+    /// Its files were not there the last time. Older ones go first.
+    #[serde(default)]
+    stuck: bool,
 }
 
 impl Record {
@@ -278,7 +295,7 @@ impl Record {
             at.insert(&s.to, id);
             ids.push(id);
         }
-        let id = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_nanos() as u64);
+        let id = unique();
         Self {
             id,
             ids,
@@ -286,6 +303,7 @@ impl Record {
             vfs: vfs.id(),
             steps: steps.iter().map(|s| (s.from.encode(), s.to.encode())).collect(),
             complete: false,
+            stuck: false,
         }
     }
     /// All or nothing: the steps depend on each other. `None` for a record that
@@ -394,10 +412,18 @@ impl History {
     pub fn undo_last(&mut self, vfs: &dyn Vfs) -> VfsResult<Undone> {
         self.records = Self::read(&self.file)?;
         let id = vfs.id();
+        // Batches build on each other, so the newest one goes first as soon as
+        // any of its files is back.
+        let back = |r: &Record| {
+            let steps = r.steps().unwrap_or_default();
+            steps.iter().take(100).any(|s| vfs.symlink_metadata(&s.to).is_ok())
+        };
         let r = self
             .records
             .iter()
-            .rfind(|r| r.vfs == id)
+            .rfind(|r| r.vfs == id && (!r.stuck || back(r)))
+            // Those whose files were away the last time come after all others.
+            .or_else(|| self.records.iter().rfind(|r| r.vfs == id))
             .cloned()
             .ok_or_else(|| VfsError::new(VfsErrorKind::NotFound, "nothing to undo"))?;
         let _running = Running::start(r.id)?;
@@ -407,6 +433,8 @@ impl History {
             let out = recover(vfs, &steps, &r.ids);
             if gone(vfs, &out.failed).len() == out.failed.len() {
                 self.change(|l| l.retain(|x| !same(x)))?;
+            } else if away(&out.failed) {
+                self.change(|l| l.iter_mut().filter(|x| same(x)).for_each(|x| x.stuck = true))?;
             }
             return Ok(out);
         }
@@ -428,6 +456,7 @@ impl History {
                 return l.retain(|x| !same(x));
             }
             let mut left = r.clone();
+            left.stuck = away(&failed);
             let mut keep = steps.iter().map(is_bad);
             left.steps.retain(|_| keep.next() == Some(true));
             let mut keep = steps.iter().map(is_bad);

@@ -131,6 +131,21 @@ fn tool(name: &str, args: &[&str], dir: &Path) -> Option<String> {
     Some(t)
 }
 
+/// An open file would keep its disk from being ejected.
+fn nobody_holds(dir: &Path) {
+    let held = || {
+        let open = fs::read_dir("/proc/self/fd").ok()?;
+        let mut open = open.flatten().filter_map(|f| fs::read_link(f.path()).ok());
+        open.find(|f| f.starts_with(dir))
+    };
+    // Threads that unpack may need a moment to end.
+    let end = std::time::Instant::now() + Duration::from_secs(5);
+    while held().is_some() && std::time::Instant::now() < end {
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert_eq!(held(), None);
+}
+
 fn round_trip(ext: &str, password: Option<&str>) {
     let d = tempfile::tempdir().unwrap();
     let (src, out, arc) =
@@ -142,9 +157,11 @@ fn round_trip(ext: &str, password: Option<&str>) {
     assert_eq!(left.len(), 3, "leftovers: {left:?}");
 
     let a = open(&arc, password).unwrap();
+    nobody_holds(d.path());
     assert_eq!(a.is_encrypted(), password.is_some());
     a.check_password(&|| Ok(())).unwrap();
     assert!(test(&ctx(), &a).unwrap().is_empty());
+    nobody_holds(d.path());
     let m = a.symlink_metadata(&VfsPath::posix("/a.txt")).unwrap();
     assert_eq!(m.size, 5);
     assert_eq!(m.modified, Some(SystemTime::UNIX_EPOCH + Duration::from_secs(1_500_000_001)));
@@ -381,6 +398,7 @@ fn rar() {
         b
     };
     let check = |a: ArchiveVfs| {
+        nobody_holds(d.path());
         // Backwards, against the order of a solid archive.
         assert_eq!(read(&a, "/dir/last").unwrap(), b"end");
         assert!(read(&a, "/big").unwrap() == big);
@@ -389,6 +407,7 @@ fn rar() {
         assert_eq!(m.mode, Some(0o640));
         assert_eq!(m.modified, Some(SystemTime::UNIX_EPOCH + Duration::from_secs(1_500_000_001)));
         assert!(test(&ctx(), &a).unwrap().is_empty());
+        nobody_holds(d.path());
     };
     for solid in [false, true] {
         let p = d.path().join(format!("{solid}.rar"));
@@ -1769,6 +1788,87 @@ fn changed_archives_are_verified() {
             assert_eq!(read(&a, "/a").unwrap(), b"new", "{name}");
             assert_eq!(read(&a, "/dir/b").unwrap().len(), 300_000);
             assert!(!src.join("a").exists() && !src.join("dir").exists());
+        }
+    }
+}
+
+/// A compressed tar is not unpacked for that, and a file that was skipped does
+/// not spoil the rest.
+#[cfg(unix)]
+#[test]
+fn verification_of_a_tar_needs_no_room() {
+    use std::os::unix::fs::PermissionsExt;
+    for name in ["x.tar", "x.tar.gz", "x.tar.zst", "x.tar.xz"] {
+        for volume in [None, Some(100_000)] {
+            let d = tempfile::tempdir().unwrap();
+            let (src, arc) = (d.path().join("src"), d.path().join(name));
+            fs::create_dir(&src).unwrap();
+            fs::write(src.join("a"), noise(250_000, 3)).unwrap();
+            fs::write(src.join("closed"), "x").unwrap();
+            fs::set_permissions(src.join("closed"), fs::Permissions::from_mode(0o000)).unwrap();
+            // The file system of macOS takes only names in UTF-8.
+            #[cfg(target_os = "linux")]
+            {
+                use std::os::unix::ffi::OsStrExt;
+                let old = std::ffi::OsStr::from_bytes(b"p\xf8\xedli\x9a");
+                fs::write(src.join(old), "old").unwrap();
+            }
+            let o = PackOptions {
+                verify: true,
+                volume,
+                temp_dir: d.path().join("none"),
+                ..Default::default()
+            };
+            let c = JobCtx::detached(|_| Answer::Skip);
+            let (v, kind) = (local(), ArchiveKind::from_name(name).unwrap());
+            pack(&c, &v, entries(&src), &v, &VfsPath::local(&arc), kind, &o).unwrap();
+            let first = volume.map_or(arc, |_| d.path().join(format!("{name}.001")));
+            assert_eq!(read(&open(&first, None).unwrap(), "/a").unwrap().len(), 250_000);
+        }
+    }
+}
+
+/// What the Finder calls locked is only for reading elsewhere, not hidden.
+#[cfg(target_os = "macos")]
+#[test]
+fn a_locked_file_is_not_hidden_in_a_7z() {
+    let d = tempfile::tempdir().unwrap();
+    let (src, arc) = (d.path().join("src"), d.path().join("x.7z"));
+    fs::create_dir(&src).unwrap();
+    for (n, flag) in [("locked", "uchg"), ("secret", "hidden")] {
+        fs::write(src.join(n), n).unwrap();
+        let s = std::process::Command::new("chflags").arg(flag).arg(src.join(n)).status().unwrap();
+        assert!(s.success());
+    }
+    pack_dir(&src, &arc, None);
+    let s = std::process::Command::new("chflags").arg("nouchg").arg(src.join("locked")).status();
+    assert!(s.unwrap().success());
+    let a = open(&arc, None).unwrap();
+    let get = |n: &str| {
+        let m = a.metadata(&VfsPath::posix(n)).unwrap();
+        (m.hidden, m.readonly)
+    };
+    assert_eq!((get("/locked"), get("/secret")), ((false, true), (true, false)));
+}
+
+/// A new one as well, also in several parts.
+#[test]
+fn new_archives_are_verified() {
+    for name in ["x.zip", "x.tar", "x.tar.gz", "x.7z"] {
+        for volume in [None, Some(100_000)] {
+            let d = tempfile::tempdir().unwrap();
+            let (src, arc) = (d.path().join("src"), d.path().join(name));
+            fs::create_dir_all(src.join("dir")).unwrap();
+            fs::write(src.join("a"), "text").unwrap();
+            fs::write(src.join("dir/b"), noise(350_000, 5)).unwrap();
+            let (v, to) = (local(), VfsPath::local(&arc));
+            let o = PackOptions { verify: true, move_files: true, volume, ..Default::default() };
+            let (c, kind) = (ctx(), ArchiveKind::from_name(name).unwrap());
+            pack(&c, &v, entries(&src), &v, &to, kind, &o).unwrap();
+            assert!(c.job.log().is_empty(), "{name} {:?}", c.job.log());
+            assert!(!src.join("a").exists() && !src.join("dir").exists());
+            let first = volume.map_or(arc, |_| d.path().join(format!("{name}.001")));
+            assert_eq!(read(&open(&first, None).unwrap(), "/a").unwrap(), b"text");
         }
     }
 }

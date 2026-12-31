@@ -33,6 +33,21 @@ pub fn typed(line: &str, file: &Path) -> io::Result<()> {
 /// A program with its arguments, then the file.
 fn start(parts: &[String], file: &Path, dir: Option<&Path>) -> io::Result<()> {
     let (name, args) = parts.split_first().ok_or(io::ErrorKind::InvalidInput)?;
+    #[cfg(windows)]
+    if let Some(p) = in_path(name, &["com", "exe", "bat", "cmd"]) {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        let mut c = Command::new(&p);
+        c.args(args).arg(file);
+        if let Some(d) = dir {
+            c.current_dir(d);
+        }
+        // Such as that of VS Code, which only starts another program.
+        if p.extension().is_some_and(|e| ["cmd", "bat"].iter().any(|x| e.eq_ignore_ascii_case(x))) {
+            c.creation_flags(CREATE_NO_WINDOW);
+        }
+        return spawn(c);
+    }
     let found = if Os::CURRENT == Os::Mac { on_mac(name) } else { OnMac::Program(name.into()) };
     match found {
         OnMac::Program(p) => {
@@ -41,20 +56,52 @@ fn start(parts: &[String], file: &Path, dir: Option<&Path>) -> io::Result<()> {
             program(&p, &args, dir)
         }
         OnMac::App => {
-            let mut c = Command::new("open");
-            c.args(["-a", name]).arg(file);
-            if !args.is_empty() {
-                c.arg("--args").args(args);
+            // The name may have spaces: `Visual Studio Code`.
+            let r = open_with(&parts.join(" "), &[], file);
+            if r.is_ok() || args.is_empty() {
+                return r;
             }
-            // It ends at once, and only it knows whether there is such an application.
-            let out = c.stdin(Stdio::null()).output()?;
-            if out.status.success() {
-                return Ok(());
-            }
-            let text = String::from_utf8_lossy(&out.stderr).trim().to_string();
-            Err(io::Error::new(io::ErrorKind::NotFound, text))
+            open_with(name, args, file).or(r)
         }
     }
+}
+
+/// With an application of macOS.
+fn open_with(name: &str, args: &[String], file: &Path) -> io::Result<()> {
+    let mut c = Command::new("open");
+    c.args(["-a", name]).arg(file);
+    if !args.is_empty() {
+        c.arg("--args").args(args);
+    }
+    // It ends at once, and only it knows whether there is such an application.
+    let out = c.stdin(Stdio::null()).output()?;
+    if out.status.success() {
+        return Ok(());
+    }
+    let text = String::from_utf8_lossy(&out.stderr).trim().to_string();
+    Err(io::Error::new(io::ErrorKind::NotFound, text))
+}
+
+/// Where the command line would find a program. Windows itself would look into
+/// the current directory first, where anybody may have put one of that name,
+/// and knows only those that end with `.exe`. `ends` are those to be found.
+#[cfg(windows)]
+fn in_path(program: &str, ends: &[&str]) -> Option<PathBuf> {
+    if program.contains(['/', '\\', ':']) {
+        return None;
+    }
+    let end = Path::new(program).extension();
+    let whole = end.is_some_and(|e| ends.iter().any(|x| e.eq_ignore_ascii_case(x)));
+    let names: Vec<_> = match whole {
+        true => vec![program.to_string()],
+        false => ends.iter().map(|e| format!("{program}.{e}")).collect(),
+    };
+    let path = std::env::var_os("PATH").unwrap_or_default();
+    std::env::split_paths(&path)
+        .filter(|d| d.is_absolute())
+        .flat_map(|d| names.iter().map(move |n| d.join(n)).collect::<Vec<_>>())
+        // Programs of the store are links that cannot be followed.
+        .find(|p| p.symlink_metadata().is_ok_and(|m| !m.is_dir()))
 }
 
 enum OnMac {
@@ -242,19 +289,10 @@ fn new_console(program: &str, args: &str, dir: Option<&Path>) -> io::Result<()> 
     use std::os::windows::ffi::OsStrExt;
     use windows_sys::Win32::UI::{Shell::ShellExecuteW, WindowsAndMessaging::SW_SHOWNORMAL};
     let wide = |s: &OsStr| s.encode_wide().chain([0]).collect::<Vec<u16>>();
-    // Windows would look into the directory first, where anybody may have put
-    // a program of that name.
-    let mut found = None;
-    if !program.contains(['/', '\\', ':']) {
-        let path = std::env::var_os("PATH").unwrap_or_default();
-        found = std::env::split_paths(&path)
-            .filter(|d| d.is_absolute())
-            .flat_map(|d| [d.join(program), d.join(format!("{program}.exe"))])
-            // Programs of the store are links that cannot be followed.
-            .find(|p| p.symlink_metadata().is_ok_and(|m| !m.is_dir()));
-        if found.is_none() {
-            return Err(io::Error::new(io::ErrorKind::NotFound, format!("{program} not found")));
-        }
+    // A batch file would be carried out by `cmd`.
+    let found = in_path(program, &["com", "exe"]);
+    if found.is_none() && !program.contains(['/', '\\', ':']) {
+        return Err(io::Error::new(io::ErrorKind::NotFound, format!("{program} not found")));
     }
     let program = wide(found.as_deref().map_or(OsStr::new(program), Path::as_os_str));
     let args = wide(OsStr::new(args));
@@ -729,6 +767,21 @@ mod tests {
         assert_eq!(configured_command("kitty --single-instance"), ["kitty", "--single-instance"]);
     }
 
+    /// As on the command line, not only `.exe`.
+    #[test]
+    #[cfg(windows)]
+    fn programs_in_the_path() {
+        use super::in_path;
+        const ALL: &[&str] = &["com", "exe", "bat", "cmd"];
+        let end = |n: &str| Some(in_path(n, ALL)?.extension()?.to_string_lossy().to_lowercase());
+        assert_eq!(end("cmd").as_deref(), Some("exe"));
+        assert_eq!(end("notepad.exe").as_deref(), Some("exe"));
+        // A script that comes with Windows.
+        assert_eq!(end("winrm").as_deref(), Some("cmd"));
+        assert!(in_path("winrm", &["com", "exe"]).is_none());
+        assert!(in_path("no such program", ALL).is_none() && in_path(r"C:\a", ALL).is_none());
+    }
+
     /// Programs by their name, and what is not one is an application.
     #[test]
     #[cfg(target_os = "macos")]
@@ -745,7 +798,8 @@ mod tests {
         let app = d.path().join("A B.app");
         std::fs::create_dir(&app).unwrap();
         assert_eq!(configured_command(app.to_str().unwrap()), [app.to_str().unwrap()]);
-        assert!(super::typed("No such application", d.path()).is_err());
+        let e = super::typed("No such application", d.path()).unwrap_err();
+        assert!(e.to_string().contains("No such application"), "{e}");
     }
 
     #[test]

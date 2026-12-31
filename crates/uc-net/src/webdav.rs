@@ -339,6 +339,7 @@ impl Shared {
             "COPY" => self.joining(size),
             _ => (Duration::from_secs(60), WORK),
         };
+        let start = Instant::now();
         let r = self.work_for(patience, make, &Bytes::new()).await;
         let unknown = matches!(&r, Err(e) if e.kind == Kind::Connection);
         // Of a copied directory nobody can tell whether all is there, nor of a
@@ -355,6 +356,19 @@ impl Shared {
             (Err(e), _) if e.kind == Kind::NotFound => Ok(false),
             (Err(e), _) => Err(e),
         };
+        // Lost at once, so perhaps the server has never heard of it.
+        let quick = self.http.timeout;
+        if m == "COPY" && start.elapsed() < quick {
+            if self.settled(quick, done).await == Ok(true) {
+                return Ok(());
+            }
+            match self.work_for(patience, make, &Bytes::new()).await {
+                // The first wish is being fulfilled: it is there or locked.
+                Err(e) if e.kind == Kind::AlreadyExists || e.kind == Kind::PermissionDenied => {}
+                Err(e) if e.kind == Kind::Connection && start.elapsed() > 3 * quick => {}
+                r => return r,
+            }
+        }
         if self.settled(limit, done).await == Ok(true) { Ok(()) } else { r }
     }
 
@@ -734,6 +748,38 @@ impl Shared {
     }
 }
 
+async fn pass(tx: &mpsc::Sender<Bytes>, sending: &mut Sending, b: Bytes) -> VfsResult<()> {
+    match tx.send(b).await {
+        Ok(()) => Ok(()),
+        Err(_) => Err(early(sending).await),
+    }
+}
+
+/// All is sent and only the answer is missing. A server that has all may still
+/// make the file after a cancelled job, so somebody has to remove it.
+fn answer(
+    s: Arc<Shared>,
+    url: &str,
+    overwrite: bool,
+    mut sending: Sending,
+    check: &dyn Fn(u64) -> VfsResult<()>,
+) -> VfsResult<()> {
+    let r = block(unless(check, async {
+        (&mut sending).await.map_err(|e| VfsError::io(e.to_string()))?
+    }));
+    if r.as_ref().is_err_and(VfsError::is_cancelled) && !overwrite {
+        let url = url.to_string();
+        detach(async move {
+            if let Ok(Ok(())) = sending.await {
+                let _ = s.run(REPEAT, || s.request("DELETE", &url), &Bytes::new()).await;
+            }
+        });
+    } else if r.is_err() {
+        sending.abort();
+    }
+    r
+}
+
 /// The server has answered before it got everything. It hardly liked it.
 async fn early(sending: &mut Sending) -> VfsError {
     match sending.await {
@@ -743,13 +789,13 @@ async fn early(sending: &mut Sending) -> VfsError {
     }
 }
 
-impl Write for Writer {
-    fn write(&mut self, b: &[u8]) -> io::Result<usize> {
+impl Writer {
+    fn push(&mut self, b: &[u8], check: &dyn Fn(u64) -> VfsResult<()>) -> VfsResult<usize> {
         match &mut self.body {
-            Upload::Later(f) => f.write(b),
+            Upload::Later(f) => Ok(f.write(b)?),
             Upload::Parts { buffer, part, at, next, total } => {
                 if buffer.len() == *part {
-                    block(self.s.send_part(at, *next, buffer.split().freeze()))?;
+                    block(unless(check, self.s.send_part(at, *next, buffer.split().freeze())))?;
                     *next += 1;
                 }
                 let n = b.len().min(*part - buffer.len());
@@ -759,12 +805,18 @@ impl Write for Writer {
             }
             Upload::Direct { buffer, tx, sending } => {
                 buffer.extend_from_slice(b);
-                if buffer.len() >= PIECE && block(tx.send(buffer.split().freeze())).is_err() {
-                    return Err(block(early(sending)).into());
+                if buffer.len() >= PIECE {
+                    block(unless(check, pass(tx, sending, buffer.split().freeze())))?;
                 }
                 Ok(b.len())
             }
         }
+    }
+}
+
+impl Write for Writer {
+    fn write(&mut self, b: &[u8]) -> io::Result<usize> {
+        Ok(self.push(b, &|_| Ok(()))?)
     }
     fn flush(&mut self) -> io::Result<()> {
         Ok(())
@@ -772,6 +824,14 @@ impl Write for Writer {
 }
 
 impl VfsWrite for Writer {
+    fn write_while(&mut self, b: &[u8], check: &dyn Fn(u64) -> VfsResult<()>) -> VfsResult<()> {
+        let mut rest = b;
+        while !rest.is_empty() {
+            let n = self.push(rest, check)?;
+            rest = &rest[n..];
+        }
+        Ok(())
+    }
     fn finish(self: Box<Self>) -> VfsResult<()> {
         self.finish_while(&|_| Ok(()))
     }
@@ -796,13 +856,12 @@ impl VfsWrite for Writer {
                 let rest = buffer.split().freeze();
                 // Nothing is sent after the end.
                 let tx = std::mem::replace(tx, mpsc::channel(1).0);
-                return block(async {
-                    if !rest.is_empty() && tx.send(rest).await.is_err() {
-                        return Err(early(sending).await);
-                    }
-                    drop(tx);
-                    sending.await.map_err(|e| VfsError::io(e.to_string()))?
-                });
+                if !rest.is_empty() {
+                    block(unless(check, pass(&tx, sending, rest)))?;
+                }
+                drop(tx);
+                let sending = std::mem::replace(sending, RUNTIME.spawn(async { Ok(()) }));
+                return answer(s, &self.url, self.overwrite, sending, check);
             }
             Upload::Later(f) => f,
         };
@@ -813,27 +872,33 @@ impl VfsWrite for Writer {
             file.read_to_end(&mut b)?;
             // After a lost answer the file would seem to belong to somebody else.
             let patience = if self.overwrite { REPEAT } else { ONCE };
-            let make = || s.put(&self.url, self.overwrite);
-            return block(s.run(Patience { slow: SLOW, ..patience }, make, &b.into())).map(drop);
+            let (to, url, overwrite) = (s.clone(), self.url.clone(), self.overwrite);
+            let sending = RUNTIME.spawn(async move {
+                let make = || to.put(&url, overwrite);
+                to.run(Patience { slow: SLOW, ..patience }, make, &b.into()).await.map(drop)
+            });
+            return answer(s, &self.url, self.overwrite, sending, check);
         }
         let (tx, mut sending) = send(&s, &self.url, self.overwrite, size);
-        loop {
-            let mut b = vec![0; PIECE];
-            let n = file.read(&mut b)?;
-            b.truncate(n);
-            if n == 0 {
-                break;
+        let r = (|| {
+            loop {
+                let mut b = vec![0; PIECE];
+                let n = file.read(&mut b)?;
+                b.truncate(n);
+                if n == 0 {
+                    break;
+                }
+                check(n as u64)?;
+                block(unless(check, pass(&tx, &mut sending, b.into())))?;
             }
-            if let Err(e) = check(n as u64) {
-                sending.abort();
-                return Err(e);
-            }
-            if block(tx.send(b.into())).is_err() {
-                return Err(block(early(&mut sending)));
-            }
+            Ok(())
+        })();
+        if r.is_err() {
+            sending.abort();
+            return r;
         }
         drop(tx);
-        block(sending).map_err(|e| VfsError::io(e.to_string()))?
+        answer(s, &self.url, self.overwrite, sending, check)
     }
 }
 

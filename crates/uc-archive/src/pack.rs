@@ -19,10 +19,13 @@ use std::{
     fs::File,
     io::{self, BufWriter, Cursor, Read, Seek, Write},
     path::{Path, PathBuf},
-    sync::Arc,
+    sync::{
+        Arc,
+        atomic::{AtomicU64, Ordering::Relaxed},
+    },
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
-use uc_core::{panel::is_older, *};
+use uc_core::{keymap::Os, panel::is_older, *};
 use uc_i18n::t;
 use uc_io::LocalVfs;
 use uc_ops::{
@@ -57,8 +60,8 @@ pub struct PackOptions {
     pub ignore_hour: bool,
     /// Store what links point to instead of the links. Not used for a move.
     pub follow_links: bool,
-    /// Read a changed archive again before it replaces the old one, and before
-    /// the originals are deleted.
+    /// Read the archive again before it replaces an old one, and before the
+    /// originals are deleted.
     pub verify: bool,
     /// Divided into files of this size at most, when it is larger.
     pub volume: Option<u64>,
@@ -85,6 +88,27 @@ impl Default for PackOptions {
     }
 }
 
+/// Counts what is read.
+struct Metered(Source, Arc<AtomicU64>);
+impl Read for Metered {
+    fn read(&mut self, b: &mut [u8]) -> io::Result<usize> {
+        let n = self.0.read(b)?;
+        self.1.fetch_add(n as u64, Relaxed);
+        Ok(n)
+    }
+}
+
+/// Read-only, hidden and system, from what this system has instead.
+fn dos_attributes(a: u32) -> u32 {
+    const HIDDEN: u32 = 0x8000;
+    const LOCKED: u32 = 2;
+    match Os::CURRENT {
+        Os::Windows => a & 7,
+        Os::Mac => ((a & HIDDEN != 0) as u32) << 1 | (a & LOCKED != 0) as u32,
+        Os::Linux => 0,
+    }
+}
+
 /// Files up to this size are compressed together in a 7z.
 const SOLID_FILE: u64 = 4 << 20;
 const SOLID_BLOCK: usize = 32 << 20;
@@ -107,6 +131,19 @@ impl Item {
     /// How the archive that it is put into calls it.
     fn key(&self) -> String {
         Tree::key(&self.text()).unwrap_or_else(|| format!("/{}", self.text()))
+    }
+
+    /// The same for a tar, which keeps names as they are.
+    fn key_in_tar(&self) -> String {
+        #[cfg(unix)]
+        {
+            use std::os::unix::ffi::OsStrExt;
+            let parts: Vec<_> = self.name.iter().map(|n| n.as_bytes()).collect();
+            let name = crate::names::decode(&parts.join(&b'/'), Default::default());
+            Tree::key(&name).unwrap_or_else(|| format!("/{name}"))
+        }
+        #[cfg(not(unix))]
+        self.key()
     }
 
     fn text(&self) -> String {
@@ -185,7 +222,8 @@ pub fn pack(
 
     names_differ(kind, &list)?;
 
-    let target = Target::new(dst, archive, &opts.temp_dir)?;
+    let mut target = Target::new(dst, archive, &opts.temp_dir)?;
+    target.verify = opts.verify;
     let file = target.parts(opts.volume.unwrap_or(u64::MAX));
     let mut run = Run::new(ctx, src);
     match kind {
@@ -207,9 +245,21 @@ pub fn pack(
         ArchiveKind::Rar => return Err(VfsError::unsupported("creating RAR archives")),
     }
     match nth(&target.path, 2).exists() {
-        true => target.commit_parts(ctx, dst, archive, opts.overwrite)?,
+        true => {
+            if opts.verify {
+                let parts = (2..).map(|n| nth(&target.path, n)).take_while(|p| p.exists());
+                for p in parts {
+                    uc_io::copy::settle(&p).map_err(|e| VfsError::from(e).at(p.display()))?;
+                }
+                run.verify(kind, &nth(&target.path, 1), archive, &list, opts)?;
+            }
+            target.commit_parts(ctx, dst, archive, opts.overwrite)?
+        }
         false => {
             std::fs::rename(nth(&target.path, 1), &target.path)?;
+            if opts.verify {
+                run.verify(kind, &target.path, archive, &list, opts)?;
+            }
             target.commit(ctx, dst, archive, opts.overwrite)?
         }
     }
@@ -708,7 +758,7 @@ fn change_other(
         _ => unreachable!("checked above"),
     }
     if opts.verify {
-        run.verify(&target.path, archive, &new, opts)?;
+        run.verify(old.kind(), &target.path, archive, &new, opts)?;
     }
     if !vfs.metadata(archive)?.is_same_version(&version) {
         return Err(VfsError::io(t!("error-archive-changed")).at(archive));
@@ -883,7 +933,7 @@ fn change_zip(
     z.finish().map_err(zip_error)?.flush()?;
     drop(old);
     if opts.verify {
-        run.verify(&target.path, archive, &new, opts)?;
+        run.verify(ArchiveKind::Zip, &target.path, archive, &new, opts)?;
     }
     if !vfs.metadata(archive)?.is_same_version(&seen) {
         return Err(VfsError::io(t!("error-archive-changed")).at(archive));
@@ -1307,7 +1357,7 @@ struct Run<'a> {
     skipped: usize,
     /// Only the versions of the files that are in the list.
     as_listed: bool,
-    /// Names in a ZIP that the user skipped after an error.
+    /// Names in the archive that the user skipped after an error.
     missed: HashSet<String>,
     /// Those of the files in an old 7z.
     attributes: HashMap<String, u32>,
@@ -1331,6 +1381,7 @@ impl<'a> Run<'a> {
     /// Is everything in the finished archive that can be read out of it again?
     fn verify(
         &self,
+        kind: ArchiveKind,
         file: &Path,
         archive: &VfsPath,
         new: &[Item],
@@ -1343,6 +1394,11 @@ impl<'a> Run<'a> {
             ..Default::default()
         };
         let (local, file): (VfsRef, _) = (Arc::new(LocalVfs), VfsPath::local(file));
+        if let ArchiveKind::Tar(Some(codec)) = kind {
+            let check = || self.ctx.check();
+            let source = crate::parts::numbered(&local, &file, &opts.temp_dir, &check)?.0;
+            return self.read_through(source, codec).map_err(|e| e.at(archive));
+        }
         let a = ArchiveVfs::open(&local, &file, options, &|| self.ctx.check())?;
         // The rest of a ZIP is as it was, even when it is damaged or has another
         // password.
@@ -1355,18 +1411,35 @@ impl<'a> Run<'a> {
         if a.kind() != ArchiveKind::Tar(None) {
             return Ok(());
         }
-        for i in new.iter().filter(|i| i.entry.meta.kind == FileKind::File) {
+        let read =
+            |i: &&Item| i.entry.meta.kind == FileKind::File && !self.missed.contains(&i.key());
+        for i in new.iter().filter(read) {
             let (src, path) = (self.src(i), &i.entry.path);
             // What has changed since then is not deleted anyway.
             let same = src.metadata(path).is_ok_and(|m| m.is_same_version(&i.entry.meta));
             if same
                 && !src.converts(path)
-                && !same_content(self.ctx, (&**src, path), (&a, &VfsPath::Posix(i.key())))?
+                && !same_content(self.ctx, (&**src, path), (&a, &VfsPath::Posix(i.key_in_tar())))?
             {
                 return Err(differs(archive));
             }
         }
         Ok(())
+    }
+
+    /// Opening a compressed tar would unpack all of it to the disk. What was
+    /// written has a checksum, so reading is enough.
+    fn read_through(&self, source: Source, codec: Codec) -> VfsResult<()> {
+        self.ctx.add_total(0, source.len);
+        let done = Arc::new(AtomicU64::new(0));
+        let step = || self.ctx.advance(done.swap(0, Relaxed));
+        let mut a = tar::Archive::new(codec.decoder(Metered(source, done.clone()))?);
+        for e in a.entries()? {
+            copy_checked(&mut e?, &mut io::sink(), &step)?;
+        }
+        // The checksum comes at the very end.
+        copy_checked(&mut a.into_inner(), &mut io::sink(), &step)?;
+        step()
     }
 
     fn src<'b>(&'b self, i: &'b Item) -> &'b VfsRef {
@@ -1538,6 +1611,7 @@ impl<'a> Run<'a> {
                 }
                 FileKind::Symlink { .. } => {
                     let Some(to) = self.link(i)? else {
+                        self.missed.insert(i.key());
                         todo.extend(i.instead.as_deref());
                         continue;
                     };
@@ -1557,6 +1631,7 @@ impl<'a> Run<'a> {
                     }
                     let Some(mut r) = self.open(i)? else {
                         links.retain(|_, p| *p != name);
+                        self.missed.insert(i.key());
                         todo.extend(i.instead.as_deref());
                         continue;
                     };
@@ -1651,7 +1726,7 @@ impl<'a> Run<'a> {
             };
             e.has_windows_attributes = true;
             // Read-only, hidden, and of the system.
-            let own = m.attributes.unwrap_or(0) & 7 | m.readonly as u32;
+            let own = dos_attributes(m.attributes.unwrap_or(0)) | m.readonly as u32;
             e.windows_attributes = if m.is_dir() { 0x10 } else { 0x20 } | own;
             if m.mode.is_some() || m.kind.is_symlink() {
                 e.windows_attributes |= 0x8000 | (kind | m.mode.unwrap_or(0o777)) << 16;

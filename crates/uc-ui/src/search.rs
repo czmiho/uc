@@ -554,8 +554,9 @@ impl SearchView {
         cx: &mut Context<Self>,
         f: impl FnOnce(&mut Self, VfsRef, FileEntry, &mut Window, &mut Context<Self>) + 'static,
     ) {
-        let Some(h) = self.shown.get(self.cursor).filter(|h| h.entry.meta.kind == FileKind::File)
-        else {
+        let Some(h) = self.shown.get(self.cursor).filter(|h| {
+            matches!(h.entry.meta.kind, FileKind::File | FileKind::Symlink { to_dir: false })
+        }) else {
             return;
         };
         let (vfs, e) = (h.vfs.clone(), h.entry.clone());
@@ -631,6 +632,7 @@ impl SearchView {
     /// Under the name that was typed.
     fn save_preset(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let name = self.preset.read(cx).value().trim().to_string();
+        self.error = None;
         match self.query(cx) {
             Ok(q) if !name.is_empty() => {
                 self.presets.items.insert(name, q);
@@ -1277,7 +1279,8 @@ impl SearchView {
             PopupMenuItem::new(label)
                 .on_click(move |_, window, cx| this.update(cx, |v, cx| act(v, window, cx)))
         };
-        let file = h.entry.meta.kind == FileKind::File;
+        let file =
+            matches!(h.entry.meta.kind, FileKind::File | FileKind::Symlink { to_dir: false });
         menu.when(file, |m| {
             m.item(item(t!("cmd-view"), |v, w, cx| v.view(w, cx)))
                 .item(item(t!("cmd-edit"), |v, w, cx| v.edit(w, cx)))

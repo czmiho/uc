@@ -270,18 +270,35 @@ fn unescape(f: &[u8]) -> Vec<u8> {
     out
 }
 
-/// FAT, exFAT, NTFS (both drivers) and SMB, by the number in `statfs`.
+const FUSE: u32 = 0x6573_5546;
+
+/// FAT, exFAT, NTFS (all drivers) and SMB, by the number in `statfs`.
 pub fn windows_names(dir: &Path) -> bool {
     const TYPES: [u32; 7] =
         [0x4d44, 0x2011_bab0, 0x5346_544e, 0x7366_746e, 0x517b, 0xfe53_4d42, 0xff53_4d42];
-    rfs::statfs(dir).is_ok_and(|s| TYPES.contains(&(s.f_type as u32)))
+    rfs::statfs(dir).is_ok_and(|s| match s.f_type as u32 {
+        FUSE => {
+            let info = std::fs::read("/proc/self/mountinfo").unwrap_or_default();
+            dir.canonicalize().is_ok_and(|d| fuse_of_windows(&info, &d))
+        }
+        t => TYPES.contains(&t),
+    })
+}
+
+/// Is it on a disk of the drivers ntfs-3g and exfat-fuse?
+fn fuse_of_windows(info: &[u8], dir: &Path) -> bool {
+    let above = mounts(info).filter(|m| dir.starts_with(&m.path));
+    // The last one of those in the same place is seen.
+    let mount = above.max_by_key(|m| m.path.components().count());
+    mount.is_some_and(|m| {
+        ["fuseblk", "fuse.ntfs-3g", "fuse.ntfs", "fuse.exfat"].contains(&m.file_system.as_str())
+    })
 }
 
 /// NFS, SMB, Ceph, AFS, 9P, and FUSE without a disk behind it (sshfs, rclone).
 pub fn is_network(file: &Path) -> bool {
     const TYPES: [u32; 7] =
         [0x6969, 0x517b, 0xfe53_4d42, 0xff53_4d42, 0x00c3_6400, 0x5346_414f, 0x0102_1997];
-    const FUSE: u32 = 0x6573_5546;
     let no_disk = || {
         use std::os::unix::fs::MetadataExt;
         file.symlink_metadata().is_ok_and(|m| rfs::major(m.dev()) == 0)
@@ -320,5 +337,15 @@ mod tests {
         assert_eq!(m.path, Path::new("/media/me/My Disk"));
         assert_eq!((&m.file_system[..], &m.source[..]), ("vfat", "/dev/sdb1"));
         assert_eq!(list_volumes()[0].path, Path::new("/"));
+    }
+
+    #[test]
+    fn names_on_disks_of_windows() {
+        let l = b"1 0 8:1 / / rw - ext4 /dev/sda1 rw\n\
+            2 1 8:2 / /mnt/win rw - fuseblk /dev/sda2 rw\n\
+            3 2 0:9 / /mnt/win/web rw - fuse.sshfs web: rw\n";
+        for (dir, want) in [("/mnt/win/a", true), ("/mnt/win/web/a", false), ("/mnt", false)] {
+            assert_eq!(fuse_of_windows(l, Path::new(dir)), want, "{dir}");
+        }
     }
 }

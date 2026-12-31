@@ -5,6 +5,7 @@ use crate::{
     compare::same_content,
     delete::{gone_is_fine, guarded, has_trash},
     flush,
+    transfer::Answers,
     walk::Visited,
 };
 use std::{
@@ -558,7 +559,10 @@ pub fn execute(
                 }
                 let dir = o.path.parent().unwrap_or_else(|| to.path.clone());
                 let name = Some(o.name.to_string_lossy().into());
-                part(from, to, dir, vec![e.clone()], name, options).run_part(ctx, &mut skip_all)?;
+                // Each part has a policy of its own.
+                let mut answers = Answers { skip_all, ..Default::default() };
+                part(from, to, dir, vec![e.clone()], name, options).run_part(ctx, &mut answers)?;
+                skip_all = answers.skip_all;
                 copied = true;
                 continue;
             }
@@ -615,7 +619,10 @@ pub fn execute(
                 }
                 continue;
             }
-            part(from, to, dir, files, None, options).run_part(ctx, &mut skip_all)?;
+            // Each part has a policy of its own.
+            let mut answers = Answers { skip_all, ..Default::default() };
+            part(from, to, dir, files, None, options).run_part(ctx, &mut answers)?;
+            skip_all = answers.skip_all;
             copied = true;
         }
         if copied {

@@ -6,13 +6,19 @@ use crate::{
     prelude::*,
 };
 use parking_lot::Mutex;
-use std::{io::Read, ops::Range, sync::Arc};
+use std::{
+    cell::{Cell, RefCell},
+    collections::HashMap,
+    io::Read,
+    ops::Range,
+    sync::Arc,
+};
 use uc_core::{
     CreateOptions, FileEntry, FileKind, FileMetadata, VfsError, VfsPath, VfsRef, VfsResult, format,
     path::behind_links,
     text::{TextEncoding, TextFile, looks_binary},
     vfs::{temp_name, write_file},
-    viewer::{HEX_WIDTH, hex_line},
+    viewer::{HEX_WIDTH, columns, hex_line},
 };
 use uc_ops::{
     JobCtx,
@@ -85,6 +91,9 @@ enum Diff {
     },
 }
 
+/// What differs within two lines.
+type Marks = (Vec<Range<usize>>, Vec<Range<usize>>);
+
 enum State {
     Loading,
     Ready(Diff),
@@ -116,6 +125,14 @@ struct Compare {
     undo: Vec<Docs>,
     /// The line being typed, on which side it is, and what ends that.
     line: Option<(usize, usize, Entity<InputState>, Subscription)>,
+    /// Marks of the rows drawn so far.
+    marks: RefCell<HashMap<usize, Marks>>,
+    /// How many columns are hidden on the left, and how many fit in one half.
+    shift: Cell<f32>,
+    columns: Cell<usize>,
+    /// Width of one in pixels.
+    column: f32,
+    longest: usize,
     scroll: UniformListScrollHandle,
     focus: FocusHandle,
     _find: Subscription,
@@ -182,6 +199,11 @@ pub fn open_files(files: [File; 2], cx: &mut App) {
                 saving: false,
                 undo: Vec::new(),
                 line: None,
+                marks: RefCell::default(),
+                shift: Cell::new(0.),
+                columns: Cell::new(60),
+                column: 7.,
+                longest: 0,
                 _find: sub,
                 scroll: UniformListScrollHandle::new(),
                 focus: cx.focus_handle(),
@@ -348,7 +370,10 @@ impl Compare {
             (self.files.clone(), self.options, self.bytes, self.request);
         self.work = Work::default();
         let ctx = self.work.ctx();
-        let work = blocking(move || compare(&ctx, files, docs, options, bytes));
+        let work = blocking(move || {
+            let c = compare(&ctx, files, docs, options, bytes)?;
+            Ok((longest(&c.diff), c))
+        });
         cx.spawn_in(window, async move |this, cx| {
             let r = work.await;
             let _ = this.update(cx, |this, cx| {
@@ -358,16 +383,20 @@ impl Compare {
                 this.busy = false;
                 let at = this.current_row().filter(|_| !show);
                 this.state = match r {
-                    Ok(c) => {
+                    Ok((longest, c)) => {
+                        this.longest = longest;
+                        // Else the files may have been saved meanwhile.
                         if this.docs.is_none() {
                             this.docs = c.docs;
+                            this.on_disk(c.versions);
                         }
                         this.same = c.same;
-                        this.on_disk(c.versions);
                         State::Ready(c.diff)
                     }
                     Err(e) => State::Failed(e.to_string()),
                 };
+                this.marks.borrow_mut().clear();
+                this.move_aside(0.);
                 this.excerpt = match &this.state {
                     State::Ready(Diff::Text(d)) => d.excerpt(AROUND),
                     _ => Vec::new(),
@@ -458,6 +487,8 @@ impl Compare {
 
     /// The current difference: that side gets what the other one has.
     fn carry(&mut self, to: usize, window: &mut Window, cx: &mut Context<Self>) {
+        // After a change everything is compared again, so it ends there.
+        self.take_line(window, cx);
         // What is on the screen belongs to the texts only when nothing goes on.
         if !self.can_change(to) {
             return;
@@ -475,6 +506,11 @@ impl Compare {
     }
 
     fn undo(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        // The line being typed is the last change.
+        if self.line.take().is_some() {
+            self.focus.focus(window, cx);
+            return cx.notify();
+        }
         if !self.busy
             && !self.saving
             && let Some(docs) = self.undo.pop()
@@ -680,6 +716,38 @@ impl Compare {
         if let Some(at) = at {
             self.scroll.scroll_to_item(at, ScrollStrategy::Center);
         }
+        if let State::Ready(Diff::Text(d)) = &self.state {
+            let (l, r) = self.marks(d, row);
+            let first = |s: Option<usize>, lines: &[String], m: &[Range<usize>]| {
+                let s = &lines[s?][..m.first()?.start];
+                Some(s.chars().map(columns).sum::<usize>())
+            };
+            let at = &d.rows[row];
+            let (l, r) = (first(at.left, &d.left, &l), first(at.right, &d.right, &r));
+            self.show_column(l.into_iter().chain(r).min().unwrap_or(0));
+        }
+    }
+
+    /// To the side only when it cannot be seen otherwise.
+    fn show_column(&self, column: usize) {
+        let fit = self.columns.get();
+        let shift = if column + 8 < fit { 0 } else { column.saturating_sub(fit / 3) };
+        self.shift.set(shift as f32);
+    }
+
+    fn move_aside(&self, columns: f32) {
+        let most = self.longest.saturating_sub(self.columns.get() / 2) as f32;
+        self.shift.set((self.shift.get() + columns).min(most).max(0.));
+    }
+
+    fn marks(&self, d: &TextDiff, row: usize) -> Marks {
+        let new = || match d.rows[row] {
+            Row { kind: RowKind::Changed, left: Some(a), right: Some(b) } => {
+                inline(&d.left[a], &d.right[b])
+            }
+            _ => Marks::default(),
+        };
+        self.marks.borrow_mut().entry(row).or_insert_with(new).clone()
     }
 
     /// The next line with the text on either side.
@@ -717,6 +785,13 @@ impl Compare {
         self.found = row;
         if let Some(row) = row {
             self.show_row(row);
+            let r = &d.rows[row];
+            let place = |l: &[String], n: Option<usize>| {
+                let l = uc_core::text::fold(&l[n?]);
+                l.find(&text).map(|i| l[..i].chars().map(columns).sum::<usize>())
+            };
+            let at = place(&d.left, r.left).or_else(|| place(&d.right, r.right));
+            self.show_column(at.unwrap_or(0));
         }
         cx.notify();
     }
@@ -726,6 +801,11 @@ impl Compare {
         let State::Ready(d) = &self.state else { return Vec::new() };
         let line = self.line.as_ref().map(|(side, n, input, _)| (*side, *n, input.clone()));
         let this = cx.entity();
+        // Never more than can be seen: some files are one line of megabytes.
+        let shift = self.shift.get() as usize;
+        let seen = |s: Option<&String>, marks| {
+            part(s.map_or("", |s| s), marks, shift, self.columns.get() + 8)
+        };
         let half = |text: String, marks: Vec<Range<usize>>, bg: Option<Hsla>, number: String| {
             let style = HighlightStyle { background_color: Some(c.mark), ..Default::default() };
             h_flex()
@@ -765,10 +845,8 @@ impl Compare {
                         found = self.found == Some(at);
                         let row = d.rows.get(at)?;
                         let (a, b) = (row.left.map(|n| &d.left[n]), row.right.map(|n| &d.right[n]));
-                        let (ma, mb) = match (row.kind, a, b) {
-                            (RowKind::Changed, Some(a), Some(b)) => inline(a, b),
-                            _ => Default::default(),
-                        };
+                        let (ma, mb) = self.marks(d, at);
+                        let ((a, ma), (b, mb)) = (seen(a, ma), seen(b, mb));
                         let (ba, bb) = match row.kind {
                             RowKind::Same => (None, None),
                             RowKind::Changed => (Some(c.changed), Some(c.changed)),
@@ -776,7 +854,6 @@ impl Compare {
                             RowKind::Added => (Some(c.stripe), Some(c.added)),
                         };
                         let n = |n: Option<usize>| n.map_or(String::new(), |n| (n + 1).to_string());
-                        let s = |s: Option<&String>| s.cloned().unwrap_or_default();
                         let mine = d.block_of(at);
                         let here = mine.is_some() && mine == self.block;
                         let half = |side: usize, text, marks, bg, at: Option<usize>| {
@@ -812,7 +889,7 @@ impl Compare {
                                     })
                                 })
                         };
-                        (half(0, s(a), ma, ba, row.left), half(1, s(b), mb, bb, row.right))
+                        (half(0, a, ma, ba, row.left), half(1, b, mb, bb, row.right))
                     }
                     Diff::Bytes { rows, sources, .. } => {
                         let at = rows.get(i)? * HEX_WIDTH;
@@ -835,7 +912,8 @@ impl Compare {
                         };
                         let show = |x: &[u8], y: &[u8]| {
                             let text = if x.is_empty() { String::new() } else { hex_line(at, x) };
-                            half(text, marks(x, y), None, String::new())
+                            let (text, marks) = seen(Some(&text), marks(x, y));
+                            half(text, marks, None, String::new())
                         };
                         (show(&a, &b), show(&b, &a))
                     }
@@ -856,8 +934,49 @@ impl Compare {
     }
 }
 
+/// Columns of the longest line.
+fn longest(d: &Diff) -> usize {
+    match d {
+        Diff::Text(d) => {
+            let lines = d.left.iter().chain(&d.right);
+            lines.map(|l| l.chars().map(columns).sum()).max().unwrap_or(0)
+        }
+        Diff::Bytes { .. } => hex_line(0, &[0; HEX_WIDTH as usize]).len(),
+    }
+}
+
+/// So many columns of a line, and the marks in them.
+fn part(
+    s: &str,
+    marks: Vec<Range<usize>>,
+    from: usize,
+    count: usize,
+) -> (String, Vec<Range<usize>>) {
+    let (mut column, mut start, mut end) = (0, None, s.len());
+    for (i, c) in s.char_indices() {
+        if start.is_none() && column >= from {
+            start = Some(i);
+        }
+        if column >= from + count {
+            end = i;
+            break;
+        }
+        column += columns(c);
+    }
+    let start = start.unwrap_or(end);
+    let marks = marks.into_iter().map(|m| m.start.max(start)..m.end.min(end));
+    let marks = marks.filter(|m| m.start < m.end).map(|m| m.start - start..m.end - start);
+    (s[start..end].to_string(), marks.collect())
+}
+
 impl Render for Compare {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let text = window.text_system();
+        let mono = text.resolve_font(&font(cx.theme().mono_font_family.clone()));
+        self.column = text.em_advance(mono, px(12.)).map_or(self.column, f32::from).max(1.);
+        // Without the number of the line and the border.
+        let half = f32::from(window.viewport_size().width) / 2. - 64.;
+        self.columns.set((half / self.column).max(8.) as usize);
         let c = colors(cx);
         let text = matches!(self.state, State::Ready(Diff::Text(..)));
         let (mut count, status) = match &self.state {
@@ -924,6 +1043,10 @@ impl Render for Compare {
                     "z" if main && !typing => v.undo(window, cx),
                     "left" if k.modifiers.alt && !typing => v.carry(0, window, cx),
                     "right" if k.modifiers.alt && !typing => v.carry(1, window, cx),
+                    "left" | "right" if !typing => {
+                        v.move_aside(if k.key == "left" { -8. } else { 8. });
+                        cx.notify();
+                    }
                     "escape" if typing => v.focus.focus(window, cx),
                     "escape" => {
                         if v.may_close(window, cx) {
@@ -969,7 +1092,10 @@ impl Render for Compare {
                     )
                     .child(
                         icon_button("undo", IconName::Undo2, format!("{} (Ctrl+Z)", t!("undo")))
-                            .disabled(self.undo.is_empty() || self.busy || self.saving)
+                            .disabled(
+                                self.line.is_none()
+                                    && (self.undo.is_empty() || self.busy || self.saving),
+                            )
                             .on_click(cx.listener(|v, _, w, cx| v.undo(w, cx))),
                     )
                     .child(
@@ -994,7 +1120,7 @@ impl Render for Compare {
                     .child(
                         flag("binary", t!("compare-binary"), self.bytes, cx, |v, on| v.bytes = on)
                             // That one reads the files on the disk.
-                            .disabled(changed),
+                            .disabled(changed || self.line.is_some()),
                     )
                     .child(
                         Checkbox::new("brief")
@@ -1054,6 +1180,13 @@ impl Render for Compare {
                     .bg(c.panel)
                     .font_family(cx.theme().mono_font_family.clone())
                     .text_size(px(12.))
+                    .on_scroll(cx.listener(|v, e: &ScrollEvent, _, cx| {
+                        let x = f32::from(e.delta.pixel_delta(LINE).x);
+                        if x != 0. {
+                            v.move_aside(-x / v.column);
+                            cx.notify();
+                        }
+                    }))
                     .child(
                         uniform_list("rows", count, cx.processor(|v, r, _, cx| v.rows(r, cx)))
                             .track_scroll(&self.scroll)
@@ -1083,6 +1216,7 @@ pub struct Shown {
     pub found: Option<usize>,
     pub not_found: bool,
     pub block: Option<usize>,
+    pub shift: f32,
     pub same: bool,
     pub sizes: [u64; 2],
 }
@@ -1116,6 +1250,7 @@ pub fn shown(window: AnyWindowHandle, cx: &App) -> Shown {
         found: v.found,
         not_found: v.not_found,
         block: v.block,
+        shift: v.shift.get(),
         same: v.same,
         sizes: [0, 1].map(|i| v.files[i].1.meta.size),
     }

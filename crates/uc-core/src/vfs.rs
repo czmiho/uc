@@ -218,6 +218,11 @@ impl<T: Read + Seek + Send> ReadSeek for T {}
 /// A file being written. Dropping it without `finish` leaves a partial file
 /// that the caller must remove, unless the backend has `atomic_create`.
 pub trait VfsWrite: Write + Send {
+    /// Like `write_all`, for servers that take much at once: `check` is asked
+    /// now and then whether to go on.
+    fn write_while(&mut self, b: &[u8], _check: &dyn Fn(u64) -> VfsResult<()>) -> VfsResult<()> {
+        Ok(self.write_all(b)?)
+    }
     /// Flush and report errors that a drop would hide.
     fn finish(self: Box<Self>) -> VfsResult<()>;
     /// The same when it may take long: some servers get the file only now.

@@ -74,7 +74,8 @@ pub struct Side {
     /// A directory is being read, also one that was changed by others.
     reading: bool,
     /// Start of a Shift+click range.
-    pub anchor: usize,
+    /// From where to where a click with Shift has marked files.
+    pub anchor: Option<(usize, usize)>,
     /// Room for the files, and the first column shown in the brief view.
     pub area: Size<Pixels>,
     pub first_column: usize,
@@ -275,6 +276,20 @@ impl Side {
         p.brief && p.thumbs
     }
 
+    /// The list is not scrolled away from the cursor.
+    pub fn sees_cursor(&self) -> bool {
+        let p = self.tabs.current();
+        if p.brief {
+            let (rows, columns) = self.grid();
+            return (self.first_column..self.first_column + columns).contains(&(p.cursor() / rows));
+        }
+        let scroll = &self.scroll.0.borrow().base_handle;
+        let (top, height) = (-scroll.offset().y, scroll.bounds().size.height);
+        let at = self.row() * p.cursor() as f32;
+        // Nothing has been drawn yet.
+        height <= px(0.) || at + self.row() > top && at < top + height
+    }
+
     pub fn show_cursor(&mut self) {
         let p = self.tabs.current();
         if !p.brief {
@@ -387,7 +402,7 @@ impl Commander {
                 space: None,
                 watched: None,
                 reading: false,
-                anchor: 0,
+                anchor: None,
                 area: Size::default(),
                 first_column: 0,
                 wheel: px(0.),
@@ -649,9 +664,13 @@ impl Commander {
         (vfs, self.sides[side].along.clone().unwrap_or(path))
     }
 
-    /// Keep the cursor in view and the quick view up to date.
+    /// Keep the cursor of the active side in view and the quick view up to date.
     pub fn cursor_moved(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.sides.iter_mut().for_each(Side::show_cursor);
+        self.sides[self.active].show_cursor();
+        self.show_current(window, cx);
+    }
+
+    fn show_current(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.quick_view.is_some() {
             self.update_quick_view(window, cx);
         }
@@ -742,6 +761,12 @@ impl Commander {
                         this.net.is_open_again(&vfs);
                         let id = stale.then(|| vfs.id());
                         s.space = space;
+                        // The list must not run away from under the hands.
+                        let show = match how {
+                            Goto::Quiet => false,
+                            Goto::Refresh(None) => s.sees_cursor(),
+                            _ => true,
+                        };
                         // Only now it is sure that it can be opened.
                         if fixed && !refresh {
                             let mut p = s.tabs.current().branch_off();
@@ -774,7 +799,7 @@ impl Commander {
                             s.quick.clear();
                             s.filter = None;
                             s.rename = None;
-                            s.anchor = 0;
+                            s.anchor = None;
                             this.save_state(Some(window), cx);
                         }
                         this.watch_dirs(window, cx);
@@ -783,9 +808,11 @@ impl Commander {
                         if let Some(from) = from.filter(|_| this.together) {
                             this.go_along(side, &from, window, cx);
                         }
-                        // The list must not run away from under the hands.
+                        if show {
+                            this.sides[side].show_cursor();
+                        }
                         if !quiet {
-                            this.cursor_moved(window, cx);
+                            this.show_current(window, cx);
                         } else if side == this.active && this.quick_view.is_some() {
                             this.update_quick_view(window, cx);
                         }
@@ -1428,7 +1455,6 @@ impl Commander {
                     CursorHome => p.set_cursor(0),
                     _ => p.set_cursor(usize::MAX),
                 }
-                self.sides[side].anchor = self.here().cursor();
                 self.cursor_moved(window, cx);
             }
             ToggleSelect | SelectDown | SelectUp => {
@@ -1460,7 +1486,6 @@ impl Commander {
                 };
                 p.select_range(a, b, on);
                 p.set_cursor(to);
-                self.sides[side].anchor = to;
                 self.cursor_moved(window, cx);
             }
             ToggleSelectSize => {
@@ -1571,6 +1596,8 @@ impl Commander {
                     s.opening = Work::default();
                     (s.filter, s.rename, s.path_edit) = (None, None, None);
                     s.quick.clear();
+                    s.anchor = None;
+                    s.show_cursor();
                 }
                 self.focus_side(1 - side, window, cx);
                 self.refresh_all(window, cx);
@@ -1753,6 +1780,7 @@ impl Commander {
 
     pub fn sort(&mut self, side: usize, key: SortKey, window: &mut Window, cx: &mut Context<Self>) {
         self.panel_mut(side).toggle_sort(key);
+        self.sides[side].show_cursor();
         self.cursor_moved(window, cx);
         self.save_state(Some(window), cx);
     }
@@ -1794,10 +1822,15 @@ impl Commander {
     }
 
     pub fn tab_changed(&mut self, side: usize, window: &mut Window, cx: &mut Context<Self>) {
-        self.sides[side].filter = None;
-        self.sides[side].navigating = false;
-        self.sides[side].journey = next_request();
-        self.sides[side].opening = Work::default();
+        let s = &mut self.sides[side];
+        s.filter = None;
+        s.quick.clear();
+        s.anchor = None;
+        s.navigating = false;
+        s.journey = next_request();
+        s.opening = Work::default();
+        // How far it is scrolled belongs to the side, not to the tab.
+        s.show_cursor();
         self.save_state(Some(window), cx);
         self.refresh(side, window, cx);
     }
@@ -2042,7 +2075,12 @@ impl Commander {
             c.base.clone()
         });
         let options = ArchiveOptions { oem, ..self.archive_options(password.clone()) };
-        let pack = uc_archive::PackOptions { password, temp_dir: temp_dir(), ..Default::default() };
+        let pack = uc_archive::PackOptions {
+            password,
+            temp_dir: temp_dir(),
+            verify: self.config.io.verify_after_copy,
+            ..Default::default()
+        };
         let (from, sent) = (copy.clone(), Arc::new(parking_lot::Mutex::new(None)));
         let done = sent.clone();
         let title = t!("job-upload", name = name.to_string_lossy().into_owned());

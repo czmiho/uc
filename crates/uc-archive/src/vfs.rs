@@ -4,7 +4,7 @@ use crate::{
     names::{self, OemCodepage},
     parts,
     plugins::{self, Plugged},
-    source::{Check, Source, copy_checked},
+    source::{Borrowed, Check, Lent, Source, copy_checked},
     spool::{Pump, Spool},
     tree::{Data, Node, Tree},
 };
@@ -55,6 +55,8 @@ enum Backend {
         volumes: Arc<Vec<rars::Archive>>,
         names: Arc<HashMap<Vec<u8>, usize>>,
         solid: Option<Mutex<Option<Arc<Spool>>>>,
+        /// What the volumes read from.
+        files: Vec<Lent>,
     },
 }
 
@@ -482,10 +484,12 @@ impl ArchiveVfs {
             return Ok(());
         }
         // In a ZIP each file has a password of its own, or none.
-        let locked = |n: &Node| match (&self.backend, &n.data) {
-            (Backend::Zip(z), Data::Entry(i)) => {
-                z.lock().by_index_raw(*i).is_ok_and(|f| f.encrypted())
-            }
+        let mut zip = match &self.backend {
+            Backend::Zip(z) => Some(z.lock().clone()),
+            _ => None,
+        };
+        let mut locked = |n: &Node| match (&mut zip, &n.data) {
+            (Some(z), Data::Entry(i)) => z.by_index_raw(*i).is_ok_and(|f| f.encrypted()),
             _ => true,
         };
         let smallest = self
@@ -536,7 +540,8 @@ impl ArchiveVfs {
         }
         copies.retain(|_, v| v.len() > 1);
         self.repeated = copies;
-        self.backend = Backend::Zip(Mutex::new(z));
+        // Clones are closed until somebody reads from them.
+        self.backend = Backend::Zip(Mutex::new(z.clone()));
         Ok(())
     }
 
@@ -599,7 +604,7 @@ impl ArchiveVfs {
             self.tree
                 .insert(&name, Node { meta, data, link: target.filter(|_| kind.is_symlink()) });
         }
-        self.backend = Backend::Tar(source);
+        self.backend = Backend::Tar(source.clone());
         Ok(())
     }
 
@@ -651,7 +656,7 @@ impl ArchiveVfs {
         };
         let meta = file_meta(false, size.unwrap_or(source.len), None, modified);
         self.tree.insert(&inner, Node { meta, data: Data::Entry(0), link: None });
-        self.backend = Backend::Single(source, codec);
+        self.backend = Backend::Single(source.clone(), codec);
         Ok(())
     }
 
@@ -693,8 +698,8 @@ impl ArchiveVfs {
         }
         let mut files = vec![0; a.blocks.len()];
         a.stream_map.file_block_index.iter().flatten().for_each(|b| files[*b] += 1);
-        self.backend =
-            Backend::SevenZ { source, archive: Arc::new(a), files, blocks: Mutex::default() };
+        let (source, archive) = (source.clone(), Arc::new(a));
+        self.backend = Backend::SevenZ { source, archive, files, blocks: Mutex::default() };
         Ok(())
     }
 
@@ -707,8 +712,12 @@ impl ArchiveVfs {
     ) -> VfsResult<()> {
         let pw = self.options.password.clone().map(String::into_bytes);
         let options = || rars::ArchiveReadOptions::with_optional_password(pw.as_deref());
-        let read =
-            |s| rars::ArchiveReader::read_reader_with_options(s, options()).map_err(rar_error);
+        let mut files = Borrowed(Vec::new());
+        let mut read = |s| {
+            let s = Lent::new(s);
+            files.0.push(s.clone());
+            rars::ArchiveReader::read_reader_with_options(s, options()).map_err(rar_error)
+        };
         let mut volumes = vec![read(source)?];
         if volumes[0].is_volume() {
             if volumes[0].is_first_volume() == Some(false) {
@@ -779,6 +788,7 @@ impl ArchiveVfs {
             volumes: Arc::new(volumes),
             names: Arc::new(names),
             solid: solid.then(Mutex::default),
+            files: files.0.clone(),
         };
         Ok(())
     }
@@ -838,8 +848,10 @@ impl ArchiveVfs {
                 let block = archive.stream_map.file_block_index[index]
                     .ok_or_else(|| damaged("the file has no data"))?;
                 let first = archive.stream_map.block_first_file_index[block];
-                let (mut source, archive, pw) =
-                    (source.clone(), archive.clone(), self.password_7z());
+                let source = Lent::new(source.clone());
+                let (lent, archive, pw) =
+                    (vec![source.clone()], archive.clone(), self.password_7z());
+                let mut source = source;
                 let had = password.is_some();
                 let mut decode =
                     move |each: &mut dyn FnMut(usize, &mut dyn Read) -> VfsResult<()>| {
@@ -885,7 +897,7 @@ impl ArchiveVfs {
                     match b.get(&block) {
                         Some(s) => s.clone(),
                         None => {
-                            let s = Spool::start(&self.options.temp_dir, move |w| {
+                            let s = Spool::start(&self.options.temp_dir, lent, move |w| {
                                 decode(&mut |i, r| w.entry(i, r))
                             })?;
                             b.entry(block).or_insert(Arc::new(s)).clone()
@@ -894,20 +906,21 @@ impl ArchiveVfs {
                 };
                 Ok(Box::new(spool.read(index)))
             }
-            Backend::Rar { volumes, names, solid } => {
+            Backend::Rar { volumes, names, solid, files } => {
                 let pw = password.map(String::into_bytes);
                 let Some(solid) = solid else {
                     let o = rars::ArchiveReadOptions::with_optional_password(pw.as_deref());
-                    return Ok(Box::new(RarReader(
-                        volumes[0].open_member(index, o).map_err(rar_error)?,
-                    )));
+                    let files = Borrowed(files.clone());
+                    let member = volumes[0].open_member(index, o).map_err(rar_error)?;
+                    return Ok(Box::new(RarReader(member, files)));
                 };
                 let mut s = solid.lock();
                 let spool = match &*s {
                     Some(s) => s.clone(),
                     None => {
                         let (volumes, names) = (volumes.clone(), names.clone());
-                        let new = Spool::start(&self.options.temp_dir, move |w| {
+                        let files = files.clone();
+                        let new = Spool::start(&self.options.temp_dir, files, move |w| {
                             let o = rars::ArchiveReadOptions::with_optional_password(pw.as_deref());
                             // A file is complete once the next one starts.
                             let mut open: Option<(usize, u64)> = None;
@@ -937,7 +950,7 @@ impl ArchiveVfs {
 }
 
 /// Keeps the kind of an archive error (wrong password, cancelled).
-struct RarReader(rars::MemberReader);
+struct RarReader(rars::MemberReader, #[allow(dead_code)] Borrowed);
 
 impl Read for RarReader {
     fn read(&mut self, b: &mut [u8]) -> io::Result<usize> {

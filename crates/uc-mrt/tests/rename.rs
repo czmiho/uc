@@ -262,6 +262,62 @@ fn a_deleted_file_does_not_stop_the_undo() {
     }
 }
 
+/// Nor does a directory that is gone or has another name, but its batch is
+/// kept: it may be on a disk that comes back.
+#[test]
+fn a_missing_directory_does_not_stop_the_undo() {
+    for finished in [true, false] {
+        let (d, store) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        for n in ["one", "two"] {
+            fs::create_dir(d.path().join(n)).unwrap();
+            fs::write(d.path().join(n).join("a"), n).unwrap();
+        }
+        let file = store.path().join("undo.json");
+        let mut h = History::open(file.clone()).unwrap();
+        for n in ["one", "two"] {
+            let steps = plan(&rename(&d.path().join(n), &[("a", "1")]), false).unwrap();
+            h.run(&LocalVfs, &steps, &ok).unwrap();
+        }
+        if !finished {
+            let s = fs::read_to_string(&file).unwrap();
+            fs::write(&file, s.replace("\"complete\":true", "\"complete\":false")).unwrap();
+        }
+        fs::rename(d.path().join("two"), d.path().join("away")).unwrap();
+        assert_eq!(h.undo_last(&LocalVfs).unwrap().failed.len(), 1);
+        assert!(h.undo_last(&LocalVfs).unwrap().failed.is_empty());
+        assert!(d.path().join("one/a").exists());
+        assert_eq!(h.records.len(), 1);
+        fs::rename(d.path().join("away"), d.path().join("two")).unwrap();
+        assert!(h.undo_last(&LocalVfs).unwrap().failed.is_empty());
+        assert!(d.path().join("two/a").exists() && h.records.is_empty());
+    }
+}
+
+/// Batches of one directory are taken back from the newest one, also when the
+/// directory was away for a while.
+#[test]
+fn a_directory_that_is_back_keeps_the_order_of_the_undo() {
+    let (d, store) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let (dir, away) = (d.path().join("dir"), d.path().join("away"));
+    fs::create_dir(&dir).unwrap();
+    for n in ["a", "b"] {
+        fs::write(dir.join(n), n).unwrap();
+    }
+    let before = state(&dir);
+    let mut h = History::open(store.path().join("undo.json")).unwrap();
+    for names in [[("a", "1"), ("b", "2")], [("1", "2"), ("2", "3")]] {
+        h.run(&LocalVfs, &plan(&rename(&dir, &names), false).unwrap(), &ok).unwrap();
+    }
+    fs::rename(&dir, &away).unwrap();
+    assert!(!h.undo_last(&LocalVfs).unwrap().failed.is_empty());
+    fs::rename(&away, &dir).unwrap();
+    for _ in 0..2 {
+        assert!(h.undo_last(&LocalVfs).unwrap().failed.is_empty());
+    }
+    assert_eq!(state(&dir), before);
+    assert!(h.records.is_empty());
+}
+
 /// Another directory has come to the old place of one that cannot get back.
 /// What is inside of it has nothing to do with us.
 #[test]

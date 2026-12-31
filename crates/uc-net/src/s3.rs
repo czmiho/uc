@@ -927,19 +927,25 @@ impl Writer {
     }
 }
 
-impl Write for Writer {
-    fn write(&mut self, b: &[u8]) -> io::Result<usize> {
+impl Writer {
+    fn push(&mut self, b: &[u8], check: &dyn Fn(u64) -> VfsResult<()>) -> VfsResult<usize> {
         if self.buffer.len() == self.part {
-            block(async {
+            block(http::unless(check, async {
                 match self.send_part().await {
                     Err(e) => Err(self.why(e).await),
                     r => r,
                 }
-            })?;
+            }))?;
         }
         let n = b.len().min(self.part - self.buffer.len());
         self.buffer.extend_from_slice(&b[..n]);
         Ok(n)
+    }
+}
+
+impl Write for Writer {
+    fn write(&mut self, b: &[u8]) -> io::Result<usize> {
+        Ok(self.push(b, &|_| Ok(()))?)
     }
     fn flush(&mut self) -> io::Result<()> {
         Ok(())
@@ -947,6 +953,14 @@ impl Write for Writer {
 }
 
 impl VfsWrite for Writer {
+    fn write_while(&mut self, b: &[u8], check: &dyn Fn(u64) -> VfsResult<()>) -> VfsResult<()> {
+        let mut rest = b;
+        while !rest.is_empty() {
+            let n = self.push(rest, check)?;
+            rest = &rest[n..];
+        }
+        Ok(())
+    }
     fn finish(self: Box<Self>) -> VfsResult<()> {
         self.finish_while(&|_| Ok(()))
     }

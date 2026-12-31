@@ -70,6 +70,18 @@ fn read(vfs: &VfsRef, p: &VfsPath, hidden: bool, way: &[VfsPath]) -> VfsResult<V
     Ok(known(&all, hidden, way))
 }
 
+/// Those who may only pass through a directory still see their way.
+fn read_or_pass(vfs: &VfsRef, p: &VfsPath, hidden: bool, way: &[VfsPath]) -> VfsResult<Vec<Dir>> {
+    read(vfs, p, hidden, way).or_else(|e| {
+        let next = way.iter().find(|w| w.parent().as_ref() == Some(p));
+        next.and_then(step).map(|d| vec![d]).ok_or(e)
+    })
+}
+
+fn step(p: &VfsPath) -> Option<Dir> {
+    Some(Dir { name: p.file_name()?.to_string_lossy().into_owned(), path: p.clone() })
+}
+
 /// From a list that somebody else has read.
 fn known(list: &[FileEntry], hidden: bool, way: &[VfsPath]) -> Vec<Dir> {
     let shown =
@@ -198,6 +210,20 @@ impl Commander {
                 let way: Vec<_> = way_to(&at);
                 let known = |d: &&VfsPath| !t.children.contains_key(*d);
                 let new: Vec<_> = way.iter().filter(known).cloned().collect();
+                for next in &way {
+                    let up = next.parent().and_then(|p| t.children.get_mut(&p));
+                    if let Some(l) = up.filter(|l| l.iter().all(|d| d.path != *next)) {
+                        let any_case = uc_core::panel::ignores_case(next, next);
+                        // It may be there in another spelling.
+                        let new = step(next).filter(|_| any_case).map(|d| fold(&d.name));
+                        if let Some(d) = l.iter_mut().find(|d| Some(fold(&d.name)) == new) {
+                            d.path = next.clone();
+                            continue;
+                        }
+                        l.extend(step(next));
+                        l.sort_by_cached_key(|d| NaturalKey::new(&d.name));
+                    }
+                }
                 t.open.extend(way);
                 t.filter.clear();
                 match new.is_empty() {
@@ -248,7 +274,7 @@ impl Tree {
         self.loading += 1;
         let (vfs, hidden) = (self.vfs.clone(), self.hidden);
         let work = blocking(move || {
-            let read = |d: &VfsPath| (read(&vfs, d, hidden, &dirs), d.clone());
+            let read = |d: &VfsPath| (read_or_pass(&vfs, d, hidden, &dirs), d.clone());
             Ok(dirs.iter().map(read).collect::<Vec<_>>())
         });
         cx.spawn(async move |this, cx| {

@@ -150,12 +150,17 @@ pub fn inline(a: &str, b: &str) -> (Vec<Range<usize>>, Vec<Range<usize>>) {
     fn index(s: &str) -> (Vec<char>, Vec<usize>) {
         s.char_indices().map(|(i, c)| (c, i)).chain([('\0', s.len())]).unzip()
     }
-    // Very long lines are marked as a whole.
+    // Of very long lines all between the first difference and the last one.
     if a.len().max(b.len()) > 5000 {
-        return (vec![0..a.len()], vec![0..b.len()]);
+        let same = |p: (char, char)| (p.0 == p.1).then(|| p.0.len_utf8());
+        let start: usize = a.chars().zip(b.chars()).map_while(same).sum();
+        let ends = a[start..].chars().rev().zip(b[start..].chars().rev());
+        let end: usize = ends.map_while(same).sum();
+        let part = |s: &str| Some(start..s.len() - end).filter(|r| !r.is_empty());
+        return (part(a).into_iter().collect(), part(b).into_iter().collect());
     }
     let ((ca, ia), (cb, ib)) = (index(a), index(b));
-    let end = Instant::now() + Duration::from_millis(50);
+    let end = Instant::now() + Duration::from_millis(20);
     let ops = capture_diff_slices_deadline(Algorithm::Myers, &ca, &cb, Some(end));
     let (mut l, mut r) = (Vec::new(), Vec::new());
     for op in ops {
@@ -310,6 +315,15 @@ mod tests {
         assert_eq!((a.len(), b.len()), (1, 1));
         assert_eq!((&"žlutý kůň"[a[0].clone()], &"žlutý kun"[b[0].clone()]), ("ůň", "un"));
         assert_eq!(inline("ab", "abc"), (vec![], vec![2..3]));
+    }
+
+    #[test]
+    fn long_lines_are_marked_where_they_differ() {
+        let line = |s: &str| format!("{}{s}{}", "ž".repeat(9000), "x".repeat(9000));
+        let (a, b) = (line("one"), line("three"));
+        let (l, r) = inline(&a, &b);
+        assert_eq!((&a[l[0].clone()], &b[r[0].clone()]), ("on", "thre"));
+        assert_eq!(inline(&a, &a), (vec![], vec![]));
     }
 
     proptest! {

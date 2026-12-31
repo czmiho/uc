@@ -10,7 +10,7 @@ use component::menu::{ContextMenuExt as _, DropdownMenu as _};
 use parking_lot::Mutex;
 use std::{ffi::OsString, ops::Range, sync::Arc};
 use uc_archive::{ArchiveVfs, Archives};
-use uc_core::{FileEntry, VfsPath, config::SyncPreset, format, keymap::Os, mask::Mask};
+use uc_core::{FileEntry, VfsPath, config::SyncPreset, format, mask::Mask};
 use uc_ops::{
     Job, JobState, Start,
     sync::{Action, Side, SyncItem, SyncOptions, compare},
@@ -85,9 +85,7 @@ pub fn open(a: &mut Commander, cx: &mut Context<Commander>) {
         marked.into_iter().filter_map(|e| e.path.relative_to(&base)).collect()
     });
     let ignore_hour = a.config.io.ignore_hour;
-    // Local disks of these systems do not tell `a` from `A`.
-    let ignore_case =
-        Os::CURRENT != Os::Linux && [&left, &right].iter().any(|s| s.path.as_local().is_some());
+    let ignore_case = uc_core::panel::ignores_case(&left.path, &right.path);
     crate::tool_window(&t!("cmd-sync-dirs"), 1040., 680., cx, move |window, cx| {
         cx.new(|cx| {
             let mask = cx.new(|cx| InputState::new(window, cx));

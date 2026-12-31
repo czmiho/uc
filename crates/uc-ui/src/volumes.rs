@@ -138,7 +138,12 @@ impl Commander {
     fn eject(&mut self, v: Volume, window: &mut Window, cx: &mut Context<Self>) {
         // Nobody can stay on it.
         for side in 0..2 {
-            if self.local_dir(side).is_some_and(|d| d.starts_with(&v.path)) {
+            let (mut vfs, mut path) = self.place(side);
+            // An archive on it counts too.
+            while let Some((v, d, _)) = vfs.leave() {
+                (vfs, path) = (v, d);
+            }
+            if vfs.local_path(&path).is_some_and(|d| d.starts_with(&v.path)) {
                 self.go_home(side, window, cx);
             }
         }

@@ -9,8 +9,9 @@ use std::{
     io::{BufRead, BufReader, Read, Write},
     net::{TcpListener, TcpStream},
     sync::{Arc, Mutex},
+    time::{Duration, Instant},
 };
-use uc_core::{CreateOptions, VfsErrorKind as K, VfsPath, VfsRef, VfsWrite};
+use uc_core::{CreateOptions, VfsError, VfsErrorKind as K, VfsPath, VfsRef, VfsWrite};
 use uc_net::connect;
 use uc_vault::{Connection, Protocol, Secret};
 
@@ -162,6 +163,69 @@ fn a_slow_nextcloud_is_waited_for() {
         // Another error would send all of it again.
         assert_eq!(r.map_err(|e| e.kind), if fails { Err(K::Io) } else { Ok(()) });
         assert_eq!(log.lock().unwrap().iter().filter(|m| *m == "MOVE").count(), 1 + case / 2);
+    }
+}
+
+/// A wish to copy that got lost at once is told again, instead of waiting for a
+/// file that nobody makes.
+#[test]
+fn a_lost_wish_to_copy_is_told_again() {
+    let mut wishes = 0;
+    let port = serve(move |r| {
+        let none = |status| Some((status, String::new(), Vec::new()));
+        match r.method.as_str() {
+            "PROPFIND" if r.target.ends_with("/to") && wishes < 2 => none(404),
+            "PROPFIND" if r.target.ends_with("/") => item(&r.target, None),
+            "PROPFIND" => item(&r.target, Some(7)),
+            "COPY" => {
+                wishes += 1;
+                none(if wishes == 1 { 502 } else { 201 })
+            }
+            _ => none(204),
+        }
+    });
+    let v = open(Protocol::WebDavHttp, port, "dav");
+    let start = Instant::now();
+    v.copy_file(&VfsPath::posix("/from"), &VfsPath::posix("/to"), false).unwrap();
+    assert!(start.elapsed() < Duration::from_secs(40), "{:?}", start.elapsed());
+}
+
+/// Nobody waits for a slow server after the job was cancelled.
+#[test]
+fn sending_can_be_cancelled() {
+    for (location, size) in [("remote.php/dav/files/joe", 17 << 20), ("dav", 3 << 20), ("dav", 9)] {
+        let log = Arc::new(Mutex::new(Vec::new()));
+        let l = log.clone();
+        let port = serve(move |r| {
+            l.lock().unwrap().push(r.method.clone());
+            let none = |status| Some((status, String::new(), Vec::new()));
+            match r.method.as_str() {
+                "PROPFIND" if r.target.ends_with("/f") => none(404),
+                "PROPFIND" => item(&r.target, None),
+                "PUT" => {
+                    std::thread::sleep(Duration::from_secs(4));
+                    none(201)
+                }
+                _ => none(201),
+            }
+        });
+        let v = open(Protocol::WebDavHttp, port, location);
+        let o = CreateOptions { size_hint: Some(size), ..Default::default() };
+        let mut w = v.create(&VfsPath::posix("/f"), o).unwrap();
+        let start = Instant::now();
+        let check = |_| match start.elapsed() > Duration::from_secs(1) {
+            true => Err(VfsError::cancelled()),
+            false => Ok(()),
+        };
+        let data = vec![7; size as usize];
+        let r = w.write_while(&data, &check).and_then(|()| w.finish_while(&check));
+        assert_eq!(r.unwrap_err().kind, K::Cancelled, "{location} {size}");
+        assert!(start.elapsed() < Duration::from_secs(3), "{location} {size}");
+        // What the server has made of it after all does not stay there.
+        while !log.lock().unwrap().contains(&"DELETE".to_string()) {
+            assert!(start.elapsed() < Duration::from_secs(20), "{location} {size}");
+            std::thread::sleep(Duration::from_millis(50));
+        }
     }
 }
 

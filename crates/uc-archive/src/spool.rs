@@ -2,7 +2,7 @@
 //! every file would take quadratic time, so a background thread decodes the
 //! whole block once into a temporary file that then serves all readers.
 
-use crate::source::copy_checked;
+use crate::source::{Borrowed, Lent, copy_checked};
 use parking_lot::{Condvar, Mutex};
 use std::{
     collections::HashMap,
@@ -31,6 +31,8 @@ pub struct Inner {
     state: Mutex<State>,
     changed: Condvar,
     stop: AtomicBool,
+    /// What the decoder reads from.
+    files: Vec<Lent>,
 }
 
 /// Dropping it stops the decoder; open readers keep working.
@@ -51,6 +53,8 @@ impl SpoolWriter {
     pub fn check(&self) -> VfsResult<()> {
         let mut s = self.0.state.lock();
         while s.readers == 0 && !self.0.stop.load(Relaxed) {
+            // This may take until the program ends.
+            self.0.files.iter().for_each(Lent::close);
             self.0.changed.wait(&mut s);
         }
         if self.0.stop.load(Relaxed) { Err(VfsError::cancelled()) } else { Ok(()) }
@@ -91,6 +95,7 @@ impl Write for SpoolWriter {
 impl Spool {
     pub fn start(
         temp: &Path,
+        files: Vec<Lent>,
         work: impl FnOnce(&SpoolWriter) -> VfsResult<()> + Send + 'static,
     ) -> VfsResult<Self> {
         let inner = Arc::new(Inner {
@@ -98,9 +103,12 @@ impl Spool {
             state: Mutex::default(),
             changed: Condvar::new(),
             stop: AtomicBool::new(false),
+            files: files.clone(),
         });
         let w = SpoolWriter(inner.clone());
+        let files = Borrowed(files);
         std::thread::Builder::new().name("unpack".into()).spawn(move || {
+            let _files = files;
             // Damaged data must not leave the readers waiting forever.
             let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| work(&w)))
                 .unwrap_or_else(|_| Err(VfsError::io("the archive is damaged")));
@@ -243,7 +251,7 @@ mod tests {
         let (go, wait) = channel::<()>();
         let (started, runs) = channel();
         let d = tempfile::tempdir().unwrap();
-        let spool = Spool::start(d.path(), move |w| {
+        let spool = Spool::start(d.path(), Vec::new(), move |w| {
             started.send(()).unwrap();
             // Also goes on when the test has failed.
             let _ = wait.recv();

@@ -325,14 +325,14 @@ pub fn paste(a: &mut Commander, window: &mut Window, cx: &mut Context<Commander>
             });
             if own && let Some(c) = &a.clip {
                 let (src, items, cut) = (c.src.clone(), c.items.clone(), c.cut);
-                if cut {
+                a.net.is_open_again(&src);
+                if dialogs::transfer_now(a, src, items, to, cut, window, cx) && cut {
                     used_up(a, window, cx);
                 }
-                a.net.is_open_again(&src);
-                return dialogs::transfer_now(a, src, items, to, cut, window, cx);
+                return;
             }
             match found {
-                Some(files) => paste_files(a, files, to, window, cx),
+                Some(files) => paste_files(files, to, window, cx),
                 None => info(t!("clip-empty"), window, cx),
             }
         });
@@ -342,17 +342,16 @@ pub fn paste(a: &mut Commander, window: &mut Window, cx: &mut Context<Commander>
 
 /// Files of this computer.
 fn paste_files(
-    a: &mut Commander,
     files: Files,
     to: (VfsRef, VfsPath),
     window: &mut Window,
     cx: &mut Context<Commander>,
 ) {
-    if files.cut {
-        used_up(a, window, cx);
-    }
     dialogs::look_at(files.paths, window, cx, move |a, items, window, cx| {
-        dialogs::transfer_now(a, Arc::new(LocalVfs), items, to, files.cut, window, cx)
+        let vfs = Arc::new(LocalVfs);
+        if dialogs::transfer_now(a, vfs, items, to, files.cut, window, cx) && files.cut {
+            used_up(a, window, cx);
+        }
     });
 }
 

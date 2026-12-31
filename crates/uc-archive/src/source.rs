@@ -48,8 +48,8 @@ impl Source {
                 len: 0,
             };
             s.len = s.seek(SeekFrom::End(0))?;
-            s.rewind()?;
-            return Ok(s);
+            // An open file would keep its disk from being ejected.
+            return Ok(s.clone());
         }
         let mut t = tempfile::NamedTempFile::new_in(temp)?;
         copy_checked(&mut *vfs.open_read(path, 0)?, &mut t, check)?;
@@ -85,6 +85,51 @@ impl Source {
             *f = Some(BufReader::with_capacity(64 << 10, (self.open)()?));
         }
         Ok(f.as_mut().expect("opened above"))
+    }
+}
+
+/// For a decoder that never gives its reader back. It can be closed from outside
+/// at any time and opens itself again, at the same place.
+#[derive(Clone)]
+pub struct Lent(Arc<Mutex<(Source, u64)>>);
+
+impl Lent {
+    pub fn new(s: Source) -> Self {
+        Self(Arc::new(Mutex::new((s, 0))))
+    }
+    pub fn close(&self) {
+        *self.0.lock().0.file.get_mut() = None;
+    }
+}
+impl Read for Lent {
+    fn read(&mut self, b: &mut [u8]) -> io::Result<usize> {
+        let (s, at) = &mut *self.0.lock();
+        if s.file.get_mut().is_none() {
+            s.seek(SeekFrom::Start(*at))?;
+        }
+        let n = s.read(b)?;
+        *at += n as u64;
+        Ok(n)
+    }
+}
+impl Seek for Lent {
+    fn seek(&mut self, p: SeekFrom) -> io::Result<u64> {
+        let (s, at) = &mut *self.0.lock();
+        let p = match p {
+            SeekFrom::Current(n) => SeekFrom::Start(at.saturating_add_signed(n)),
+            p => p,
+        };
+        *at = s.seek(p)?;
+        Ok(*at)
+    }
+}
+
+/// Closes them when it goes away.
+pub struct Borrowed(pub Vec<Lent>);
+
+impl Drop for Borrowed {
+    fn drop(&mut self) {
+        self.0.iter().for_each(Lent::close);
     }
 }
 
