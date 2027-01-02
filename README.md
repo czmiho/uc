@@ -166,12 +166,27 @@ sudo zypper install --allow-unsigned-rpm ./ultimatecommander-*.x86_64.rpm
 
 **Windows** (64-bit): unpack the archive anywhere and start `uc.exe`. If SmartScreen stops
 it, choose *More info* and *Run anyway*: the program has no paid signature.
+If there is no such choice, see
+[Smart App Control](#windows-blocks-the-program-smart-app-control).
 
 The small archive `ultimatecommander-plugins-…` is only an addition for those who use
 [plugins of Total Commander](#plugins-of-total-commander).
 
 **macOS** (Apple silicon): unpack the archive and move *Ultimate Commander* to
 *Applications*.
+
+### Windows blocks the program: Smart App Control
+
+Some computers with Windows 11 have *Smart App Control* turned on. It blocks programs that
+have no paid signature and that Microsoft does not know yet, and this is one of them.
+Windows has
+[no exception for a single program](https://support.microsoft.com/en-us/windows/smart-app-control-frequently-asked-questions-285ea03d-fa88-4d56-882e-6698afdb7003),
+so Ultimate Commander starts there only when the whole function is off:
+*Windows Security → App & browser control → Smart App Control settings → Off*.
+
+Consider it first: it takes this protection away from all programs, not only from this one.
+Microsoft Defender and SmartScreen are separate and stay on. With recent updates of
+Windows it can be turned on again later, older ones needed a new installation for that.
 
 ### macOS says that the app cannot be opened
 
